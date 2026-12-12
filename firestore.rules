@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default-deny all reads and writes unless explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened reusable primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: StudentProfile
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'coins',
+          'totalStudyMinutes',
+          'completedSessions',
+          'unlockedItems',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'coins',
+          'totalStudyMinutes',
+          'completedSessions',
+          'unlockedItems',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 80
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 1000000
+        && data.totalStudyMinutes is int
+        && data.totalStudyMinutes >= 0
+        && data.totalStudyMinutes <= 1000000
+        && data.completedSessions is int
+        && data.completedSessions >= 0
+        && data.completedSessions <= 100000
+        && data.unlockedItems is list
+        && data.unlockedItems.size() <= 64
+        && (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string)
+        && data.settings is map
+        && data.settings.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: StudySession
+    function isValidStudySession(data) {
+      return data.keys().hasAll([
+          'uid',
+          'durationMinutes',
+          'coinsEarned',
+          'status',
+          'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'durationMinutes',
+          'coinsEarned',
+          'status',
+          'completedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.durationMinutes is int
+        && data.durationMinutes >= 5
+        && data.durationMinutes <= 180
+        && data.coinsEarned is int
+        && data.coinsEarned >= 0
+        && data.coinsEarned <= 360
+        && data.status is string
+        && data.status.size() <= 20
+        && data.status in ['completed', 'abandoned']
+        && ((data.status == 'completed' && data.coinsEarned == data.durationMinutes * 2)
+            || (data.status == 'abandoned' && data.coinsEarned == 0))
+        && data.completedAt is timestamp;
+    }
+
+    // Validation Blueprint: SavedStationDoc
+    function isValidSavedStation(data) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'showName',
+          'banterMode',
+          'tracks',
+          'hosts',
+          'settings',
+          'savedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'showName',
+          'banterMode',
+          'tracks',
+          'hosts',
+          'settings',
+          'savedAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 64
+        && data.showName is string
+        && data.showName.size() > 0
+        && data.showName.size() <= 64
+        && data.banterMode is string
+        && data.banterMode.size() <= 16
+        && data.banterMode in ['every', 'three', 'chill']
+        && data.tracks is list
+        && data.tracks.size() > 0
+        && data.tracks.size() <= 50
+        && data.tracks[0] is map
+        && data.hosts is list
+        && data.hosts.size() == 2
+        && data.hosts[0] is map
+        && data.hosts[1] is map
+        && data.settings is map
+        && data.settings.size() <= 32
+        && data.savedAt is int
+        && data.savedAt > 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Student Profile & Subcollections
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming())
+        && incoming().uid == userId
+        && incoming().coins == 0
+        && incoming().totalStudyMinutes == 0
+        && incoming().completedSessions == 0
+        && incoming().unlockedItems.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Complete study session and credit earned coins
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalStudyMinutes', 'completedSessions', 'updatedAt'])
+            && incoming().coins > existing().coins
+            && (incoming().coins - existing().coins) <= 360
+            && (incoming().totalStudyMinutes - existing().totalStudyMinutes) >= 5
+            && (incoming().totalStudyMinutes - existing().totalStudyMinutes) <= 180
+            && (incoming().coins - existing().coins) == (incoming().totalStudyMinutes - existing().totalStudyMinutes) * 2
+            && incoming().completedSessions == existing().completedSessions + 1
+          )
+          // Action 2: Spend coins on a Coin Shop unlock (and optionally equip in settings)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'unlockedItems', 'settings', 'updatedAt'])
+            && incoming().coins < existing().coins
+            && incoming().unlockedItems.size() == existing().unlockedItems.size() + 1
+            && incoming().unlockedItems.hasAll(existing().unlockedItems)
+          )
+          // Action 3: Update display name or equipped studio settings
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'settings', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      match /studySessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidStudySession(incoming())
+          && incoming().uid == userId
+          && incoming().completedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update, delete: if false;
+      }
+
+      match /savedStations/{stationId} {
+        allow get: if isValidId(userId) && isValidId(stationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(stationId)
+          && isOwner(userId)
+          && isValidSavedStation(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(stationId)
+          && isOwner(userId)
+          && isValidSavedStation(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'showName',
+            'banterMode',
+            'tracks',
+            'hosts',
+            'settings',
+            'savedAt',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(stationId) && isOwner(userId);
+      }
+    }
+  }
+}

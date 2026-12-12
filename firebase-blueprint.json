@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Cloud-synced student focus profile, coin balance, unlocked shop items, and studio preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Student display name."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current unspent study coin balance."
+        },
+        "totalStudyMinutes": {
+          "type": "integer",
+          "description": "Cumulative completed study minutes."
+        },
+        "completedSessions": {
+          "type": "integer",
+          "description": "Total number of completed study timer sessions."
+        },
+        "unlockedItems": {
+          "type": "array",
+          "description": "Bounded list of unlocked Coin Shop item IDs."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Equipped student studio settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Profile creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last profile update server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "coins",
+        "totalStudyMinutes",
+        "completedSessions",
+        "unlockedItems",
+        "settings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Record of a finished or abandoned timed study session.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Selected study timer duration in minutes (5-180)."
+        },
+        "coinsEarned": {
+          "type": "integer",
+          "description": "Coins awarded on completion (0 if abandoned)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "abandoned"],
+          "maxLength": 20,
+          "description": "Terminal status of the study session."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session ended."
+        }
+      },
+      "required": [
+        "uid",
+        "durationMinutes",
+        "coinsEarned",
+        "status",
+        "completedAt"
+      ]
+    },
+    "SavedStationDoc": {
+      "title": "SavedStationDoc",
+      "description": "Cloud-synced saved study music crate and station configuration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Saved station label."
+        },
+        "showName": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Station show title."
+        },
+        "banterMode": {
+          "type": "string",
+          "enum": ["every", "three", "chill"],
+          "maxLength": 16,
+          "description": "Host banter cadence."
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Portable track items in the crate (up to 50)."
+        },
+        "hosts": {
+          "type": "array",
+          "description": "Two host persona objects."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Saved studio settings snapshot."
+        },
+        "savedAt": {
+          "type": "integer",
+          "description": "Client epoch ms timestamp for ordering."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on save."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "showName",
+        "banterMode",
+        "tracks",
+        "hosts",
+        "settings",
+        "savedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student account profile with coin balance, shop unlocks, study totals, and equipped studio settings."
+    },
+    "/users/{userId}/studySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Immutable per-session study logs under a student's profile."
+    },
+    "/users/{userId}/savedStations/{stationId}": {
+      "schema": { "$ref": "#/entities/SavedStationDoc" },
+      "description": "Cloud-synced study playlists and station presets owned by the student."
+    }
+  }
+}
