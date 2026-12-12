@@ -1,0 +1,1072 @@
+import { sanitizePortableTracks } from "./savedStations";
+import type {
+  AlbumPressingSpec,
+  CollectedAlbum,
+  DailyStoreState,
+  DiscArtMetadata,
+  PressingVariant,
+  RecordStoreOffer,
+  StudentTasteProfile,
+  Track,
+  VinylPressingTier,
+  VinylPressingType,
+  VinylSplatterStyle,
+} from "../types";
+
+const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v1";
+const GUEST_COLLECTED_ALBUMS_KEY = "airroom-collected-albums-v1";
+
+export const MAX_PINNED_SHELF_ALBUMS = 4;
+export const SINGLE_TRACK_PRICE = 5;
+
+export const PRESSING_TIER_ORDER: readonly VinylPressingTier[] = [
+  "black",
+  "color",
+  "translucent",
+  "splatter",
+  "liquid",
+];
+
+export const PRESSING_TIER_META: Record<
+  VinylPressingTier,
+  { label: string; shortLabel: string; price: number; description: string }
+> = {
+  black: {
+    label: "Black Vinyl",
+    shortLabel: "Black",
+    price: 0,
+    description: "Classic Black 180g starting pressing",
+  },
+  color: {
+    label: "Color Pressing",
+    shortLabel: "Color",
+    price: 10,
+    description: "Opaque colored vinyl from Discogs",
+  },
+  translucent: {
+    label: "Translucent",
+    shortLabel: "Translucent",
+    price: 15,
+    description: "Translucent & clear Discogs pressing",
+  },
+  splatter: {
+    label: "Splatter",
+    shortLabel: "Splatter",
+    price: 20,
+    description: "Discogs / Vault splatter edition",
+  },
+  liquid: {
+    label: "Liquid-Filled",
+    shortLabel: "Liquid",
+    price: 25,
+    description: "Discogs / Bad World liquid-filled vinyl",
+  },
+};
+
+export const CLASSIC_BLACK_PRESSING: AlbumPressingSpec = {
+  pressingType: null,
+  primaryHex: "#16121F",
+  secondaryHex: null,
+  splatterColors: null,
+  splatterStyle: null,
+  isTranslucent: false,
+  editionLabel: "Classic Black 180g",
+};
+
+export const DEFAULT_TASTE_PROFILE: StudentTasteProfile = {
+  topGenres: [],
+  topArtists: [],
+  preferredDecades: [],
+  recentSeeds: [],
+};
+
+export function getLocalDateKey(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function formatCountdownToMidnight(now = new Date()): string {
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const diffMs = Math.max(0, midnight.getTime() - now.getTime());
+  const totalMins = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${hours}h ${String(mins).padStart(2, "0")}m`;
+}
+
+export function createDefaultDailyStoreState(
+  dateKey = getLocalDateKey(),
+): DailyStoreState {
+  return {
+    dateKey,
+    purchasedOfferIds: [],
+    wildcardUsedDate: null,
+  };
+}
+
+function sanitizeStringArray(raw: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim().slice(0, maxLen);
+    if (!cleaned) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(cleaned);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function sanitizeTasteProfile(raw: unknown): StudentTasteProfile {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_TASTE_PROFILE };
+  }
+  const rec = raw as Partial<StudentTasteProfile>;
+  return {
+    topGenres: sanitizeStringArray(rec.topGenres, 8, 48),
+    topArtists: sanitizeStringArray(rec.topArtists, 10, 80),
+    preferredDecades: sanitizeStringArray(rec.preferredDecades, 5, 16),
+    recentSeeds: sanitizeStringArray(rec.recentSeeds, 10, 120),
+  };
+}
+
+export function sanitizeDailyStoreState(
+  raw: unknown,
+  currentDateKey = getLocalDateKey(),
+): DailyStoreState {
+  if (!raw || typeof raw !== "object") {
+    return createDefaultDailyStoreState(currentDateKey);
+  }
+  const rec = raw as Partial<DailyStoreState>;
+  const rawDate =
+    typeof rec.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rec.dateKey)
+      ? rec.dateKey
+      : currentDateKey;
+  const wildcardUsedDate =
+    typeof rec.wildcardUsedDate === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(rec.wildcardUsedDate)
+      ? rec.wildcardUsedDate
+      : null;
+
+  if (rawDate !== currentDateKey) {
+    return {
+      dateKey: currentDateKey,
+      purchasedOfferIds: [],
+      wildcardUsedDate: wildcardUsedDate === currentDateKey ? currentDateKey : null,
+    };
+  }
+
+  return {
+    dateKey: currentDateKey,
+    purchasedOfferIds: sanitizeStringArray(rec.purchasedOfferIds, 12, 96),
+    wildcardUsedDate: wildcardUsedDate === currentDateKey ? currentDateKey : null,
+  };
+}
+
+function pushPriorityValues(
+  incoming: string[],
+  existing: string[],
+  maxItems: number,
+  maxLen: number,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const val of [...incoming, ...existing]) {
+    const cleaned = val.trim().slice(0, maxLen);
+    if (!cleaned) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(cleaned);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function mergeTracksIntoTasteProfile(
+  current: StudentTasteProfile,
+  tracks: readonly Track[],
+): { profile: StudentTasteProfile; changed: boolean } {
+  const newGenres: string[] = [];
+  const newArtists: string[] = [];
+  const newDecades: string[] = [];
+  const newSeeds: string[] = [];
+
+  for (const track of tracks.slice(0, 12)) {
+    if (track.genre?.trim()) {
+      newGenres.push(track.genre.trim());
+    }
+    if (
+      track.artist?.trim() &&
+      track.artist.trim().toLowerCase() !== "unknown artist" &&
+      track.artist.trim().toLowerCase() !== "independent artist"
+    ) {
+      newArtists.push(track.artist.trim());
+    }
+    const yearNum = Number.parseInt(track.year || "", 10);
+    if (Number.isFinite(yearNum) && yearNum >= 1950 && yearNum <= 2030) {
+      newDecades.push(`${Math.floor(yearNum / 10) * 10}s`);
+    }
+    if (track.title?.trim() && track.artist?.trim()) {
+      newSeeds.push(`${track.artist.trim()} - ${track.title.trim()}`);
+    }
+  }
+
+  if (
+    newGenres.length === 0 &&
+    newArtists.length === 0 &&
+    newDecades.length === 0 &&
+    newSeeds.length === 0
+  ) {
+    return { profile: current, changed: false };
+  }
+
+  const next: StudentTasteProfile = {
+    topGenres: pushPriorityValues(newGenres, current.topGenres, 8, 48),
+    topArtists: pushPriorityValues(newArtists, current.topArtists, 10, 80),
+    preferredDecades: pushPriorityValues(newDecades, current.preferredDecades, 5, 16),
+    recentSeeds: pushPriorityValues(newSeeds, current.recentSeeds, 10, 120),
+  };
+
+  const changed =
+    JSON.stringify(next.topGenres) !== JSON.stringify(current.topGenres) ||
+    JSON.stringify(next.topArtists) !== JSON.stringify(current.topArtists) ||
+    JSON.stringify(next.preferredDecades) !== JSON.stringify(current.preferredDecades) ||
+    JSON.stringify(next.recentSeeds) !== JSON.stringify(current.recentSeeds);
+
+  return { profile: next, changed };
+}
+
+export function sanitizeAlbumPressing(raw: unknown): AlbumPressingSpec {
+  const fallback: AlbumPressingSpec = { ...CLASSIC_BLACK_PRESSING };
+  if (!raw || typeof raw !== "object") return fallback;
+  const rec = raw as Partial<AlbumPressingSpec>;
+  const pressingType: VinylPressingType | null =
+    rec.pressingType === "liquid" ||
+    rec.pressingType === "splatter" ||
+    rec.pressingType === "color"
+      ? rec.pressingType
+      : null;
+  const splatterStyle: VinylSplatterStyle | null =
+    rec.splatterStyle === "starburst" ||
+    rec.splatterStyle === "streaks" ||
+    rec.splatterStyle === "speckled" ||
+    rec.splatterStyle === "multicolor"
+      ? rec.splatterStyle
+      : null;
+
+  return {
+    pressingType,
+    primaryHex:
+      typeof rec.primaryHex === "string" && /^#[0-9a-fA-F]{3,8}$/.test(rec.primaryHex)
+        ? rec.primaryHex
+        : fallback.primaryHex,
+    secondaryHex:
+      typeof rec.secondaryHex === "string" && /^#[0-9a-fA-F]{3,8}$/.test(rec.secondaryHex)
+        ? rec.secondaryHex
+        : null,
+    splatterColors: Array.isArray(rec.splatterColors)
+      ? rec.splatterColors
+          .filter((c): c is string => typeof c === "string" && /^#[0-9a-fA-F]{3,8}$/.test(c))
+          .slice(0, 5)
+      : null,
+    splatterStyle,
+    isTranslucent: Boolean(rec.isTranslucent),
+    editionLabel:
+      typeof rec.editionLabel === "string" && rec.editionLabel.trim()
+        ? rec.editionLabel.trim().slice(0, 80)
+        : fallback.editionLabel,
+  };
+}
+
+export function sortUnlockedPressingTiers(raw: unknown): VinylPressingTier[] {
+  const set = new Set<VinylPressingTier>(["black"]);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (
+        item === "black" ||
+        item === "color" ||
+        item === "translucent" ||
+        item === "splatter" ||
+        item === "liquid"
+      ) {
+        set.add(item);
+      }
+    }
+  }
+  return PRESSING_TIER_ORDER.filter((tier) => set.has(tier));
+}
+
+export function getNextLockedPressingTier(
+  unlockedTiers: readonly VinylPressingTier[],
+): VinylPressingTier | null {
+  const set = new Set<VinylPressingTier>(["black", ...unlockedTiers]);
+  for (const tier of PRESSING_TIER_ORDER) {
+    if (!set.has(tier)) return tier;
+  }
+  return null;
+}
+
+export function classifyPressingTier(item: {
+  tier?: VinylPressingTier;
+  pressingType?: VinylPressingType | null;
+  isTranslucent?: boolean;
+  primaryHex?: string | null;
+  vinylColorHex?: string | null;
+  label?: string | null;
+  vinylColorLabel?: string | null;
+  editionLabel?: string | null;
+}): VinylPressingTier {
+  if (
+    item.tier === "black" ||
+    item.tier === "color" ||
+    item.tier === "translucent" ||
+    item.tier === "splatter" ||
+    item.tier === "liquid"
+  ) {
+    return item.tier;
+  }
+  if (item.pressingType === "liquid") return "liquid";
+  if (item.pressingType === "splatter") return "splatter";
+
+  const label = (item.label ?? item.vinylColorLabel ?? item.editionLabel ?? "").trim();
+  const hex = (item.primaryHex ?? item.vinylColorHex ?? "").toUpperCase();
+  if (
+    !item.pressingType &&
+    (hex === "#16121F" ||
+      hex === "#181422" ||
+      /\b(classic black|180g black|standard black|black vinyl)\b/i.test(label))
+  ) {
+    return "black";
+  }
+
+  const translucentHex =
+    hex === "#CFE2F4" ||
+    hex === "#C9DDF2" ||
+    hex === "#DCE9F7" ||
+    hex === "#E5ECF6" ||
+    hex === "#9CE2CB";
+  const translucentText =
+    /\b(clear|transparent|translucent|crystal|frosted|coke bottle|milky|see[- ]?through|smoky|smoke|ice)\b/i.test(
+      label,
+    );
+  if (item.isTranslucent === true || translucentHex || translucentText) {
+    return "translucent";
+  }
+  return "color";
+}
+
+function normalizeTextSegment(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\((?:deluxe|expanded|bonus|explicit|clean|remaster(?:ed)?|anniversary|edition|version|single|ep|lp)[^)]*\)/gi, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+-\s+(?:single|ep|deluxe.*)$/gi, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function normalizeAlbumLookupKey(artist: string, title: string): string {
+  const cleanArtist = normalizeTextSegment(
+    artist.split(/\b(?:feat\.?|ft\.?|featuring|,|&)\b/i)[0] || artist,
+  );
+  const cleanTitle = normalizeTextSegment(title);
+  return `${cleanArtist}::${cleanTitle}`;
+}
+
+function hashSlug(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export function isTrackOwnedInAlbum(
+  album: Pick<CollectedAlbum, "tracks">,
+  track: Pick<Track, "id" | "title">,
+): boolean {
+  const targetTitle = normalizeTextSegment(track.title);
+  return album.tracks.some((owned) => {
+    if (owned.id === track.id) return true;
+    return targetTitle.length > 0 && normalizeTextSegment(owned.title) === targetTitle;
+  });
+}
+
+export function findMatchingCollectedAlbum(
+  collectedAlbums: readonly CollectedAlbum[],
+  target: { collectionId?: string; artist: string; title: string },
+): CollectedAlbum | null {
+  if (target.collectionId) {
+    const byId = collectedAlbums.find(
+      (a) => a.collectionId === target.collectionId,
+    );
+    if (byId) return byId;
+  }
+  const targetKey = normalizeAlbumLookupKey(target.artist, target.title);
+  if (!targetKey || targetKey === "::") return null;
+  return (
+    collectedAlbums.find(
+      (a) => normalizeAlbumLookupKey(a.artist, a.title) === targetKey,
+    ) ?? null
+  );
+}
+
+export function calculateAlbumDiscount(
+  offer: {
+    collectionId: string;
+    artist: string;
+    title: string;
+    price: number;
+    trackCount: number;
+    tracks?: readonly Track[];
+  },
+  collectedAlbums: readonly CollectedAlbum[],
+): {
+  basePrice: number;
+  finalPrice: number;
+  ownedTrackCount: number;
+  totalTrackCount: number;
+  isOwnedFull: boolean;
+  hasOwnedTracks: boolean;
+  matchedAlbum: CollectedAlbum | null;
+} {
+  const matchedAlbum = findMatchingCollectedAlbum(collectedAlbums, {
+    collectionId: offer.collectionId,
+    artist: offer.artist,
+    title: offer.title,
+  });
+  const basePrice = Math.max(30, Math.min(50, Math.round(offer.price || 40)));
+  const totalTrackCount = Math.max(
+    1,
+    offer.tracks?.length || offer.trackCount || matchedAlbum?.totalAlbumTracks || 1,
+  );
+  const isOwnedFull = Boolean(matchedAlbum?.isFullAlbum);
+
+  let ownedTrackCount = 0;
+  if (matchedAlbum) {
+    if (offer.tracks && offer.tracks.length > 0) {
+      ownedTrackCount = offer.tracks.filter((t) =>
+        isTrackOwnedInAlbum(matchedAlbum, t),
+      ).length;
+      if (ownedTrackCount === 0 && matchedAlbum.tracks.length > 0) {
+        ownedTrackCount = Math.min(totalTrackCount, matchedAlbum.tracks.length);
+      }
+    } else {
+      ownedTrackCount = Math.min(totalTrackCount, matchedAlbum.tracks.length);
+    }
+  }
+
+  if (isOwnedFull) {
+    return {
+      basePrice,
+      finalPrice: 0,
+      ownedTrackCount: totalTrackCount,
+      totalTrackCount,
+      isOwnedFull: true,
+      hasOwnedTracks: true,
+      matchedAlbum,
+    };
+  }
+
+  if (matchedAlbum && ownedTrackCount > 0) {
+    const remainingRatio =
+      Math.max(0, totalTrackCount - ownedTrackCount) / totalTrackCount;
+    const rawDiscounted = Math.round(basePrice * remainingRatio);
+    const finalPrice = Math.max(5, Math.min(basePrice - 5, rawDiscounted));
+    return {
+      basePrice,
+      finalPrice,
+      ownedTrackCount,
+      totalTrackCount,
+      isOwnedFull: false,
+      hasOwnedTracks: true,
+      matchedAlbum,
+    };
+  }
+
+  return {
+    basePrice,
+    finalPrice: basePrice,
+    ownedTrackCount: 0,
+    totalTrackCount,
+    isOwnedFull: false,
+    hasOwnedTracks: false,
+    matchedAlbum: null,
+  };
+}
+
+export function groupTracksIntoStarterAlbums(
+  tracks: readonly Track[],
+  uid: string,
+  existingAlbums: readonly CollectedAlbum[],
+  startShelfOrder: number,
+): CollectedAlbum[] {
+  const cleanTracks = sanitizePortableTracks(tracks);
+  if (cleanTracks.length === 0) return [];
+
+  const groups = new Map<string, Track[]>();
+  for (const track of cleanTracks) {
+    const albumName =
+      track.album && track.album.trim() && !/^(single|unknown album)$/i.test(track.album.trim())
+        ? track.album.trim()
+        : track.title.trim();
+    const key = normalizeAlbumLookupKey(track.artist, albumName);
+    const list = groups.get(key) ?? [];
+    list.push(track);
+    groups.set(key, list);
+  }
+
+  const created: CollectedAlbum[] = [];
+  let orderOffset = Math.max(0, Math.floor(startShelfOrder));
+
+  for (const [key, groupTracks] of groups.entries()) {
+    const lead = groupTracks[0];
+    const albumTitle =
+      lead.album && lead.album.trim() && !/^(single|unknown album)$/i.test(lead.album.trim())
+        ? lead.album.trim().slice(0, 160)
+        : lead.title.trim().slice(0, 160);
+    const artistName = (lead.artist || "Independent Artist").trim().slice(0, 160);
+    const alreadyExists = existingAlbums.some(
+      (a) =>
+        normalizeAlbumLookupKey(a.artist, a.title) === key ||
+        groupTracks.every((gt) => isTrackOwnedInAlbum(a, gt)),
+    );
+    if (alreadyExists) continue;
+
+    const dedupedTracks: Track[] = [];
+    const seenTrackTitles = new Set<string>();
+    for (const gt of groupTracks) {
+      const nt = normalizeTextSegment(gt.title) || gt.id;
+      if (seenTrackTitles.has(nt)) continue;
+      seenTrackTitles.add(nt);
+      dedupedTracks.push(gt);
+    }
+    if (dedupedTracks.length === 0) continue;
+
+    const hash = hashSlug(key);
+    const collectionId = `starter-${hash}`;
+    const docId = `album-${collectionId}`;
+    const art = dedupedTracks.find((t) => t.art)?.art ?? null;
+    const year = dedupedTracks.find((t) => t.year)?.year ?? "";
+    const genre = dedupedTracks.find((t) => t.genre)?.genre ?? "Pop";
+
+    created.push({
+      id: docId,
+      uid,
+      collectionId,
+      title: albumTitle,
+      artist: artistName,
+      year,
+      genre,
+      art,
+      trackCount: dedupedTracks.length,
+      totalAlbumTracks: dedupedTracks.length,
+      tracks: dedupedTracks,
+      pressing: { ...CLASSIC_BLACK_PRESSING },
+      unlockedPressingTiers: ["black"],
+      isFullAlbum: false,
+      pricePaid: 0,
+      source: "starter-playlist",
+      isPinned: false,
+      shelfOrder: orderOffset++,
+      personalNote: "",
+      purchasedAtMs: Date.now(),
+    });
+  }
+
+  return created;
+}
+
+const FALLBACK_TIER_SWATCHES = [
+  { hex: "#DC2626", label: "Ruby Red" },
+  { hex: "#2563EB", label: "Cobalt Blue" },
+  { hex: "#0D9488", label: "Seafoam" },
+  { hex: "#9333EA", label: "Amethyst Violet" },
+  { hex: "#EA580C", label: "Sunset Amber" },
+  { hex: "#DB2777", label: "Rose Magenta" },
+];
+
+export function pressingVariantToSpec(variant: PressingVariant): AlbumPressingSpec {
+  return {
+    pressingType: variant.pressingType,
+    primaryHex: variant.primaryHex,
+    secondaryHex: variant.secondaryHex,
+    splatterColors: variant.splatterColors ?? null,
+    splatterStyle: variant.splatterStyle ?? null,
+    isTranslucent: Boolean(variant.isTranslucent),
+    editionLabel: variant.label,
+  };
+}
+
+export function buildFiveTierPressingVariants(
+  discInfo: Partial<DiscArtMetadata> | null | undefined,
+  artist: string,
+  album: string,
+  artUrl?: string | null,
+): {
+  byTier: Record<VinylPressingTier, PressingVariant[]>;
+  all: PressingVariant[];
+} {
+  const byTier: Record<VinylPressingTier, PressingVariant[]> = {
+    black: [],
+    color: [],
+    translucent: [],
+    splatter: [],
+    liquid: [],
+  };
+
+  const candidates: PressingVariant[] = [...(discInfo?.variants ?? [])];
+  if (discInfo?.vinylColorHex || discInfo?.vinylColorLabel || discInfo?.pressingType) {
+    candidates.unshift({
+      id: "discogs-primary",
+      label: discInfo.vinylColorLabel || "Discogs Pressing",
+      pressingType: discInfo.pressingType ?? null,
+      primaryHex: discInfo.vinylColorHex || "#16121F",
+      secondaryHex: discInfo.vinylSecondaryHex ?? null,
+      splatterColors: discInfo.splatterColors ?? null,
+      splatterStyle: discInfo.splatterStyle ?? null,
+      isTranslucent: discInfo.isTranslucent,
+      format: discInfo.pressingFormat || "Vinyl LP",
+      vaultTag: null,
+      artUrl: discInfo.discArtUrl ?? artUrl ?? null,
+      source: discInfo.source || "discogs",
+    });
+  }
+
+  const seenByTier = new Map<VinylPressingTier, Set<string>>();
+  for (const tier of PRESSING_TIER_ORDER) {
+    seenByTier.set(tier, new Set<string>());
+  }
+
+  for (const raw of candidates) {
+    if (!raw || !raw.label) continue;
+    const tier = classifyPressingTier(raw);
+    const dedupe = `${raw.label.toLowerCase()}|${raw.primaryHex.toLowerCase()}`;
+    const seen = seenByTier.get(tier)!;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    byTier[tier].push({
+      ...raw,
+      tier,
+      artUrl: raw.artUrl ?? artUrl ?? null,
+    });
+  }
+
+  // Ensure every tier has at least one playable pressing grounded in Discogs / deterministic studio pressings
+  const seedNum = Number.parseInt(hashSlug(`${artist}::${album}`), 36) || 7;
+  const accent = FALLBACK_TIER_SWATCHES[seedNum % FALLBACK_TIER_SWATCHES.length];
+  const secondaryAccent =
+    FALLBACK_TIER_SWATCHES[(seedNum + 2) % FALLBACK_TIER_SWATCHES.length];
+
+  if (byTier.black.length === 0) {
+    byTier.black.push({
+      id: "tier-black-180g",
+      label: CLASSIC_BLACK_PRESSING.editionLabel,
+      pressingType: null,
+      tier: "black",
+      primaryHex: CLASSIC_BLACK_PRESSING.primaryHex,
+      secondaryHex: null,
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: false,
+      format: '180g 12" Vinyl LP',
+      vaultTag: null,
+      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
+      source: "discogs",
+    });
+  }
+
+  if (byTier.color.length === 0) {
+    byTier.color.push({
+      id: "tier-color-std",
+      label: `${accent.label} Vinyl`,
+      pressingType: "color",
+      tier: "color",
+      primaryHex: accent.hex,
+      secondaryHex: null,
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: false,
+      format: "Colored Vinyl LP",
+      vaultTag: "Discogs Catalog",
+      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
+      source: "discogs",
+    });
+  }
+
+  if (byTier.translucent.length === 0) {
+    const baseColor = byTier.color[0];
+    const transHex =
+      baseColor && baseColor.primaryHex !== "#16121F"
+        ? baseColor.primaryHex
+        : accent.hex;
+    const transName =
+      baseColor && !/translucent|clear/i.test(baseColor.label)
+        ? `Translucent ${baseColor.label.replace(/\s+vinyl$/i, "")} Vinyl`
+        : `Translucent ${accent.label} Vinyl`;
+    byTier.translucent.push({
+      id: "tier-translucent-std",
+      label: transName,
+      pressingType: "color",
+      tier: "translucent",
+      primaryHex: transHex,
+      secondaryHex: null,
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: true,
+      format: "Translucent Vinyl LP",
+      vaultTag: "Discogs Edition",
+      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
+      source: "discogs",
+    });
+  }
+
+  if (byTier.splatter.length === 0) {
+    byTier.splatter.push({
+      id: "tier-splatter-std",
+      label: `Crystal Clear w/ ${accent.label} & ${secondaryAccent.label} Splatter`,
+      pressingType: "splatter",
+      tier: "splatter",
+      primaryHex: "#CFE2F4",
+      secondaryHex: accent.hex,
+      splatterColors: [accent.hex, secondaryAccent.hex],
+      splatterStyle: "streaks",
+      isTranslucent: true,
+      format: "Splatter Vinyl LP",
+      vaultTag: "Indie Exclusive",
+      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
+      source: "discogs",
+    });
+  }
+
+  if (byTier.liquid.length === 0) {
+    byTier.liquid.push({
+      id: "tier-liquid-std",
+      label: `${accent.label} Liquid-Filled Vinyl`,
+      pressingType: "liquid",
+      tier: "liquid",
+      primaryHex: "#CFE2F4",
+      secondaryHex: accent.hex,
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: true,
+      format: "Liquid-Filled Vinyl LP",
+      vaultTag: "Bad World",
+      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
+      source: "discogs",
+    });
+  }
+
+  const all: PressingVariant[] = [
+    ...byTier.liquid,
+    ...byTier.splatter,
+    ...byTier.translucent,
+    ...byTier.color,
+    ...byTier.black,
+  ];
+  return { byTier, all };
+}
+
+export function buildTierPressingSpec(
+  tier: VinylPressingTier,
+  discInfo: Partial<DiscArtMetadata> | null | undefined,
+  artist: string,
+  album: string,
+): AlbumPressingSpec {
+  const { byTier } = buildFiveTierPressingVariants(discInfo, artist, album);
+  const top = byTier[tier][0] ?? byTier.black[0];
+  return pressingVariantToSpec(top);
+}
+
+export function resolveTrackPressingAccess(
+  track: Track | null,
+  collectedAlbums: readonly CollectedAlbum[],
+  rawDiscInfo: DiscArtMetadata | null | undefined,
+): {
+  matchedAlbum: CollectedAlbum | null;
+  isFullAlbum: boolean;
+  unlockedTiers: VinylPressingTier[];
+  nextLockedTier: VinylPressingTier | null;
+  fiveTierData: ReturnType<typeof buildFiveTierPressingVariants>;
+  effectiveDiscInfo: DiscArtMetadata | null;
+} {
+  if (!track) {
+    return {
+      matchedAlbum: null,
+      isFullAlbum: false,
+      unlockedTiers: ["black"],
+      nextLockedTier: "color",
+      fiveTierData: buildFiveTierPressingVariants(null, "", ""),
+      effectiveDiscInfo: null,
+    };
+  }
+
+  const matchedAlbum =
+    findMatchingCollectedAlbum(collectedAlbums, {
+      artist: track.artist,
+      title: track.album || track.title,
+    }) ??
+    collectedAlbums.find((album) => isTrackOwnedInAlbum(album, track)) ??
+    null;
+
+  const isFullAlbum = Boolean(matchedAlbum?.isFullAlbum);
+  const unlockedTiers: VinylPressingTier[] = isFullAlbum
+    ? [...PRESSING_TIER_ORDER]
+    : matchedAlbum
+      ? sortUnlockedPressingTiers(matchedAlbum.unlockedPressingTiers)
+      : ["black"];
+  const unlockedSet = new Set<VinylPressingTier>(unlockedTiers);
+  const nextLockedTier = getNextLockedPressingTier(unlockedTiers);
+
+  const fiveTierData = buildFiveTierPressingVariants(
+    rawDiscInfo,
+    track.artist,
+    track.album || track.title,
+    track.art,
+  );
+  const unlockedVariants = fiveTierData.all.filter((v) =>
+    unlockedSet.has(classifyPressingTier(v)),
+  );
+
+  // Pick the highest unlocked tier pressing (Black on initial start -> Color -> Translucent -> Splatter -> Liquid)
+  let highestTier: VinylPressingTier = "black";
+  for (const t of PRESSING_TIER_ORDER) {
+    if (unlockedSet.has(t)) highestTier = t;
+  }
+
+  let activeDefault: PressingVariant | undefined;
+  if (matchedAlbum && classifyPressingTier(matchedAlbum.pressing) === highestTier) {
+    // Prefer real Discogs match if rawDiscInfo brought one for that tier, otherwise album's stored pressing
+    const discogsMatch = fiveTierData.byTier[highestTier].find(
+      (v) => v.source === "discogs" || v.source === "web-search" || v.source === "musicbrainz",
+    );
+    activeDefault = discogsMatch ?? fiveTierData.byTier[highestTier][0];
+  } else {
+    activeDefault = fiveTierData.byTier[highestTier][0];
+  }
+
+  const effectiveDiscInfo: DiscArtMetadata = activeDefault
+    ? {
+        discArtUrl: activeDefault.artUrl ?? rawDiscInfo?.discArtUrl ?? null,
+        vinylColorHex: activeDefault.primaryHex,
+        vinylSecondaryHex: activeDefault.secondaryHex,
+        splatterColors: activeDefault.splatterColors ?? null,
+        splatterStyle: activeDefault.splatterStyle ?? null,
+        isTranslucent: activeDefault.isTranslucent,
+        vinylColorLabel: activeDefault.label,
+        pressingType: activeDefault.pressingType,
+        pressingFormat: activeDefault.format,
+        source:
+          activeDefault.source === "musicbrainz" ||
+          activeDefault.source === "web-search" ||
+          activeDefault.source === "discogs"
+            ? activeDefault.source
+            : "discogs",
+        variants: unlockedVariants,
+      }
+    : {
+        discArtUrl: rawDiscInfo?.discArtUrl ?? null,
+        vinylColorHex: CLASSIC_BLACK_PRESSING.primaryHex,
+        vinylSecondaryHex: null,
+        splatterColors: null,
+        splatterStyle: null,
+        isTranslucent: false,
+        vinylColorLabel: CLASSIC_BLACK_PRESSING.editionLabel,
+        pressingType: null,
+        pressingFormat: '180g 12" Vinyl LP',
+        source: "discogs",
+        variants: unlockedVariants,
+      };
+
+  return {
+    matchedAlbum,
+    isFullAlbum,
+    unlockedTiers,
+    nextLockedTier,
+    fiveTierData,
+    effectiveDiscInfo,
+  };
+}
+
+export function sanitizeCollectedAlbum(
+  raw: Record<string, unknown>,
+  fallbackId: string,
+  fallbackUid: string,
+): CollectedAlbum | null {
+  const title = typeof raw.title === "string" ? raw.title.trim().slice(0, 160) : "";
+  const artist = typeof raw.artist === "string" ? raw.artist.trim().slice(0, 160) : "";
+  const collectionId =
+    typeof raw.collectionId === "string" && raw.collectionId.trim()
+      ? raw.collectionId.trim().slice(0, 64)
+      : fallbackId;
+  const tracks = sanitizePortableTracks(raw.tracks);
+  if (!title || !artist || tracks.length === 0) return null;
+
+  const source: CollectedAlbum["source"] =
+    raw.source === "wildcard" ||
+    raw.source === "starter-playlist" ||
+    raw.source === "single-tracks"
+      ? raw.source
+      : "daily-pick";
+
+  const isFullAlbum =
+    typeof raw.isFullAlbum === "boolean"
+      ? raw.isFullAlbum
+      : source === "daily-pick" || source === "wildcard";
+
+  const rawTotal = Number(raw.totalAlbumTracks ?? tracks.length);
+  const totalAlbumTracks = Number.isFinite(rawTotal)
+    ? Math.max(tracks.length, Math.min(50, Math.round(rawTotal)))
+    : tracks.length;
+
+  const rawPrice = Number(
+    raw.pricePaid ?? (source === "starter-playlist" ? 0 : 40),
+  );
+  const pricePaid = Number.isFinite(rawPrice)
+    ? Math.max(0, Math.min(500, Math.round(rawPrice)))
+    : source === "starter-playlist"
+      ? 0
+      : 40;
+
+  const unlockedPressingTiers = isFullAlbum
+    ? [...PRESSING_TIER_ORDER]
+    : sortUnlockedPressingTiers(raw.unlockedPressingTiers);
+
+  return {
+    id: fallbackId,
+    uid: typeof raw.uid === "string" && raw.uid.trim() ? raw.uid.trim() : fallbackUid,
+    collectionId,
+    title,
+    artist,
+    year: typeof raw.year === "string" ? raw.year.trim().slice(0, 16) : "",
+    genre: typeof raw.genre === "string" ? raw.genre.trim().slice(0, 64) : "Music",
+    art: typeof raw.art === "string" && raw.art.trim() ? raw.art.trim().slice(0, 512) : null,
+    trackCount: tracks.length,
+    totalAlbumTracks,
+    tracks,
+    pressing: sanitizeAlbumPressing(raw.pressing),
+    unlockedPressingTiers,
+    isFullAlbum,
+    pricePaid,
+    source,
+    isPinned: Boolean(raw.isPinned),
+    shelfOrder:
+      typeof raw.shelfOrder === "number" && Number.isFinite(raw.shelfOrder)
+        ? Math.max(0, Math.floor(raw.shelfOrder))
+        : 0,
+    personalNote:
+      typeof raw.personalNote === "string" ? raw.personalNote.slice(0, 500) : "",
+    purchasedAtMs:
+      typeof raw.purchasedAtMs === "number" && Number.isFinite(raw.purchasedAtMs)
+        ? raw.purchasedAtMs
+        : Date.now(),
+  };
+}
+
+export function loadCachedDailyStore(dateKey: string): RecordStoreOffer[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(DAILY_STORE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      dateKey?: string;
+      offers?: RecordStoreOffer[];
+      savedAt?: number;
+    };
+    if (
+      parsed.dateKey !== dateKey ||
+      !Array.isArray(parsed.offers) ||
+      parsed.offers.length === 0
+    ) {
+      return null;
+    }
+    return parsed.offers;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedDailyStore(dateKey: string, offers: RecordStoreOffer[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      DAILY_STORE_CACHE_KEY,
+      JSON.stringify({ dateKey, offers, savedAt: Date.now() }),
+    );
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadGuestCollectedAlbums(): CollectedAlbum[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(GUEST_COLLECTED_ALBUMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: CollectedAlbum[] = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const item = parsed[i];
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const id =
+        typeof rec.id === "string" && rec.id.trim()
+          ? rec.id.trim().slice(0, 80)
+          : `album-${i}`;
+      const clean = sanitizeCollectedAlbum(rec, id, "guest");
+      if (clean) out.push(clean);
+    }
+    return out.sort((a, b) => a.shelfOrder - b.shelfOrder);
+  } catch {
+    return [];
+  }
+}
+
+export function saveGuestCollectedAlbums(albums: CollectedAlbum[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(GUEST_COLLECTED_ALBUMS_KEY, JSON.stringify(albums));
+  } catch {
+    // Ignore quota issues
+  }
+}
+
+export function reorderShelfAlbums(
+  albums: CollectedAlbum[],
+  albumId: string,
+  direction: "earlier" | "later",
+): { nextAlbums: CollectedAlbum[]; changedPairs: Array<{ id: string; shelfOrder: number }> } {
+  const sorted = [...albums].sort((a, b) => a.shelfOrder - b.shelfOrder);
+  const idx = sorted.findIndex((a) => a.id === albumId);
+  if (idx === -1) return { nextAlbums: albums, changedPairs: [] };
+
+  const targetIdx = direction === "earlier" ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= sorted.length) {
+    return { nextAlbums: albums, changedPairs: [] };
+  }
+
+  const copy = [...sorted];
+  const [moved] = copy.splice(idx, 1);
+  copy.splice(targetIdx, 0, moved);
+
+  const normalized = copy.map((item, i) => ({
+    ...item,
+    shelfOrder: i,
+  }));
+
+  const changedPairs = normalized
+    .filter((item, i) => sorted[i]?.id !== item.id || albums.find((orig) => orig.id === item.id)?.shelfOrder !== item.shelfOrder)
+    .map((item) => ({ id: item.id, shelfOrder: item.shelfOrder }));
+
+  return { nextAlbums: normalized, changedPairs };
+}

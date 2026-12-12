@@ -94,12 +94,20 @@ export type BanterLength = "short" | "balanced" | "deep";
 
 export type VinylPressingType = "liquid" | "splatter" | "color";
 
+export type VinylPressingTier =
+  | "black"
+  | "color"
+  | "translucent"
+  | "splatter"
+  | "liquid";
+
 export type VinylSplatterStyle = "starburst" | "streaks" | "speckled" | "multicolor";
 
 export interface PressingVariant {
   id: string;
   label: string;
   pressingType: VinylPressingType | null;
+  tier?: VinylPressingTier;
   primaryHex: string;
   secondaryHex: string | null;
   splatterColors?: string[] | null;
@@ -380,6 +388,75 @@ export interface StudySessionRecord {
   completedAtMs: number;
 }
 
+export interface StudentTasteProfile {
+  topGenres: string[];
+  topArtists: string[];
+  preferredDecades: string[];
+  recentSeeds: string[];
+}
+
+export interface DailyStoreState {
+  dateKey: string;
+  purchasedOfferIds: string[];
+  wildcardUsedDate: string | null;
+}
+
+export interface AlbumPressingSpec {
+  pressingType: VinylPressingType | null;
+  primaryHex: string;
+  secondaryHex: string | null;
+  splatterColors: string[] | null;
+  splatterStyle: VinylSplatterStyle | null;
+  isTranslucent: boolean;
+  editionLabel: string;
+}
+
+export interface RecordStoreArtistResult {
+  artistId: string;
+  name: string;
+  genre: string;
+  art: string | null;
+}
+
+export interface RecordStoreOffer {
+  offerId: string;
+  collectionId: string;
+  title: string;
+  artist: string;
+  year: string;
+  genre: string;
+  art: string | null;
+  trackCount: number;
+  tracks: Track[];
+  pressing: AlbumPressingSpec;
+  price: number;
+  rationale: string;
+  isWildcardSlot?: boolean;
+}
+
+export interface CollectedAlbum {
+  id: string;
+  uid: string;
+  collectionId: string;
+  title: string;
+  artist: string;
+  year: string;
+  genre: string;
+  art: string | null;
+  trackCount: number;
+  totalAlbumTracks: number;
+  tracks: Track[];
+  pressing: AlbumPressingSpec;
+  unlockedPressingTiers: VinylPressingTier[];
+  isFullAlbum: boolean;
+  pricePaid: number;
+  source: "daily-pick" | "wildcard" | "starter-playlist" | "single-tracks";
+  isPinned: boolean;
+  shelfOrder: number;
+  personalNote: string;
+  purchasedAtMs: number;
+}
+
 export interface StudentProfile {
   uid: string;
   displayName: string;
@@ -388,5 +465,9 @@ export interface StudentProfile {
   completedSessions: number;
   unlockedItems: ShopItemId[];
   settings: StudioSettings;
+  tasteProfile: StudentTasteProfile;
+  dailyStoreState: DailyStoreState;
+  hasPickedStarterPlaylist: boolean;
 }
+
 

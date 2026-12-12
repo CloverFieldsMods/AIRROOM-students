@@ -787,7 +787,7 @@ export default function StudioCustomizerModal({
                           <span>AI Co-Host Banter is locked</span>
                         </p>
                         <p className="text-[var(--ps-muted)] mt-0.5">
-                          Unlock AI Co-Host Banter in the Coin Shop to hear live radio commentary breaks.
+                          Unlock AI Co-Host Banter in the Record Store (Studio Cosmetics tab) to hear live radio commentary breaks.
                         </p>
                       </div>
                       {onOpenShop && (
@@ -799,7 +799,7 @@ export default function StudioCustomizerModal({
                           }}
                           className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
                         >
-                          Open Coin Shop
+                          Open Record Store
                         </button>
                       )}
                     </div>

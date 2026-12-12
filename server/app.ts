@@ -10,6 +10,13 @@ import { lookupPlaylist, lookupTrack, searchTracksCatalog } from "./itunes.ts";
 import { generateAutoDjTrackQueries, generateBanterScript } from "./llm.ts";
 import { curateOrbCrate } from "./orbCurate.ts";
 import {
+  fetchAlbumEditionDetails,
+  fetchRecordStoreArtistAlbums,
+  generateDailyRecordStore,
+  searchRecordStoreAlbums,
+  searchRecordStoreArtists,
+} from "./recordStore.ts";
+import {
   attachLiveRoomWebSocketServer,
   createLiveRoom,
   getLiveRoomState,
@@ -29,6 +36,7 @@ import type {
   HostPersona,
   LiveRoomState,
   ShareSnapshotPayload,
+  StudentTasteProfile,
   Track,
   TransitionBridgeContext,
 } from "../src/types.ts";
@@ -955,6 +963,160 @@ export async function createPopStudioServer(
       return;
     }
     res.json(state);
+  });
+
+  app.post("/api/record-store/daily", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as {
+        dateKey?: unknown;
+        tasteProfile?: Partial<StudentTasteProfile>;
+        ownedCollectionIds?: unknown;
+      };
+      const dateKey =
+        typeof body.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dateKey)
+          ? body.dateKey
+          : new Date().toISOString().slice(0, 10);
+
+      const rawTaste = body.tasteProfile ?? {};
+      const cleanStrings = (arr: unknown, max: number) =>
+        Array.isArray(arr)
+          ? arr
+              .filter((s): s is string => typeof s === "string" && Boolean(s.trim()))
+              .map((s) => s.trim().slice(0, 80))
+              .slice(0, max)
+          : [];
+
+      const tasteProfile: StudentTasteProfile = {
+        topGenres: cleanStrings(rawTaste.topGenres, 8),
+        topArtists: cleanStrings(rawTaste.topArtists, 10),
+        preferredDecades: cleanStrings(rawTaste.preferredDecades, 5),
+        recentSeeds: cleanStrings(rawTaste.recentSeeds, 10),
+      };
+
+      const ownedCollectionIds = cleanStrings(body.ownedCollectionIds, 200);
+      const offers = await generateDailyRecordStore({
+        dateKey,
+        tasteProfile,
+        ownedCollectionIds,
+      });
+      res.json({ dateKey, offers });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not load today's Record Store selection.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/record-store/artists", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { query?: unknown; limit?: unknown };
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      const limit = typeof body.limit === "number" ? body.limit : 8;
+      if (!query) {
+        res.json({ artists: [] });
+        return;
+      }
+      const artists = await searchRecordStoreArtists(query, limit);
+      res.json({ artists });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Artist search failed.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post(
+    "/api/record-store/artist-albums",
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as {
+          artistId?: unknown;
+          artistName?: unknown;
+          limit?: unknown;
+        };
+        const artistId =
+          typeof body.artistId === "string" ? body.artistId.trim() : "";
+        const artistName =
+          typeof body.artistName === "string" ? body.artistName.trim() : "";
+        const limit = typeof body.limit === "number" ? body.limit : 24;
+
+        if (!artistId && !artistName) {
+          res.status(400).json({ error: "Artist identifier is required." });
+          return;
+        }
+
+        const albums = await fetchRecordStoreArtistAlbums({
+          artistId,
+          artistName,
+          limit,
+        });
+        res.json({ albums });
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not load albums for this artist.";
+        res.status(500).json({ error: message });
+      }
+    },
+  );
+
+  app.post("/api/record-store/search", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { query?: unknown; limit?: unknown };
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      const limit = typeof body.limit === "number" ? body.limit : 8;
+      if (!query) {
+        res.json({ albums: [] });
+        return;
+      }
+      const albums = await searchRecordStoreAlbums(query, limit);
+      res.json({ albums });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Album search failed.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/record-store/album", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as {
+        collectionId?: unknown;
+        title?: unknown;
+        artist?: unknown;
+        isWildcard?: unknown;
+        enrichYoutube?: unknown;
+      };
+      const collectionId =
+        typeof body.collectionId === "string" ? body.collectionId.trim() : "";
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const artist = typeof body.artist === "string" ? body.artist.trim() : "";
+
+      if (!collectionId && !title) {
+        res.status(400).json({ error: "Album identifier is required." });
+        return;
+      }
+
+      const album = await fetchAlbumEditionDetails({
+        collectionId,
+        title,
+        artist,
+        isWildcard: Boolean(body.isWildcard),
+        enrichYoutube: body.enrichYoutube !== false,
+      });
+      if (!album) {
+        res.status(404).json({ error: "Could not load tracks for this album." });
+        return;
+      }
+      res.json({ album });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to load album edition.";
+      res.status(500).json({ error: message });
+    }
   });
 
   const releaseDir = path.resolve(distDir, "..", "release");

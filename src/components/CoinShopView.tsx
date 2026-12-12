@@ -40,6 +40,7 @@ interface CoinShopViewProps {
   isPurchasingId: ShopItemId | null;
   shopError: string | null;
   prefersReducedMotion: boolean;
+  embedded?: boolean;
   onPurchaseItem: (item: ShopItem) => void;
   onEquipItem: (item: ShopItem) => void;
   onOpenBooth: () => void;
@@ -132,6 +133,7 @@ export default function CoinShopView({
   isPurchasingId,
   shopError,
   prefersReducedMotion,
+  embedded = false,
   onPurchaseItem,
   onEquipItem,
   onOpenBooth,
@@ -152,7 +154,7 @@ export default function CoinShopView({
   return (
     <motion.section
       key="student-coin-shop"
-      aria-label="Student Coin Shop"
+      aria-label="Studio Cosmetics Shop"
       initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
@@ -160,83 +162,87 @@ export default function CoinShopView({
       className="space-y-6"
     >
       {/* Top Shop Summary */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-[var(--ps-muted)]">
-            Student Progression · {unlockedCount} of {totalCount} upgrades unlocked
-          </p>
-          <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-            Coin Shop &amp; Studio Upgrades
-          </h1>
-          <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            Complete timed study sessions in the Study Booth to earn 2 coins per minute. Unlock new music decks, visual themes, and AI radio tools.
-          </p>
-        </div>
+      {!embedded && (
+        <>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium text-[var(--ps-muted)]">
+                Student Progression · {unlockedCount} of {totalCount} upgrades unlocked
+              </p>
+              <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
+                Studio Cosmetics &amp; Upgrades
+              </h1>
+              <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
+                Complete timed study sessions in the Study Booth to earn 2 coins per minute. Unlock new music decks, visual themes, and AI radio tools.
+              </p>
+            </div>
 
-        <div className="liquid-glass-surface rounded-2xl px-4 py-3 flex items-center gap-5 shrink-0">
-          <div>
-            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Coin Balance
-            </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1.5">
-              <Coins className="w-4 h-4 text-amber-500" aria-hidden="true" />
-              <span>{profile.coins}</span>
-            </p>
+            <div className="liquid-glass-surface rounded-2xl px-4 py-3 flex items-center gap-5 shrink-0">
+              <div>
+                <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                  Coin Balance
+                </p>
+                <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1.5">
+                  <Coins className="w-4 h-4 text-amber-500" aria-hidden="true" />
+                  <span>{profile.coins}</span>
+                </p>
+              </div>
+              <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
+              <div>
+                <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                  Focus Logged
+                </p>
+                <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
+                  {profile.totalStudyMinutes}m
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
-          <div>
-            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Focus Logged
-            </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
-              {profile.totalStudyMinutes}m
-            </p>
-          </div>
-        </div>
-      </div>
 
-      {!isSignedIn && (
-        <div className="rounded-2xl liquid-glass-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs sm:text-sm text-[var(--ps-ink)]">
-            <span className="font-semibold">Guest Mode active.</span>{" "}
-            <span className="text-[var(--ps-muted)]">
-              Sign in with Google to save your coin balance, shop unlocks, and study history to the cloud.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-          >
-            <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sign in with Google</span>
-          </button>
-        </div>
-      )}
+          {!isSignedIn && (
+            <div className="rounded-2xl liquid-glass-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm text-[var(--ps-ink)]">
+                <span className="font-semibold">Guest Mode active.</span>{" "}
+                <span className="text-[var(--ps-muted)]">
+                  Sign in with Google to save your coin balance, collection, and study history to the cloud.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign in with Google</span>
+              </button>
+            </div>
+          )}
 
-      {isFocusLocked && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 font-medium">
-            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-            Study timer is active. Purchases and deck switching are locked until your session completes.
-          </span>
-          <button
-            type="button"
-            onClick={onOpenBooth}
-            className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap shrink-0"
-          >
-            Return to Timer
-          </button>
-        </div>
-      )}
+          {isFocusLocked && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 font-medium">
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                Study timer is active. Purchases and deck switching are locked until your session completes.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenBooth}
+                className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                Return to Timer
+              </button>
+            </div>
+          )}
 
-      {shopError && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)]"
-        >
-          {shopError}
-        </div>
+          {shopError && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)]"
+            >
+              {shopError}
+            </div>
+          )}
+        </>
       )}
 
       {/* Category Filter Tabs */}

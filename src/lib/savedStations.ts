@@ -3,6 +3,7 @@ import { sanitizeStudioSettings } from "./studioSettings";
 import type { BanterMode, HostDuo, SavedStation, StudioSettings, Track } from "../types";
 
 export const SAVED_STATIONS_STORAGE_KEY = "pop-studio-saved-stations-v1";
+export const FREE_CUSTOM_PLAYLIST_LIMIT = 1;
 const MAX_SAVED_STATIONS = 24;
 
 function isSafeMediaUrl(value: unknown): value is string {
@@ -39,7 +40,7 @@ export function sanitizePortableTracks(rawTracks: unknown): Track[] {
               typeof id === "string" && /^[A-Za-z0-9_-]{11}$/.test(id),
           )
           .slice(0, 5)
-      : undefined;
+      : [];
 
     cleaned.push({
       id:
@@ -54,7 +55,7 @@ export function sanitizePortableTracks(rawTracks: unknown): Track[] {
       art,
       preview,
       youtubeId,
-      youtubeCandidates,
+      ...(youtubeCandidates.length > 0 ? { youtubeCandidates } : {}),
       matched: Boolean(preview || youtubeId),
       ...(typeof rec.requestNote === "string" && rec.requestNote.trim()
         ? { requestNote: rec.requestNote.trim().slice(0, 140) }

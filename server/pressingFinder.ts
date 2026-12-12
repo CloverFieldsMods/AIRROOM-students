@@ -638,7 +638,7 @@ function mergePressingVariants(
       if (vb !== va) return vb - va;
       return (b.artUrl ? 1 : 0) - (a.artUrl ? 1 : 0);
     })
-    .slice(0, 18);
+    .slice(0, 24);
 }
 
 function makeVariantId(label: string, source: string, idx: number): string {
@@ -1222,6 +1222,24 @@ async function lookupViaDiscogsApi(
         ...(typeof detected.isTranslucent === "boolean"
           ? { isTranslucent: detected.isTranslucent }
           : {}),
+        format: Array.isArray(item.format) && item.format.length > 0
+          ? item.format.slice(0, 3).join(" · ")
+          : "Vinyl LP",
+        vaultTag: extractVaultTag(scoreRaw),
+        artUrl: validCover,
+        source: "discogs",
+      });
+    } else if (
+      isBlackOnlyPressing(formatText) ||
+      (/\b(vinyl|lp)\b/i.test(formatText) && !isPictureDiscText(formatText, true))
+    ) {
+      discogsVariants.push({
+        id: makeVariantId("classic-black-180g", "discogs", varSeq++),
+        label: /\b180g\b/i.test(formatText) ? "180g Black Vinyl" : "Classic Black Vinyl",
+        pressingType: null,
+        primaryHex: "#16121F",
+        secondaryHex: null,
+        isTranslucent: false,
         format: Array.isArray(item.format) && item.format.length > 0
           ? item.format.slice(0, 3).join(" · ")
           : "Vinyl LP",

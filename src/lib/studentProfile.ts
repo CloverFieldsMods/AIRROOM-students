@@ -7,11 +7,11 @@ import {
   increment,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Timestamp,
 } from "firebase/firestore";
@@ -23,6 +23,21 @@ import {
   googleProvider,
   handleFirestoreError,
 } from "./firebase";
+import {
+  CLASSIC_BLACK_PRESSING,
+  DEFAULT_TASTE_PROFILE,
+  PRESSING_TIER_ORDER,
+  SINGLE_TRACK_PRICE,
+  createDefaultDailyStoreState,
+  getLocalDateKey,
+  isTrackOwnedInAlbum,
+  mergeTracksIntoTasteProfile,
+  sanitizeAlbumPressing,
+  sanitizeCollectedAlbum,
+  sanitizeDailyStoreState,
+  sanitizeTasteProfile,
+  sortUnlockedPressingTiers,
+} from "./recordStore";
 import { sanitizeHostDuo } from "./hosts";
 import { sanitizePortableTracks } from "./savedStations";
 import { DEFAULT_STUDIO_SETTINGS, sanitizeStudioSettings } from "./studioSettings";
@@ -34,11 +49,17 @@ import {
   sanitizeUnlockedItems,
 } from "./studentShop";
 import type {
+  AlbumPressingSpec,
+  CollectedAlbum,
+  RecordStoreOffer,
   SavedStation,
   ShopItemId,
   StudentProfile,
+  StudentTasteProfile,
   StudioSettings,
   StudySessionRecord,
+  Track,
+  VinylPressingTier,
 } from "../types";
 
 const GUEST_PROFILE_STORAGE_KEY = "airroom-student-guest-v1";
@@ -56,6 +77,9 @@ export function createDefaultStudentProfile(
     completedSessions: 0,
     unlockedItems: [],
     settings: sanitizeSettingsForEntitlements(DEFAULT_STUDIO_SETTINGS, []),
+    tasteProfile: { ...DEFAULT_TASTE_PROFILE },
+    dailyStoreState: createDefaultDailyStoreState(),
+    hasPickedStarterPlaylist: false,
   };
 }
 
@@ -95,6 +119,9 @@ function sanitizeProfileData(
       sanitizeStudioSettings(raw?.settings),
       unlockedItems,
     ),
+    tasteProfile: sanitizeTasteProfile(raw?.tasteProfile),
+    dailyStoreState: sanitizeDailyStoreState(raw?.dailyStoreState),
+    hasPickedStarterPlaylist: Boolean(raw?.hasPickedStarterPlaylist),
   };
 }
 
@@ -158,37 +185,74 @@ export async function signOutStudent(): Promise<void> {
   await signOut(auth);
 }
 
+function stripUndefinedForFirestore<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedForFirestore(item)) as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    // Preserve Firestore FieldValue sentinels (serverTimestamp, increment) and Date instances
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      out[k] = stripUndefinedForFirestore(v);
+    }
+  }
+  return out as T;
+}
+
 export async function ensureCloudStudentProfile(user: User): Promise<StudentProfile> {
   const path = `users/${user.uid}`;
   const ref = doc(db, "users", user.uid);
   const fallbackName = (user.displayName || user.email?.split("@")[0] || "Student").slice(0, 80);
 
+  let snap;
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return sanitizeProfileData(
-        snap.data() as Record<string, unknown>,
-        user.uid,
-        fallbackName,
-      );
-    }
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 
-    const cleanSettings = sanitizeSettingsForEntitlements(
-      DEFAULT_STUDIO_SETTINGS,
-      [],
+  if (snap.exists()) {
+    return sanitizeProfileData(
+      snap.data() as Record<string, unknown>,
+      user.uid,
+      fallbackName,
     );
+  }
 
-    await setDoc(ref, {
-      uid: user.uid,
-      displayName: fallbackName,
-      coins: 0,
-      totalStudyMinutes: 0,
-      completedSessions: 0,
-      unlockedItems: [],
-      settings: cleanSettings,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  const cleanSettings = sanitizeSettingsForEntitlements(
+    DEFAULT_STUDIO_SETTINGS,
+    [],
+  );
+  const defaultTaste = { ...DEFAULT_TASTE_PROFILE };
+  const defaultDaily = createDefaultDailyStoreState();
+
+  try {
+    await setDoc(
+      ref,
+      stripUndefinedForFirestore({
+        uid: user.uid,
+        displayName: fallbackName,
+        coins: 0,
+        totalStudyMinutes: 0,
+        completedSessions: 0,
+        unlockedItems: [],
+        settings: cleanSettings,
+        tasteProfile: defaultTaste,
+        dailyStoreState: defaultDaily,
+        hasPickedStarterPlaylist: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
 
     return {
       uid: user.uid,
@@ -198,9 +262,12 @@ export async function ensureCloudStudentProfile(user: User): Promise<StudentProf
       completedSessions: 0,
       unlockedItems: [],
       settings: cleanSettings,
+      tasteProfile: defaultTaste,
+      dailyStoreState: defaultDaily,
+      hasPickedStarterPlaylist: false,
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -237,27 +304,32 @@ export async function fetchCloudStudySessions(
   try {
     const q = query(
       collection(db, "users", uid, "studySessions"),
-      orderBy("completedAt", "desc"),
-      limit(15),
+      where("uid", "==", uid),
+      limit(50),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((docSnap) => {
-      const data = docSnap.data() as {
-        uid?: string;
-        durationMinutes?: number;
-        coinsEarned?: number;
-        status?: "completed" | "abandoned";
-        completedAt?: Timestamp;
-      };
-      return {
-        id: docSnap.id,
-        uid: data.uid ?? uid,
-        durationMinutes: Number(data.durationMinutes ?? 0),
-        coinsEarned: Number(data.coinsEarned ?? 0),
-        status: data.status === "abandoned" ? "abandoned" : "completed",
-        completedAtMs: data.completedAt?.toMillis?.() ?? Date.now(),
-      };
-    });
+    return snap.docs
+      .map((docSnap) => {
+        const data = docSnap.data() as {
+          uid?: string;
+          durationMinutes?: number;
+          coinsEarned?: number;
+          status?: "completed" | "abandoned";
+          completedAt?: Timestamp;
+        };
+        return {
+          id: docSnap.id,
+          uid: data.uid ?? uid,
+          durationMinutes: Number(data.durationMinutes ?? 0),
+          coinsEarned: Number(data.coinsEarned ?? 0),
+          status: (data.status === "abandoned" ? "abandoned" : "completed") as
+            | "completed"
+            | "abandoned",
+          completedAtMs: data.completedAt?.toMillis?.() ?? Date.now(),
+        };
+      })
+      .sort((a, b) => b.completedAtMs - a.completedAtMs)
+      .slice(0, 15);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -329,12 +401,15 @@ export async function purchaseCloudShopItem(
   const path = `users/${uid}`;
 
   try {
-    await updateDoc(doc(db, "users", uid), {
-      coins: nextCoins,
-      unlockedItems: nextUnlocked,
-      settings: cleanSettings,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        coins: nextCoins,
+        unlockedItems: nextUnlocked,
+        settings: cleanSettings,
+        updatedAt: serverTimestamp(),
+      }),
+    );
     return {
       ...currentProfile,
       coins: nextCoins,
@@ -357,11 +432,14 @@ export async function updateCloudStudentSettings(
   const path = `users/${uid}`;
 
   try {
-    await updateDoc(doc(db, "users", uid), {
-      displayName: cleanName,
-      settings: cleanSettings,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        displayName: cleanName,
+        settings: cleanSettings,
+        updatedAt: serverTimestamp(),
+      }),
+    );
     return cleanSettings;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -373,7 +451,7 @@ export async function fetchCloudSavedStations(uid: string): Promise<SavedStation
   try {
     const q = query(
       collection(db, "users", uid, "savedStations"),
-      orderBy("savedAt", "desc"),
+      where("uid", "==", uid),
       limit(24),
     );
     const snap = await getDocs(q);
@@ -405,7 +483,7 @@ export async function fetchCloudSavedStations(uid: string): Promise<SavedStation
             : Date.now(),
       });
     }
-    return stations;
+    return stations.sort((a, b) => b.savedAt - a.savedAt);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -421,17 +499,20 @@ export async function saveCloudStation(
   if (cleanTracks.length === 0) return;
 
   try {
-    await setDoc(doc(db, "users", uid, "savedStations", safeId), {
-      uid,
-      name: (station.name.trim() || "Study Crate").slice(0, 64),
-      showName: (station.showName.trim() || "AIRROOM Study").slice(0, 64),
-      banterMode: station.banterMode,
-      tracks: cleanTracks,
-      hosts: sanitizeHostDuo(station.hosts),
-      settings: sanitizeStudioSettings(station.settings),
-      savedAt: Math.max(1, Math.floor(station.savedAt)),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, "users", uid, "savedStations", safeId),
+      stripUndefinedForFirestore({
+        uid,
+        name: (station.name.trim() || "Study Crate").slice(0, 64),
+        showName: (station.showName.trim() || "AIRROOM Study").slice(0, 64),
+        banterMode: station.banterMode,
+        tracks: cleanTracks,
+        hosts: sanitizeHostDuo(station.hosts),
+        settings: sanitizeStudioSettings(station.settings),
+        savedAt: Math.max(1, Math.floor(station.savedAt)),
+        updatedAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -450,3 +531,581 @@ export async function deleteCloudStation(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function updateCloudTasteProfile(
+  uid: string,
+  tasteProfile: StudentTasteProfile,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        tasteProfile: sanitizeTasteProfile(tasteProfile),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function markCloudStarterPlaylistPicked(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, "users", uid), {
+      hasPickedStarterPlaylist: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchCloudCollectedAlbums(
+  uid: string,
+): Promise<CollectedAlbum[]> {
+  const path = `users/${uid}/collectedAlbums`;
+  try {
+    const q = query(
+      collection(db, "users", uid, "collectedAlbums"),
+      where("uid", "==", uid),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    const albums: CollectedAlbum[] = [];
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data() as Record<string, unknown> & {
+        purchasedAt?: Timestamp;
+      };
+      const clean = sanitizeCollectedAlbum(
+        {
+          ...data,
+          purchasedAtMs: data.purchasedAt?.toMillis?.() ?? Date.now(),
+        },
+        docSnap.id,
+        uid,
+      );
+      if (clean) albums.push(clean);
+    }
+    return albums.sort((a, b) => a.shelfOrder - b.shelfOrder);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function syncStarterPlaylistAlbumsToCloud(
+  uid: string,
+  starterAlbums: readonly CollectedAlbum[],
+): Promise<void> {
+  if (starterAlbums.length === 0) return;
+  const path = `users/${uid}/collectedAlbums`;
+  try {
+    const batch = writeBatch(db);
+    for (const album of starterAlbums) {
+      const safeId = album.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+      if (!safeId) continue;
+      const cleanTracks = sanitizePortableTracks(album.tracks);
+      if (cleanTracks.length === 0) continue;
+      batch.set(
+        doc(db, "users", uid, "collectedAlbums", safeId),
+        stripUndefinedForFirestore({
+          uid,
+          collectionId: album.collectionId.slice(0, 64),
+          title: album.title.slice(0, 160),
+          artist: album.artist.slice(0, 160),
+          year: (album.year || "").slice(0, 16),
+          genre: (album.genre || "Pop").slice(0, 64),
+          art: album.art ? album.art.slice(0, 512) : "",
+          trackCount: cleanTracks.length,
+          totalAlbumTracks: Math.max(cleanTracks.length, album.totalAlbumTracks || cleanTracks.length),
+          tracks: cleanTracks,
+          pressing: { ...CLASSIC_BLACK_PRESSING },
+          unlockedPressingTiers: ["black"],
+          isFullAlbum: false,
+          pricePaid: 0,
+          source: "starter-playlist",
+          isPinned: false,
+          shelfOrder: Math.max(0, Math.floor(album.shelfOrder)),
+          personalNote: "",
+          purchasedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function purchaseCloudAlbum(
+  uid: string,
+  currentProfile: StudentProfile,
+  offer: RecordStoreOffer,
+  currentAlbumCount: number,
+  pinnedCount: number,
+  existingPartialAlbum?: CollectedAlbum | null,
+): Promise<{ updatedProfile: StudentProfile; collectedAlbum: CollectedAlbum }> {
+  const spendCoins = Math.max(5, Math.min(50, Math.round(offer.price)));
+  if (currentProfile.coins < spendCoins) {
+    throw new Error("Not enough study coins yet.");
+  }
+  const cleanTracks = sanitizePortableTracks(offer.tracks);
+  if (cleanTracks.length === 0) {
+    throw new Error("Album tracklist is empty.");
+  }
+
+  const safeCid = offer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+  const albumId = existingPartialAlbum
+    ? existingPartialAlbum.id
+    : `album-${safeCid || Date.now()}`;
+  const path = `users/${uid}/collectedAlbums/${albumId}`;
+  const dateKey = getLocalDateKey();
+
+  const currentDaily = sanitizeDailyStoreState(currentProfile.dailyStoreState, dateKey);
+  const nextDailyState = {
+    dateKey,
+    purchasedOfferIds: currentDaily.purchasedOfferIds.includes(offer.offerId)
+      ? currentDaily.purchasedOfferIds
+      : [...currentDaily.purchasedOfferIds, offer.offerId].slice(-12),
+    wildcardUsedDate: offer.isWildcardSlot ? dateKey : currentDaily.wildcardUsedDate,
+  };
+
+  const { profile: nextTasteProfile } = mergeTracksIntoTasteProfile(
+    currentProfile.tasteProfile,
+    cleanTracks,
+  );
+  const cleanPressing = sanitizeAlbumPressing(offer.pressing);
+  const nextCoins = currentProfile.coins - spendCoins;
+  const shouldAutoPin = existingPartialAlbum ? existingPartialAlbum.isPinned : pinnedCount < 4;
+  const shelfOrder = existingPartialAlbum
+    ? existingPartialAlbum.shelfOrder
+    : Math.max(0, Math.floor(currentAlbumCount));
+  const cleanArt = offer.art
+    ? offer.art.slice(0, 512)
+    : existingPartialAlbum?.art?.slice(0, 512) || "";
+  const nextPricePaid = existingPartialAlbum
+    ? existingPartialAlbum.pricePaid + spendCoins
+    : spendCoins;
+  const unlockedPressingTiers = [...PRESSING_TIER_ORDER];
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        coins: nextCoins,
+        dailyStoreState: nextDailyState,
+        tasteProfile: nextTasteProfile,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    if (existingPartialAlbum) {
+      batch.update(
+        doc(db, "users", uid, "collectedAlbums", albumId),
+        stripUndefinedForFirestore({
+          collectionId: offer.collectionId.slice(0, 64),
+          title: offer.title.slice(0, 160),
+          artist: offer.artist.slice(0, 160),
+          year: (offer.year || existingPartialAlbum.year || "").slice(0, 16),
+          genre: (offer.genre || existingPartialAlbum.genre || "Music").slice(0, 64),
+          art: cleanArt,
+          trackCount: cleanTracks.length,
+          totalAlbumTracks: cleanTracks.length,
+          tracks: cleanTracks,
+          pressing: cleanPressing,
+          unlockedPressingTiers,
+          isFullAlbum: true,
+          pricePaid: nextPricePaid,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    } else {
+      batch.set(
+        doc(db, "users", uid, "collectedAlbums", albumId),
+        stripUndefinedForFirestore({
+          uid,
+          collectionId: offer.collectionId.slice(0, 64),
+          title: offer.title.slice(0, 160),
+          artist: offer.artist.slice(0, 160),
+          year: (offer.year || "").slice(0, 16),
+          genre: (offer.genre || "Music").slice(0, 64),
+          art: cleanArt,
+          trackCount: cleanTracks.length,
+          totalAlbumTracks: cleanTracks.length,
+          tracks: cleanTracks,
+          pressing: cleanPressing,
+          unlockedPressingTiers,
+          isFullAlbum: true,
+          pricePaid: nextPricePaid,
+          source: offer.isWildcardSlot ? "wildcard" : "daily-pick",
+          isPinned: shouldAutoPin,
+          shelfOrder,
+          personalNote: "",
+          purchasedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    }
+
+    await batch.commit();
+
+    return {
+      updatedProfile: {
+        ...currentProfile,
+        coins: nextCoins,
+        dailyStoreState: nextDailyState,
+        tasteProfile: nextTasteProfile,
+      },
+      collectedAlbum: {
+        id: albumId,
+        uid,
+        collectionId: offer.collectionId.slice(0, 64),
+        title: offer.title.slice(0, 160),
+        artist: offer.artist.slice(0, 160),
+        year: (offer.year || existingPartialAlbum?.year || "").slice(0, 16),
+        genre: (offer.genre || existingPartialAlbum?.genre || "Music").slice(0, 64),
+        art: cleanArt || null,
+        trackCount: cleanTracks.length,
+        totalAlbumTracks: cleanTracks.length,
+        tracks: cleanTracks,
+        pressing: cleanPressing,
+        unlockedPressingTiers,
+        isFullAlbum: true,
+        pricePaid: nextPricePaid,
+        source: existingPartialAlbum
+          ? existingPartialAlbum.source
+          : offer.isWildcardSlot
+            ? "wildcard"
+            : "daily-pick",
+        isPinned: shouldAutoPin,
+        shelfOrder,
+        personalNote: existingPartialAlbum?.personalNote ?? "",
+        purchasedAtMs: existingPartialAlbum?.purchasedAtMs ?? Date.now(),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function purchaseCloudSingleTrack(
+  uid: string,
+  currentProfile: StudentProfile,
+  existingAlbum: CollectedAlbum | null,
+  track: Track,
+  albumMeta: {
+    collectionId: string;
+    title: string;
+    artist: string;
+    year: string;
+    genre: string;
+    art: string | null;
+    totalAlbumTracks: number;
+    fullPressing?: AlbumPressingSpec;
+  },
+  currentAlbumCount: number,
+): Promise<{ updatedProfile: StudentProfile; collectedAlbum: CollectedAlbum }> {
+  const spendCoins = SINGLE_TRACK_PRICE;
+  if (currentProfile.coins < spendCoins) {
+    throw new Error("Not enough study coins yet.");
+  }
+  const cleanSingle = sanitizePortableTracks([track]);
+  if (cleanSingle.length === 0) {
+    throw new Error("Track unavailable.");
+  }
+  const purchasedTrack = cleanSingle[0];
+
+  const dateKey = getLocalDateKey();
+  const currentDaily = sanitizeDailyStoreState(currentProfile.dailyStoreState, dateKey);
+  const { profile: nextTasteProfile } = mergeTracksIntoTasteProfile(
+    currentProfile.tasteProfile,
+    [purchasedTrack],
+  );
+  const nextCoins = currentProfile.coins - spendCoins;
+
+  const safeCid = albumMeta.collectionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+  const albumId = existingAlbum ? existingAlbum.id : `album-${safeCid || Date.now()}`;
+  const path = `users/${uid}/collectedAlbums/${albumId}`;
+
+  const mergedTracks = existingAlbum
+    ? isTrackOwnedInAlbum(existingAlbum, purchasedTrack)
+      ? existingAlbum.tracks
+      : [...existingAlbum.tracks, purchasedTrack].slice(0, 50)
+    : [purchasedTrack];
+  const totalAlbumTracks = Math.max(
+    mergedTracks.length,
+    Math.min(50, albumMeta.totalAlbumTracks || existingAlbum?.totalAlbumTracks || mergedTracks.length),
+  );
+  const becomesFull = mergedTracks.length >= totalAlbumTracks && totalAlbumTracks > 0 && (Boolean(existingAlbum) ? totalAlbumTracks > 1 : totalAlbumTracks === 1);
+  const nextUnlockedTiers: VinylPressingTier[] = becomesFull
+    ? [...PRESSING_TIER_ORDER]
+    : existingAlbum
+      ? sortUnlockedPressingTiers(existingAlbum.unlockedPressingTiers)
+      : ["black"];
+  const nextPressing =
+    becomesFull && albumMeta.fullPressing
+      ? sanitizeAlbumPressing(albumMeta.fullPressing)
+      : existingAlbum
+        ? existingAlbum.pressing
+        : { ...CLASSIC_BLACK_PRESSING };
+  const nextPricePaid = (existingAlbum?.pricePaid ?? 0) + spendCoins;
+  const cleanArt =
+    (albumMeta.art || existingAlbum?.art || purchasedTrack.art || "").slice(0, 512);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        coins: nextCoins,
+        dailyStoreState: currentDaily,
+        tasteProfile: nextTasteProfile,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    if (existingAlbum) {
+      batch.update(
+        doc(db, "users", uid, "collectedAlbums", albumId),
+        stripUndefinedForFirestore({
+          collectionId: albumMeta.collectionId.slice(0, 64),
+          title: albumMeta.title.slice(0, 160),
+          artist: albumMeta.artist.slice(0, 160),
+          year: (albumMeta.year || existingAlbum.year || "").slice(0, 16),
+          genre: (albumMeta.genre || existingAlbum.genre || "Music").slice(0, 64),
+          art: cleanArt,
+          trackCount: mergedTracks.length,
+          totalAlbumTracks,
+          tracks: mergedTracks,
+          pressing: nextPressing,
+          unlockedPressingTiers: nextUnlockedTiers,
+          isFullAlbum: becomesFull || existingAlbum.isFullAlbum,
+          pricePaid: nextPricePaid,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    } else {
+      batch.set(
+        doc(db, "users", uid, "collectedAlbums", albumId),
+        stripUndefinedForFirestore({
+          uid,
+          collectionId: albumMeta.collectionId.slice(0, 64),
+          title: albumMeta.title.slice(0, 160),
+          artist: albumMeta.artist.slice(0, 160),
+          year: (albumMeta.year || "").slice(0, 16),
+          genre: (albumMeta.genre || "Music").slice(0, 64),
+          art: cleanArt,
+          trackCount: mergedTracks.length,
+          totalAlbumTracks,
+          tracks: mergedTracks,
+          pressing: nextPressing,
+          unlockedPressingTiers: nextUnlockedTiers,
+          isFullAlbum: becomesFull,
+          pricePaid: nextPricePaid,
+          source: "single-tracks",
+          isPinned: false,
+          shelfOrder: Math.max(0, Math.floor(currentAlbumCount)),
+          personalNote: "",
+          purchasedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    }
+
+    await batch.commit();
+
+    return {
+      updatedProfile: {
+        ...currentProfile,
+        coins: nextCoins,
+        dailyStoreState: currentDaily,
+        tasteProfile: nextTasteProfile,
+      },
+      collectedAlbum: {
+        id: albumId,
+        uid,
+        collectionId: albumMeta.collectionId.slice(0, 64),
+        title: albumMeta.title.slice(0, 160),
+        artist: albumMeta.artist.slice(0, 160),
+        year: (albumMeta.year || existingAlbum?.year || "").slice(0, 16),
+        genre: (albumMeta.genre || existingAlbum?.genre || "Music").slice(0, 64),
+        art: cleanArt || null,
+        trackCount: mergedTracks.length,
+        totalAlbumTracks,
+        tracks: mergedTracks,
+        pressing: nextPressing,
+        unlockedPressingTiers: nextUnlockedTiers,
+        isFullAlbum: becomesFull || Boolean(existingAlbum?.isFullAlbum),
+        pricePaid: nextPricePaid,
+        source: existingAlbum ? existingAlbum.source : "single-tracks",
+        isPinned: existingAlbum?.isPinned ?? false,
+        shelfOrder: existingAlbum?.shelfOrder ?? Math.max(0, Math.floor(currentAlbumCount)),
+        personalNote: existingAlbum?.personalNote ?? "",
+        purchasedAtMs: existingAlbum?.purchasedAtMs ?? Date.now(),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function unlockCloudAlbumPressingTier(
+  uid: string,
+  currentProfile: StudentProfile,
+  album: CollectedAlbum,
+  nextTier: VinylPressingTier,
+  tierPrice: number,
+  nextPressingSpec: AlbumPressingSpec,
+): Promise<{ updatedProfile: StudentProfile; collectedAlbum: CollectedAlbum }> {
+  const spendCoins = Math.max(5, Math.min(50, Math.round(tierPrice)));
+  if (currentProfile.coins < spendCoins) {
+    throw new Error("Not enough study coins yet.");
+  }
+
+  const dateKey = getLocalDateKey();
+  const currentDaily = sanitizeDailyStoreState(currentProfile.dailyStoreState, dateKey);
+  const nextCoins = currentProfile.coins - spendCoins;
+  const nextUnlockedTiers = sortUnlockedPressingTiers([
+    ...album.unlockedPressingTiers,
+    nextTier,
+  ]);
+  const cleanPressing = sanitizeAlbumPressing(nextPressingSpec);
+  const nextPricePaid = album.pricePaid + spendCoins;
+  const path = `users/${uid}/collectedAlbums/${album.id}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        coins: nextCoins,
+        dailyStoreState: currentDaily,
+        tasteProfile: currentProfile.tasteProfile,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    batch.update(
+      doc(db, "users", uid, "collectedAlbums", album.id),
+      stripUndefinedForFirestore({
+        pressing: cleanPressing,
+        unlockedPressingTiers: nextUnlockedTiers,
+        pricePaid: nextPricePaid,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await batch.commit();
+
+    return {
+      updatedProfile: {
+        ...currentProfile,
+        coins: nextCoins,
+        dailyStoreState: currentDaily,
+      },
+      collectedAlbum: {
+        ...album,
+        pressing: cleanPressing,
+        unlockedPressingTiers: nextUnlockedTiers,
+        pricePaid: nextPricePaid,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function enrichCloudCollectedAlbumMeta(
+  uid: string,
+  albumId: string,
+  meta: {
+    collectionId: string;
+    art?: string | null;
+    year?: string;
+    genre?: string;
+    totalAlbumTracks: number;
+  },
+): Promise<void> {
+  const safeId = albumId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/collectedAlbums/${safeId}`;
+  const payload: Record<string, unknown> = {
+    collectionId: meta.collectionId.slice(0, 64),
+    totalAlbumTracks: Math.max(1, Math.min(50, Math.round(meta.totalAlbumTracks))),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof meta.art === "string" && meta.art.trim()) {
+    payload.art = meta.art.trim().slice(0, 512);
+  }
+  if (typeof meta.year === "string" && meta.year.trim()) {
+    payload.year = meta.year.trim().slice(0, 16);
+  }
+  if (typeof meta.genre === "string" && meta.genre.trim()) {
+    payload.genre = meta.genre.trim().slice(0, 64);
+  }
+  try {
+    await updateDoc(doc(db, "users", uid, "collectedAlbums", safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudCollectedAlbum(
+  uid: string,
+  albumId: string,
+  patch: {
+    isPinned?: boolean;
+    shelfOrder?: number;
+    personalNote?: string;
+    pressing?: AlbumPressingSpec;
+  },
+): Promise<void> {
+  const safeId = albumId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/collectedAlbums/${safeId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.isPinned === "boolean") {
+    payload.isPinned = patch.isPinned;
+  }
+  if (typeof patch.shelfOrder === "number" && Number.isFinite(patch.shelfOrder)) {
+    payload.shelfOrder = Math.max(0, Math.min(100000, Math.floor(patch.shelfOrder)));
+  }
+  if (typeof patch.personalNote === "string") {
+    payload.personalNote = patch.personalNote.slice(0, 500);
+  }
+  if (patch.pressing) {
+    payload.pressing = sanitizeAlbumPressing(patch.pressing);
+  }
+
+  try {
+    await updateDoc(doc(db, "users", uid, "collectedAlbums", safeId), stripUndefinedForFirestore(payload));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function batchReorderCloudCollectedAlbums(
+  uid: string,
+  updates: Array<{ id: string; shelfOrder: number }>,
+): Promise<void> {
+  if (updates.length === 0) return;
+  const path = `users/${uid}/collectedAlbums`;
+  try {
+    const batch = writeBatch(db);
+    for (const item of updates) {
+      const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+      if (!safeId) continue;
+      batch.update(doc(db, "users", uid, "collectedAlbums", safeId), {
+        shelfOrder: Math.max(0, Math.min(100000, Math.floor(item.shelfOrder))),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

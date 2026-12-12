@@ -20,6 +20,7 @@ import {
   GripVertical,
   Infinity as InfinityIcon,
   Layers,
+  Library,
   ListMusic,
   Lock,
   LogIn,
@@ -62,6 +63,7 @@ import {
   sanitizeHostDuo,
 } from "../lib/hosts";
 import {
+  FREE_CUSTOM_PLAYLIST_LIMIT,
   createSavedStationEntry,
   loadSavedStations,
   persistSavedStations,
@@ -69,18 +71,49 @@ import {
 } from "../lib/savedStations";
 import { decodeSharedStationFromHash } from "../lib/stationShare";
 import {
+  DEFAULT_STUDIO_SETTINGS,
   loadStudioSettings,
   resolveStudioPalette,
   saveStudioSettings,
 } from "../lib/studioSettings";
 import {
+  CLASSIC_BLACK_PRESSING,
+  PRESSING_TIER_META,
+  PRESSING_TIER_ORDER,
+  SINGLE_TRACK_PRICE,
+  calculateAlbumDiscount,
+  classifyPressingTier,
+  findMatchingCollectedAlbum,
+  getLocalDateKey,
+  getNextLockedPressingTier,
+  groupTracksIntoStarterAlbums,
+  isTrackOwnedInAlbum,
+  loadCachedDailyStore,
+  loadGuestCollectedAlbums,
+  MAX_PINNED_SHELF_ALBUMS,
+  mergeTracksIntoTasteProfile,
+  normalizeAlbumLookupKey,
+  pressingVariantToSpec,
+  reorderShelfAlbums,
+  resolveTrackPressingAccess,
+  saveCachedDailyStore,
+  saveGuestCollectedAlbums,
+  sortUnlockedPressingTiers,
+} from "../lib/recordStore";
+import {
+  batchReorderCloudCollectedAlbums,
   deleteCloudStation,
+  enrichCloudCollectedAlbumMeta,
   ensureCloudStudentProfile,
+  fetchCloudCollectedAlbums,
   fetchCloudSavedStations,
   fetchCloudStudySessions,
   loadGuestStudentProfile,
   loadGuestStudySessions,
+  markCloudStarterPlaylistPicked,
+  purchaseCloudAlbum,
   purchaseCloudShopItem,
+  purchaseCloudSingleTrack,
   recordCloudStudyCompletion,
   saveCloudStation,
   saveGuestStudentProfile,
@@ -88,7 +121,11 @@ import {
   signInStudentWithGoogle,
   signOutStudent,
   subscribeToCloudStudentProfile,
+  syncStarterPlaylistAlbumsToCloud,
+  unlockCloudAlbumPressingTier,
+  updateCloudCollectedAlbum,
   updateCloudStudentSettings,
+  updateCloudTasteProfile,
 } from "../lib/studentProfile";
 import {
   buildAutoEquipSettingsForItem,
@@ -107,7 +144,9 @@ import {
 import {
   createLiveRoomSmart,
   createStationSnapshotSmart,
+  fetchAlbumEditionSmart,
   fetchAutoDjSmart,
+  fetchDailyRecordStoreSmart,
   fetchLiveRoomSmart,
   fetchStationSnapshotSmart,
   generateBreakSmart,
@@ -133,7 +172,6 @@ import showcaseCassetteDeckImg from "../assets/images/showcase_cassette_deck_179
 import showcaseVinylBoothImg from "../assets/images/showcase_vinyl_booth_1796914408123.jpg";
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
-import CoinShopView from "./CoinShopView";
 import CrateFlipbook from "./CrateFlipbook";
 import CrateOrbAssistant from "./CrateOrbAssistant";
 import FullscreenShowcaseModal from "./FullscreenShowcaseModal";
@@ -141,12 +179,15 @@ import HostSelectorModal from "./HostSelectorModal";
 import MiniBroadcastPlayer from "./MiniBroadcastPlayer";
 import PlayerDeckStage, { type DiscArtInfo } from "./PlayerDeckStage";
 import PressingPickerModal from "./PressingPickerModal";
+import RecordShelfView from "./RecordShelfView";
+import RecordStoreView from "./RecordStoreView";
 import RetroEqualizerCanvas from "./RetroEqualizerCanvas";
 import SavedStationsModal from "./SavedStationsModal";
 import StudyTimerPanel from "./StudyTimerPanel";
 import StudioCustomizerModal from "./StudioCustomizerModal";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
+  AlbumPressingSpec,
   BanterMode,
   BanterTurn,
   BreakKind,
@@ -154,6 +195,7 @@ import type {
   BreakSource,
   CallInNote,
   ClockWeatherContext,
+  CollectedAlbum,
   DiscArtMetadata,
   HostDuo,
   HostFormat,
@@ -163,6 +205,8 @@ import type {
   MiniBroadcastState,
   PlaybackPhase,
   PlayerDeckMode,
+  RecordStoreOffer,
+  StudentTasteProfile,
   PlaylistResponse,
   PopStudioDesktopBridge,
   PressingVariant,
@@ -176,6 +220,7 @@ import type {
   StudyTimerPhase,
   Track,
   TransitionBridgeContext,
+  VinylPressingTier,
 } from "../types";
 
 interface CachedBreak {
@@ -537,6 +582,31 @@ export default function PopStudio() {
   );
   const [isPurchasingId, setIsPurchasingId] = useState<ShopItemId | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
+  const [collectedAlbums, setCollectedAlbums] = useState<CollectedAlbum[]>(() =>
+    loadGuestCollectedAlbums(),
+  );
+  const [isLoadingCollectedAlbums, setIsLoadingCollectedAlbums] = useState(false);
+  const [dailyOffers, setDailyOffers] = useState<RecordStoreOffer[]>(() =>
+    loadCachedDailyStore(getLocalDateKey()) ?? [],
+  );
+  const [isLoadingDailyStore, setIsLoadingDailyStore] = useState(false);
+  const [dailyStoreError, setDailyStoreError] = useState<string | null>(null);
+  const [isPurchasingAlbumId, setIsPurchasingAlbumId] = useState<string | null>(
+    null,
+  );
+  const [isPurchasingTrackId, setIsPurchasingTrackId] = useState<string | null>(
+    null,
+  );
+  const [isUnlockingPressingId, setIsUnlockingPressingId] = useState<
+    string | null
+  >(null);
+  const recordStoreLoadedDateRef = useRef<string | null>(null);
+  const tasteProfileRef = useRef<StudentTasteProfile>(
+    studentProfile.tasteProfile,
+  );
+  const collectedAlbumsRef = useRef<CollectedAlbum[]>(collectedAlbums);
+  tasteProfileRef.current = studentProfile.tasteProfile;
+  collectedAlbumsRef.current = collectedAlbums;
 
   const [studyTimerPhase, setStudyTimerPhase] =
     useState<StudyTimerPhase>("idle");
@@ -571,7 +641,7 @@ export default function PopStudio() {
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
   const [isStationsModalOpen, setIsStationsModalOpen] = useState(false);
   const [savedStations, setSavedStations] = useState<SavedStation[]>(() =>
-    loadSavedStations(),
+    loadSavedStations().slice(0, FREE_CUSTOM_PLAYLIST_LIMIT),
   );
   const [shareCopied, setShareCopied] = useState(false);
   const [autoDjEnabled, setAutoDjEnabled] = useState(false);
@@ -632,7 +702,7 @@ export default function PopStudio() {
   const [duration, setDuration] = useState(0);
   const [isBuildingPlaylist, setIsBuildingPlaylist] = useState(false);
   const [studioView, setStudioView] = useState<
-    "input" | "arrange" | "booth" | "shop"
+    "input" | "arrange" | "booth" | "shelf" | "shop"
   >("input");
   const [crateSourceTab, setCrateSourceTab] = useState<
     "tracklist" | "local" | "curated"
@@ -784,15 +854,16 @@ export default function PopStudio() {
     studyTimerPhase === "running" || studyTimerPhase === "paused";
   const isFocusLockedRef = useRef<boolean>(isFocusLocked);
   const authUserRef = useRef<User | null>(authUser);
+  const hasPickedStarterPlaylist = Boolean(
+    studentProfile.hasPickedStarterPlaylist,
+  );
+  const hasPickedStarterPlaylistRef = useRef<boolean>(hasPickedStarterPlaylist);
+  const savedStationsRef = useRef<SavedStation[]>(savedStations);
 
   const unlockedItems = studentProfile.unlockedItems;
   const banterUnlocked = isFeatureUnlocked(unlockedItems, "ai-banter");
   const orbUnlocked = isFeatureUnlocked(unlockedItems, "ai-orb");
   const autoDjUnlocked = isFeatureUnlocked(unlockedItems, "ai-autodj");
-  const specialPressingUnlocked = isFeatureUnlocked(
-    unlockedItems,
-    "vinyl-special",
-  );
 
   const effectiveShowName = studioSettings.stationName.trim() || showName;
 
@@ -821,6 +892,8 @@ export default function PopStudio() {
   unlockedItemsRef.current = unlockedItems;
   isFocusLockedRef.current = isFocusLocked;
   authUserRef.current = authUser;
+  hasPickedStarterPlaylistRef.current = hasPickedStarterPlaylist;
+  savedStationsRef.current = savedStations;
 
   const [hostA, hostB] = hosts;
 
@@ -1073,7 +1146,7 @@ export default function PopStudio() {
     };
   }, []);
 
-  // Firebase Auth listener & Cloud Student Profile sync
+  // Firebase Auth listener & Cloud Student Profile sync (Sign-in mandatory)
   useEffect(() => {
     let profileUnsub: (() => void) | null = null;
     let activeSessionToken = 0;
@@ -1090,47 +1163,166 @@ export default function PopStudio() {
       setAuthReady(true);
 
       if (!user) {
-        const guest = loadGuestStudentProfile();
-        setStudentProfile(guest);
-        setStudySessions(loadGuestStudySessions());
-        setSavedStations(loadSavedStations());
-        const cleanGuestSettings = sanitizeSettingsForEntitlements(
-          loadStudioSettings(),
-          guest.unlockedItems,
+        const cleanDefault = sanitizeSettingsForEntitlements(
+          DEFAULT_STUDIO_SETTINGS,
+          [],
         );
-        setStudioSettings(cleanGuestSettings);
-        studioSettingsRef.current = cleanGuestSettings;
-        if (!isFeatureUnlocked(guest.unlockedItems, "ai-banter")) {
-          setBanterMode("chill");
-        }
-        if (!isFeatureUnlocked(guest.unlockedItems, "ai-autodj")) {
-          setAutoDjEnabled(false);
-        }
+        setStudentProfile({
+          uid: "guest",
+          displayName: "Student",
+          coins: 0,
+          totalStudyMinutes: 0,
+          completedSessions: 0,
+          unlockedItems: [],
+          settings: cleanDefault,
+          tasteProfile: {
+            topGenres: [],
+            topArtists: [],
+            preferredDecades: [],
+            recentSeeds: [],
+          },
+          dailyStoreState: {
+            dateKey: getLocalDateKey(),
+            purchasedOfferIds: [],
+            wildcardUsedDate: null,
+          },
+          hasPickedStarterPlaylist: false,
+        });
+        setStudySessions([]);
+        setCollectedAlbums([]);
+        setSavedStations([]);
+        setTracks([]);
+        tracksRef.current = [];
+        originalTracksRef.current = [];
+        setCurrentIndex(0);
+        indexRef.current = 0;
+        setPhase("idle");
+        phaseRef.current = "idle";
+        setIsPlaying(false);
+        isPlayingRef.current = false;
+        setTurns([]);
+        setStudioSettings(cleanDefault);
+        studioSettingsRef.current = cleanDefault;
+        setBanterMode("chill");
+        setAutoDjEnabled(false);
+        setIsLoadingCollectedAlbums(false);
+        setStudioView("input");
         return;
       }
 
       void (async () => {
+        setIsLoadingCollectedAlbums(true);
         try {
-          const initial = await ensureCloudStudentProfile(user);
+          const [initial, sessions, cloudStations, cloudAlbums] =
+            await Promise.all([
+              ensureCloudStudentProfile(user),
+              fetchCloudStudySessions(user.uid).catch(() => []),
+              fetchCloudSavedStations(user.uid).catch(() => []),
+              fetchCloudCollectedAlbums(user.uid).catch(() => []),
+            ]);
           if (myToken !== activeSessionToken) return;
-          setStudentProfile(initial);
+
+          const inferredPicked =
+            initial.hasPickedStarterPlaylist ||
+            cloudStations.length > 0 ||
+            cloudAlbums.length > 0 ||
+            initial.completedSessions > 0;
+
+          if (inferredPicked && !initial.hasPickedStarterPlaylist) {
+            void markCloudStarterPlaylistPicked(user.uid).catch(() => {});
+          }
+
+          const resolvedProfile: StudentProfile = {
+            ...initial,
+            hasPickedStarterPlaylist: inferredPicked,
+          };
+
+          setStudentProfile(resolvedProfile);
           const cleanCloudSettings = sanitizeSettingsForEntitlements(
-            initial.settings,
-            initial.unlockedItems,
+            resolvedProfile.settings,
+            resolvedProfile.unlockedItems,
           );
           setStudioSettings(cleanCloudSettings);
           studioSettingsRef.current = cleanCloudSettings;
           saveStudioSettings(cleanCloudSettings);
-          if (!isFeatureUnlocked(initial.unlockedItems, "ai-banter")) {
+          if (!isFeatureUnlocked(resolvedProfile.unlockedItems, "ai-banter")) {
             setBanterMode("chill");
           }
-          if (!isFeatureUnlocked(initial.unlockedItems, "ai-autodj")) {
+          if (!isFeatureUnlocked(resolvedProfile.unlockedItems, "ai-autodj")) {
             setAutoDjEnabled(false);
+          }
+
+          setStudySessions(sessions);
+          const boundedStations = cloudStations.slice(
+            0,
+            FREE_CUSTOM_PLAYLIST_LIMIT,
+          );
+          setSavedStations(boundedStations);
+
+          let resolvedAlbums = cloudAlbums;
+          if (boundedStations[0] && boundedStations[0].tracks.length > 0) {
+            const starterBackfill = groupTracksIntoStarterAlbums(
+              boundedStations[0].tracks,
+              user.uid,
+              cloudAlbums,
+              cloudAlbums.length,
+            );
+            if (starterBackfill.length > 0) {
+              resolvedAlbums = [...cloudAlbums, ...starterBackfill];
+              void syncStarterPlaylistAlbumsToCloud(user.uid, starterBackfill).catch(
+                () => {},
+              );
+            }
+          }
+          setCollectedAlbums(resolvedAlbums);
+
+          if (!resolvedProfile.hasPickedStarterPlaylist) {
+            if (tracksRef.current.length === 0) {
+              setStudioView("input");
+            }
+          } else if (tracksRef.current.length === 0) {
+            const starterStation = boundedStations[0];
+            const fallbackAlbum =
+              cloudAlbums.find((a) => a.isPinned) ?? cloudAlbums[0];
+            if (starterStation && starterStation.tracks.length > 0) {
+              originalTracksRef.current = starterStation.tracks;
+              setTracks(starterStation.tracks);
+              tracksRef.current = starterStation.tracks;
+              setShowName(starterStation.showName);
+              setHosts(starterStation.hosts);
+              hostsRef.current = starterStation.hosts;
+              setCurrentIndex(0);
+              indexRef.current = 0;
+              setPhase("idle");
+              phaseRef.current = "idle";
+              setStudioView("booth");
+            } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
+              const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
+              originalTracksRef.current = albumTracks;
+              setTracks(albumTracks);
+              tracksRef.current = albumTracks;
+              setShowName(fallbackAlbum.title.slice(0, 64));
+              setCrateNote(
+                `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
+              );
+              setCurrentIndex(0);
+              indexRef.current = 0;
+              setPhase("idle");
+              phaseRef.current = "idle";
+              setStudioView("booth");
+            } else {
+              setStudioView("shop");
+            }
           }
 
           profileUnsub = subscribeToCloudStudentProfile(user, (cloudProfile) => {
             if (myToken !== activeSessionToken) return;
-            setStudentProfile(cloudProfile);
+            setStudentProfile((prev) => ({
+              ...cloudProfile,
+              hasPickedStarterPlaylist:
+                cloudProfile.hasPickedStarterPlaylist ||
+                prev.hasPickedStarterPlaylist,
+            }));
             const nextClean = sanitizeSettingsForEntitlements(
               cloudProfile.settings,
               cloudProfile.unlockedItems,
@@ -1145,20 +1337,14 @@ export default function PopStudio() {
               setAutoDjEnabled(false);
             }
           });
-
-          const [sessions, cloudStations] = await Promise.all([
-            fetchCloudStudySessions(user.uid).catch(() => []),
-            fetchCloudSavedStations(user.uid).catch(() => []),
-          ]);
-          if (myToken !== activeSessionToken) return;
-          setStudySessions(sessions);
-          if (cloudStations.length > 0) {
-            setSavedStations(cloudStations);
-          }
         } catch (err) {
           setShopError(
             err instanceof Error ? err.message : "Could not load cloud profile.",
           );
+        } finally {
+          if (myToken === activeSessionToken) {
+            setIsLoadingCollectedAlbums(false);
+          }
         }
       })();
     });
@@ -1169,6 +1355,31 @@ export default function PopStudio() {
       authUnsub();
     };
   }, []);
+
+  // Ensure Pick Music & Arrange remain closed permanently after starter playlist lock
+  useEffect(() => {
+    if (
+      authUser &&
+      !isLoadingCollectedAlbums &&
+      hasPickedStarterPlaylist &&
+      (studioView === "input" || studioView === "arrange")
+    ) {
+      setStudioView(
+        tracks.length > 0
+          ? "booth"
+          : collectedAlbums.length > 0
+            ? "shelf"
+            : "shop",
+      );
+    }
+  }, [
+    authUser,
+    collectedAlbums.length,
+    hasPickedStarterPlaylist,
+    isLoadingCollectedAlbums,
+    studioView,
+    tracks.length,
+  ]);
 
   // Study Timer countdown & completion-only coin payout
   useEffect(() => {
@@ -3284,8 +3495,32 @@ export default function PopStudio() {
     ],
   );
 
+  const recordTasteSignals = useCallback((sampleTracks: readonly Track[]) => {
+    if (sampleTracks.length === 0) return;
+    const { profile: nextTaste, changed } = mergeTracksIntoTasteProfile(
+      tasteProfileRef.current,
+      sampleTracks,
+    );
+    if (!changed) return;
+    tasteProfileRef.current = nextTaste;
+    setStudentProfile((prev) => {
+      const updated = { ...prev, tasteProfile: nextTaste };
+      if (!authUserRef.current) {
+        saveGuestStudentProfile(updated);
+      }
+      return updated;
+    });
+    const activeUser = authUserRef.current;
+    if (activeUser) {
+      void updateCloudTasteProfile(activeUser.uid, nextTaste).catch(() => {});
+    }
+  }, []);
+
   const advanceAfterTrack = useCallback(
     async (prevTrack: Track | null, allowBanter: boolean) => {
+      if (prevTrack) {
+        recordTasteSignals([prevTrack]);
+      }
       const activeSession = sessionIdRef.current;
       const prevIdx = indexRef.current;
       const nextIdx = findNextPlayableIndex(prevIdx + 1);
@@ -4280,6 +4515,64 @@ export default function PopStudio() {
     if (isFocusLockedRef.current) return;
     const list = tracksRef.current;
     if (list.length === 0) return;
+
+    const wasStarterPending = !hasPickedStarterPlaylistRef.current;
+    if (wasStarterPending) {
+      hasPickedStarterPlaylistRef.current = true;
+      setStudentProfile((prev) => ({
+        ...prev,
+        hasPickedStarterPlaylist: true,
+      }));
+      const activeUser = authUserRef.current;
+      const starterAlbums = groupTracksIntoStarterAlbums(
+        list,
+        activeUser?.uid ?? "guest",
+        collectedAlbumsRef.current,
+        collectedAlbumsRef.current.length,
+      );
+      if (starterAlbums.length > 0) {
+        setCollectedAlbums((prev) => {
+          const next = [...prev, ...starterAlbums];
+          if (!activeUser) {
+            saveGuestCollectedAlbums(next);
+          }
+          return next;
+        });
+      }
+      if (activeUser) {
+        let autoEntry: ReturnType<typeof createSavedStationEntry> = null;
+        if (savedStationsRef.current.length === 0) {
+          autoEntry = createSavedStationEntry({
+            name: showNameRef.current || "My Starter Playlist",
+            showName: showNameRef.current || "AIRROOM Study",
+            banterMode: modeRef.current,
+            tracks: list,
+            hosts: hostsRef.current,
+            settings: studioSettingsRef.current,
+          });
+          if (autoEntry) {
+            const bounded = [autoEntry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
+            setSavedStations(bounded);
+            persistSavedStations(bounded);
+          }
+        }
+        void (async () => {
+          try {
+            await ensureCloudStudentProfile(activeUser);
+            await markCloudStarterPlaylistPicked(activeUser.uid);
+            if (autoEntry) {
+              await saveCloudStation(activeUser.uid, autoEntry);
+            }
+            if (starterAlbums.length > 0) {
+              await syncStarterPlaylistAlbumsToCloud(activeUser.uid, starterAlbums);
+            }
+          } catch {
+            // Firestore errors are already reported with context by handleFirestoreError
+          }
+        })();
+      }
+    }
+
     setIsRequestOpen(false);
     callInStageRef.current = "idle";
     pendingCallInBreakRef.current = null;
@@ -4293,7 +4586,11 @@ export default function PopStudio() {
     broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     playedTrackHistoryRef.current = [];
     sessionIdRef.current += 1;
-    setNotice(null);
+    setNotice(
+      wasStarterPending
+        ? "Starter playlist locked in! Earn study coins here to collect albums in the Record Store."
+        : null,
+    );
     setShowCompleted(false);
     setBreakKind("intro");
     breakKindRef.current = "intro";
@@ -4402,7 +4699,7 @@ export default function PopStudio() {
     }
     if (!isDeckUnlocked(mode, unlockedItemsRef.current)) {
       setNotice(
-        `Unlock ${mode === "cassette" ? "Cassette Tape Deck" : "CD Transport Deck"} in the Coin Shop.`,
+        `Unlock ${mode === "cassette" ? "Cassette Tape Deck" : "CD Transport Deck"} in the Record Store.`,
       );
       return;
     }
@@ -4484,7 +4781,13 @@ export default function PopStudio() {
     armedBridgeRef.current = null;
     setArmedBridge(null);
     setNotice(null);
-    setStudioView("arrange");
+    setStudioView(
+      hasPickedStarterPlaylistRef.current
+        ? collectedAlbumsRef.current.length > 0
+          ? "shelf"
+          : "shop"
+        : "arrange",
+    );
   }, [
     cancelBrowserSpeech,
     cancelCommentaryPause,
@@ -4544,6 +4847,7 @@ export default function PopStudio() {
         setFailedArtIds({});
         setTurns([]);
         setTtsNotice(null);
+        recordTasteSignals(data.tracks);
         setStudioView("arrange");
         vinylSfx.playCrateShuffle();
       } catch (error) {
@@ -4608,6 +4912,7 @@ export default function PopStudio() {
       setTurns([]);
       setTtsNotice(null);
       setNotice(null);
+      recordTasteSignals(orbTracks);
       setStudioView("arrange");
       vinylSfx.playCrateShuffle();
     },
@@ -4616,6 +4921,7 @@ export default function PopStudio() {
       cancelPrefetchTimer,
       cancelSkipFade,
       clearRecordedMix,
+      recordTasteSignals,
       revokeAllObjectUrls,
     ],
   );
@@ -5318,6 +5624,20 @@ export default function PopStudio() {
 
   const handleSelectPressing = useCallback(
     (trackId: string, variant: PressingVariant) => {
+      const targetTrack = tracksRef.current.find((t) => t.id === trackId) ?? null;
+      const access = resolveTrackPressingAccess(
+        targetTrack,
+        collectedAlbumsRef.current,
+        discInfoByTrackId[trackId] as DiscArtMetadata | undefined,
+      );
+      const tier = classifyPressingTier(variant);
+      if (!access.unlockedTiers.includes(tier)) {
+        setNotice(
+          `Unlock ${PRESSING_TIER_META[tier].label} or complete the album to spin this pressing.`,
+        );
+        return;
+      }
+
       setSelectedPressings((prev) => ({
         ...prev,
         [trackId]: variant,
@@ -5331,9 +5651,27 @@ export default function PopStudio() {
         setStudioSettings(updated);
         saveStudioSettings(updated);
       }
+      if (access.matchedAlbum) {
+        const nextSpec = pressingVariantToSpec(variant);
+        setCollectedAlbums((prev) => {
+          const next = prev.map((a) =>
+            a.id === access.matchedAlbum!.id ? { ...a, pressing: nextSpec } : a,
+          );
+          if (!authUserRef.current) {
+            saveGuestCollectedAlbums(next);
+          }
+          return next;
+        });
+        const activeUser = authUserRef.current;
+        if (activeUser) {
+          void updateCloudCollectedAlbum(activeUser.uid, access.matchedAlbum.id, {
+            pressing: nextSpec,
+          }).catch(() => {});
+        }
+      }
       setNotice(`Pressing selected: ${variant.label}`);
     },
-    [],
+    [discInfoByTrackId],
   );
 
   const handleResetPressing = useCallback((trackId: string) => {
@@ -5374,19 +5712,23 @@ export default function PopStudio() {
         settings: studioSettingsRef.current,
       });
       if (!entry) return;
+      const activeUser = authUserRef.current;
       setSavedStations((prev) => {
-        const deduped = prev.filter(
-          (item) => item.name.toLowerCase() !== entry.name.toLowerCase(),
-        );
-        const updated = [entry, ...deduped].slice(0, 24);
+        if (activeUser && prev.length >= FREE_CUSTOM_PLAYLIST_LIMIT) {
+          for (const oldStation of prev) {
+            if (oldStation.id !== entry.id) {
+              void deleteCloudStation(activeUser.uid, oldStation.id).catch(() => {});
+            }
+          }
+        }
+        const updated = [entry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
         persistSavedStations(updated);
         return updated;
       });
-      const activeUser = authUserRef.current;
       if (activeUser) {
         void saveCloudStation(activeUser.uid, entry).catch(() => {});
       }
-      setNotice(`Saved "${entry.name}" to your stations.`);
+      setNotice(`Saved "${entry.name}" to your 1 free custom playlist slot.`);
     },
     [banterMode, effectiveShowName],
   );
@@ -5495,13 +5837,77 @@ export default function PopStudio() {
   const handleStudentSignOut = useCallback(async () => {
     if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
+    intendedPlayingRef.current = false;
+    clearPlaybackRecoveryTimers();
+    cancelSkipFade();
+    cancelCommentaryPause();
+    cancelPrefetchTimer();
+    cancelBrowserSpeech();
+    ytMonitorRef.current?.stop();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute("src");
+    }
+    setPhase("idle");
+    phaseRef.current = "idle";
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    setIsCustomizerOpen(false);
+    setIsHostModalOpen(false);
+    setIsStationsModalOpen(false);
+    setIsPressingPickerOpen(false);
     await signOutStudent().catch(() => {});
-    setNotice("Signed out. Switched to local guest storage.");
+    setNotice(null);
+  }, [
+    cancelBrowserSpeech,
+    cancelCommentaryPause,
+    cancelPrefetchTimer,
+    cancelSkipFade,
+    clearPlaybackRecoveryTimers,
+  ]);
+
+  const loadDailyRecordStore = useCallback(async (forceRefresh = false) => {
+    const todayKey = getLocalDateKey();
+    const ownedIds = collectedAlbumsRef.current
+      .filter((a) => a.isFullAlbum)
+      .map((a) => a.collectionId);
+    if (!forceRefresh) {
+      if (recordStoreLoadedDateRef.current === todayKey) {
+        return;
+      }
+      const cached = loadCachedDailyStore(todayKey);
+      if (cached && cached.length >= 5) {
+        setDailyOffers(cached);
+        recordStoreLoadedDateRef.current = todayKey;
+        return;
+      }
+    }
+
+    setIsLoadingDailyStore(true);
+    setDailyStoreError(null);
+    try {
+      const res = await fetchDailyRecordStoreSmart({
+        dateKey: todayKey,
+        tasteProfile: tasteProfileRef.current,
+        ownedCollectionIds: ownedIds,
+      });
+      setDailyOffers(res.offers);
+      saveCachedDailyStore(res.dateKey, res.offers);
+      recordStoreLoadedDateRef.current = res.dateKey;
+    } catch (err) {
+      setDailyStoreError(
+        err instanceof Error
+          ? err.message
+          : "Could not load today's Record Store selection.",
+      );
+    } finally {
+      setIsLoadingDailyStore(false);
+    }
   }, []);
 
   const handleOpenShop = useCallback(() => {
     if (isFocusLockedRef.current) {
-      setNotice("Coin Shop unlocks after your active study timer finishes.");
+      setNotice("Record Store unlocks after your active study timer finishes.");
       return;
     }
     vinylSfx.playSoftSwitch();
@@ -5511,7 +5917,753 @@ export default function PopStudio() {
     setIsStationsModalOpen(false);
     setIsPressingPickerOpen(false);
     setStudioView("shop");
+    void loadDailyRecordStore(false);
+  }, [loadDailyRecordStore]);
+
+  const handleOpenShelf = useCallback(() => {
+    if (isFocusLockedRef.current) {
+      setNotice("Record Shelf switching unlocks after your active study timer finishes.");
+      return;
+    }
+    vinylSfx.playSoftSwitch();
+    setShopError(null);
+    setIsCustomizerOpen(false);
+    setIsHostModalOpen(false);
+    setIsStationsModalOpen(false);
+    setIsPressingPickerOpen(false);
+    setStudioView("shelf");
   }, []);
+
+  const handlePurchaseAlbum = useCallback(
+    async (offer: RecordStoreOffer): Promise<boolean> => {
+      if (isFocusLockedRef.current) return false;
+      const initialDiscount = calculateAlbumDiscount(offer, collectedAlbumsRef.current);
+      if (initialDiscount.isOwnedFull) {
+        setNotice(`"${offer.title}" is already complete on your Record Shelf.`);
+        return false;
+      }
+      const todayKey = getLocalDateKey();
+      if (
+        offer.isWildcardSlot &&
+        studentProfile.dailyStoreState?.wildcardUsedDate === todayKey
+      ) {
+        setShopError("Today's Wildcard album choice has already been claimed.");
+        return false;
+      }
+
+      setShopError(null);
+      setIsPurchasingAlbumId(offer.offerId);
+      try {
+        let readyOffer = offer;
+        if (readyOffer.tracks.length === 0) {
+          const full = await fetchAlbumEditionSmart({
+            collectionId: readyOffer.collectionId,
+            title: readyOffer.title,
+            artist: readyOffer.artist,
+            isWildcard: Boolean(readyOffer.isWildcardSlot),
+            enrichYoutube: false,
+          });
+          readyOffer = {
+            ...full,
+            offerId: readyOffer.offerId,
+            isWildcardSlot: readyOffer.isWildcardSlot,
+          };
+        }
+
+        const finalDiscount = calculateAlbumDiscount(
+          readyOffer,
+          collectedAlbumsRef.current,
+        );
+        const price = finalDiscount.finalPrice;
+        const existingPartial =
+          finalDiscount.matchedAlbum && !finalDiscount.matchedAlbum.isFullAlbum
+            ? finalDiscount.matchedAlbum
+            : null;
+
+        if (studentProfile.coins < price) {
+          setShopError(
+            `Need ${price - studentProfile.coins} more coins to collect ${readyOffer.title}.`,
+          );
+          return false;
+        }
+
+        const pinnedCount = collectedAlbumsRef.current.filter((a) => a.isPinned).length;
+        const activeUser = authUserRef.current;
+
+        if (activeUser) {
+          const { updatedProfile, collectedAlbum } = await purchaseCloudAlbum(
+            activeUser.uid,
+            studentProfile,
+            { ...readyOffer, price },
+            collectedAlbumsRef.current.length,
+            pinnedCount,
+            existingPartial,
+          );
+          setStudentProfile(updatedProfile);
+          setCollectedAlbums((prev) =>
+            existingPartial
+              ? prev.map((a) => (a.id === existingPartial.id ? collectedAlbum : a))
+              : [...prev, collectedAlbum],
+          );
+        } else {
+          const cleanTracks = sanitizePortableTracks(readyOffer.tracks);
+          const nextAlbum: CollectedAlbum = {
+            id:
+              existingPartial?.id ??
+              `album-${readyOffer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "") || Date.now()}`,
+            uid: "guest",
+            collectionId: readyOffer.collectionId,
+            title: readyOffer.title,
+            artist: readyOffer.artist,
+            year: readyOffer.year || existingPartial?.year || "",
+            genre: readyOffer.genre || existingPartial?.genre || "Music",
+            art: readyOffer.art || existingPartial?.art || null,
+            trackCount: cleanTracks.length,
+            totalAlbumTracks: cleanTracks.length,
+            tracks: cleanTracks,
+            pressing: readyOffer.pressing,
+            unlockedPressingTiers: [...PRESSING_TIER_ORDER],
+            isFullAlbum: true,
+            pricePaid: (existingPartial?.pricePaid ?? 0) + price,
+            source: existingPartial
+              ? existingPartial.source
+              : readyOffer.isWildcardSlot
+                ? "wildcard"
+                : "daily-pick",
+            isPinned: existingPartial
+              ? existingPartial.isPinned
+              : pinnedCount < MAX_PINNED_SHELF_ALBUMS,
+            shelfOrder: existingPartial
+              ? existingPartial.shelfOrder
+              : collectedAlbumsRef.current.length,
+            personalNote: existingPartial?.personalNote ?? "",
+            purchasedAtMs: existingPartial?.purchasedAtMs ?? Date.now(),
+          };
+          const { profile: nextTaste } = mergeTracksIntoTasteProfile(
+            studentProfile.tasteProfile,
+            cleanTracks,
+          );
+          const updatedProfile: StudentProfile = {
+            ...studentProfile,
+            coins: studentProfile.coins - price,
+            tasteProfile: nextTaste,
+            dailyStoreState: {
+              dateKey: todayKey,
+              purchasedOfferIds: studentProfile.dailyStoreState.purchasedOfferIds.includes(
+                readyOffer.offerId,
+              )
+                ? studentProfile.dailyStoreState.purchasedOfferIds
+                : [...studentProfile.dailyStoreState.purchasedOfferIds, readyOffer.offerId].slice(
+                    -12,
+                  ),
+              wildcardUsedDate: readyOffer.isWildcardSlot
+                ? todayKey
+                : studentProfile.dailyStoreState.wildcardUsedDate,
+            },
+          };
+          setStudentProfile(updatedProfile);
+          saveGuestStudentProfile(updatedProfile);
+          setCollectedAlbums((prev) => {
+            const next = existingPartial
+              ? prev.map((a) => (a.id === existingPartial.id ? nextAlbum : a))
+              : [...prev, nextAlbum];
+            saveGuestCollectedAlbums(next);
+            return next;
+          });
+        }
+
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setNotice(
+          existingPartial
+            ? `Completed "${readyOffer.title}" — all 5 Discogs pressing tiers unlocked!`
+            : `Added "${readyOffer.title}" with all 5 pressing tiers to your Record Shelf!`,
+        );
+        return true;
+      } catch (err) {
+        setShopError(
+          err instanceof Error
+            ? err.message
+            : "Could not add album to your shelf.",
+        );
+        return false;
+      } finally {
+        setIsPurchasingAlbumId(null);
+      }
+    },
+    [studentProfile],
+  );
+
+  const handlePurchaseSingleTrack = useCallback(
+    async (offer: RecordStoreOffer, track: Track): Promise<boolean> => {
+      if (isFocusLockedRef.current) return false;
+      const matchedAlbum = findMatchingCollectedAlbum(collectedAlbumsRef.current, {
+        collectionId: offer.collectionId,
+        artist: offer.artist,
+        title: offer.title,
+      });
+      if (
+        matchedAlbum &&
+        (matchedAlbum.isFullAlbum || isTrackOwnedInAlbum(matchedAlbum, track))
+      ) {
+        setNotice(`"${track.title}" is already in your collection.`);
+        return false;
+      }
+
+      if (studentProfile.coins < SINGLE_TRACK_PRICE) {
+        setShopError(
+          `Need ${SINGLE_TRACK_PRICE - studentProfile.coins} more coins to buy "${track.title}".`,
+        );
+        return false;
+      }
+
+      setShopError(null);
+      setIsPurchasingTrackId(track.id);
+      try {
+        const cleanSingle = sanitizePortableTracks([track]);
+        if (cleanSingle.length === 0) {
+          setShopError("Track unavailable.");
+          return false;
+        }
+        const boughtTrack = cleanSingle[0];
+        const totalAlbumTracks = Math.max(
+          offer.tracks.length || offer.trackCount || 1,
+          matchedAlbum?.totalAlbumTracks ?? 1,
+        );
+        const activeUser = authUserRef.current;
+
+        let becameFull = false;
+        if (activeUser) {
+          const { updatedProfile, collectedAlbum } = await purchaseCloudSingleTrack(
+            activeUser.uid,
+            studentProfile,
+            matchedAlbum,
+            boughtTrack,
+            {
+              collectionId: offer.collectionId,
+              title: offer.title,
+              artist: offer.artist,
+              year: offer.year,
+              genre: offer.genre,
+              art: offer.art,
+              totalAlbumTracks,
+              fullPressing: offer.pressing,
+            },
+            collectedAlbumsRef.current.length,
+          );
+          becameFull = collectedAlbum.isFullAlbum && !matchedAlbum?.isFullAlbum;
+          setStudentProfile(updatedProfile);
+          setCollectedAlbums((prev) =>
+            matchedAlbum
+              ? prev.map((a) => (a.id === matchedAlbum.id ? collectedAlbum : a))
+              : [...prev, collectedAlbum],
+          );
+        } else {
+          const mergedTracks = matchedAlbum
+            ? [...matchedAlbum.tracks, boughtTrack].slice(0, 50)
+            : [boughtTrack];
+          const nextTotal = Math.max(mergedTracks.length, totalAlbumTracks);
+          const completesAlbum =
+            mergedTracks.length >= nextTotal &&
+            nextTotal > 0 &&
+            (Boolean(matchedAlbum) ? nextTotal > 1 : nextTotal === 1);
+          becameFull = completesAlbum && !matchedAlbum?.isFullAlbum;
+          const nextAlbum: CollectedAlbum = {
+            id:
+              matchedAlbum?.id ??
+              `album-${offer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "") || Date.now()}`,
+            uid: "guest",
+            collectionId: offer.collectionId,
+            title: offer.title,
+            artist: offer.artist,
+            year: offer.year || matchedAlbum?.year || "",
+            genre: offer.genre || matchedAlbum?.genre || "Music",
+            art: offer.art || matchedAlbum?.art || boughtTrack.art || null,
+            trackCount: mergedTracks.length,
+            totalAlbumTracks: nextTotal,
+            tracks: mergedTracks,
+            pressing: completesAlbum
+              ? offer.pressing
+              : matchedAlbum?.pressing ?? { ...CLASSIC_BLACK_PRESSING },
+            unlockedPressingTiers: completesAlbum
+              ? [...PRESSING_TIER_ORDER]
+              : matchedAlbum
+                ? sortUnlockedPressingTiers(matchedAlbum.unlockedPressingTiers)
+                : ["black"],
+            isFullAlbum: completesAlbum || Boolean(matchedAlbum?.isFullAlbum),
+            pricePaid: (matchedAlbum?.pricePaid ?? 0) + SINGLE_TRACK_PRICE,
+            source: matchedAlbum?.source ?? "single-tracks",
+            isPinned: matchedAlbum?.isPinned ?? false,
+            shelfOrder:
+              matchedAlbum?.shelfOrder ?? collectedAlbumsRef.current.length,
+            personalNote: matchedAlbum?.personalNote ?? "",
+            purchasedAtMs: matchedAlbum?.purchasedAtMs ?? Date.now(),
+          };
+          const { profile: nextTaste } = mergeTracksIntoTasteProfile(
+            studentProfile.tasteProfile,
+            [boughtTrack],
+          );
+          const updatedProfile: StudentProfile = {
+            ...studentProfile,
+            coins: studentProfile.coins - SINGLE_TRACK_PRICE,
+            tasteProfile: nextTaste,
+          };
+          setStudentProfile(updatedProfile);
+          saveGuestStudentProfile(updatedProfile);
+          setCollectedAlbums((prev) => {
+            const next = matchedAlbum
+              ? prev.map((a) => (a.id === matchedAlbum.id ? nextAlbum : a))
+              : [...prev, nextAlbum];
+            saveGuestCollectedAlbums(next);
+            return next;
+          });
+        }
+
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setNotice(
+          becameFull
+            ? `Completed "${offer.title}"! All 5 vinyl pressing tiers are now unlocked.`
+            : `Added "${boughtTrack.title}" to "${offer.title}" on your shelf.`,
+        );
+        return true;
+      } catch (err) {
+        setShopError(
+          err instanceof Error ? err.message : "Could not buy track.",
+        );
+        return false;
+      } finally {
+        setIsPurchasingTrackId(null);
+      }
+    },
+    [studentProfile],
+  );
+
+  const handleSelectAlbumPressing = useCallback(
+    (album: CollectedAlbum, pressingSpec: AlbumPressingSpec) => {
+      const unlocked = album.isFullAlbum
+        ? [...PRESSING_TIER_ORDER]
+        : sortUnlockedPressingTiers(album.unlockedPressingTiers);
+      const targetTier = classifyPressingTier(pressingSpec);
+      if (!unlocked.includes(targetTier)) {
+        setNotice(
+          `Unlock ${PRESSING_TIER_META[targetTier].label} or buy the full album first.`,
+        );
+        return;
+      }
+
+      vinylSfx.playSoftSwitch();
+      setCollectedAlbums((prev) => {
+        const next = prev.map((a) =>
+          a.id === album.id ? { ...a, pressing: pressingSpec } : a,
+        );
+        if (!authUserRef.current) {
+          saveGuestCollectedAlbums(next);
+        }
+        return next;
+      });
+      const activeUser = authUserRef.current;
+      if (activeUser) {
+        void updateCloudCollectedAlbum(activeUser.uid, album.id, {
+          pressing: pressingSpec,
+        }).catch(() => {});
+      }
+
+      const albumKey = normalizeAlbumLookupKey(album.artist, album.title);
+      const matchingTrackIds = tracksRef.current
+        .filter(
+          (t) =>
+            normalizeAlbumLookupKey(t.artist, t.album || t.title) === albumKey ||
+            isTrackOwnedInAlbum(album, t),
+        )
+        .map((t) => t.id);
+      if (matchingTrackIds.length > 0) {
+        const variant: PressingVariant = {
+          id: `shelf-${targetTier}`,
+          label: pressingSpec.editionLabel,
+          pressingType: pressingSpec.pressingType,
+          tier: targetTier,
+          primaryHex: pressingSpec.primaryHex,
+          secondaryHex: pressingSpec.secondaryHex,
+          splatterColors: pressingSpec.splatterColors,
+          splatterStyle: pressingSpec.splatterStyle,
+          isTranslucent: pressingSpec.isTranslucent,
+          format: "Vinyl LP",
+          vaultTag: null,
+          artUrl: album.art,
+          source: "discogs",
+        };
+        setSelectedPressings((prev) => {
+          const next = { ...prev };
+          for (const tid of matchingTrackIds) {
+            next[tid] = variant;
+          }
+          return next;
+        });
+      }
+      setNotice(`${album.title}: active pressing set to ${pressingSpec.editionLabel}.`);
+    },
+    [],
+  );
+
+  const handleUnlockAlbumPressingTier = useCallback(
+    async (
+      album: CollectedAlbum,
+      tier: VinylPressingTier,
+      pressingSpec: AlbumPressingSpec,
+    ): Promise<boolean> => {
+      if (isFocusLockedRef.current) return false;
+      const unlocked = album.isFullAlbum
+        ? [...PRESSING_TIER_ORDER]
+        : sortUnlockedPressingTiers(album.unlockedPressingTiers);
+      if (unlocked.includes(tier)) {
+        handleSelectAlbumPressing(album, pressingSpec);
+        return true;
+      }
+
+      const expectedNext = getNextLockedPressingTier(unlocked);
+      if (expectedNext !== tier) {
+        const neededLabel = expectedNext
+          ? PRESSING_TIER_META[expectedNext].label
+          : "previous tier";
+        setShopError(`Unlock ${neededLabel} first.`);
+        setNotice(`Unlock ${neededLabel} first.`);
+        return false;
+      }
+
+      const tierPrice = PRESSING_TIER_META[tier].price;
+      if (studentProfile.coins < tierPrice) {
+        const msg = `Need ${tierPrice - studentProfile.coins} more coins to unlock ${PRESSING_TIER_META[tier].label}.`;
+        setShopError(msg);
+        setNotice(msg);
+        return false;
+      }
+
+      setShopError(null);
+      setIsUnlockingPressingId(`${album.id}:${tier}`);
+      try {
+        const activeUser = authUserRef.current;
+        let updatedAlbum: CollectedAlbum;
+        if (activeUser) {
+          const res = await unlockCloudAlbumPressingTier(
+            activeUser.uid,
+            studentProfile,
+            album,
+            tier,
+            tierPrice,
+            pressingSpec,
+          );
+          setStudentProfile(res.updatedProfile);
+          updatedAlbum = res.collectedAlbum;
+          setCollectedAlbums((prev) =>
+            prev.map((a) => (a.id === album.id ? updatedAlbum : a)),
+          );
+        } else {
+          const nextTiers = sortUnlockedPressingTiers([
+            ...album.unlockedPressingTiers,
+            tier,
+          ]);
+          updatedAlbum = {
+            ...album,
+            pressing: pressingSpec,
+            unlockedPressingTiers: nextTiers,
+            pricePaid: album.pricePaid + tierPrice,
+          };
+          const updatedProfile: StudentProfile = {
+            ...studentProfile,
+            coins: studentProfile.coins - tierPrice,
+          };
+          setStudentProfile(updatedProfile);
+          saveGuestStudentProfile(updatedProfile);
+          setCollectedAlbums((prev) => {
+            const next = prev.map((a) => (a.id === album.id ? updatedAlbum : a));
+            saveGuestCollectedAlbums(next);
+            return next;
+          });
+        }
+
+        const albumKey = normalizeAlbumLookupKey(album.artist, album.title);
+        const matchingTrackIds = tracksRef.current
+          .filter(
+            (t) =>
+              normalizeAlbumLookupKey(t.artist, t.album || t.title) === albumKey ||
+              isTrackOwnedInAlbum(updatedAlbum, t),
+          )
+          .map((t) => t.id);
+        if (matchingTrackIds.length > 0) {
+          const variant: PressingVariant = {
+            id: `unlocked-${tier}`,
+            label: pressingSpec.editionLabel,
+            pressingType: pressingSpec.pressingType,
+            tier,
+            primaryHex: pressingSpec.primaryHex,
+            secondaryHex: pressingSpec.secondaryHex,
+            splatterColors: pressingSpec.splatterColors,
+            splatterStyle: pressingSpec.splatterStyle,
+            isTranslucent: pressingSpec.isTranslucent,
+            format: "Vinyl LP",
+            vaultTag: null,
+            artUrl: updatedAlbum.art,
+            source: "discogs",
+          };
+          setSelectedPressings((prev) => {
+            const next = { ...prev };
+            for (const tid of matchingTrackIds) {
+              next[tid] = variant;
+            }
+            return next;
+          });
+        }
+
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setNotice(
+          `Unlocked ${PRESSING_TIER_META[tier].label} (${pressingSpec.editionLabel}) for "${album.title}"!`,
+        );
+        return true;
+      } catch (err) {
+        setShopError(
+          err instanceof Error ? err.message : "Could not unlock pressing tier.",
+        );
+        return false;
+      } finally {
+        setIsUnlockingPressingId(null);
+      }
+    },
+    [handleSelectAlbumPressing, studentProfile],
+  );
+
+  const handleEnrichPartialAlbumMeta = useCallback(
+    (
+      albumId: string,
+      meta: {
+        collectionId: string;
+        art: string | null;
+        year: string;
+        genre: string;
+        totalAlbumTracks: number;
+      },
+    ) => {
+      const existing = collectedAlbumsRef.current.find((a) => a.id === albumId);
+      if (!existing) return;
+      const nextTotal = Math.max(
+        existing.tracks.length,
+        Math.min(50, meta.totalAlbumTracks || existing.totalAlbumTracks),
+      );
+      const nextCollectionId = meta.collectionId || existing.collectionId;
+      const nextArt = existing.art || meta.art || null;
+      const nextYear = existing.year || meta.year || "";
+      const nextGenre =
+        existing.genre && existing.genre !== "Pop"
+          ? existing.genre
+          : meta.genre || existing.genre;
+
+      if (
+        existing.collectionId === nextCollectionId &&
+        existing.totalAlbumTracks === nextTotal &&
+        existing.art === nextArt &&
+        existing.year === nextYear &&
+        existing.genre === nextGenre
+      ) {
+        return;
+      }
+
+      setCollectedAlbums((prev) => {
+        const next = prev.map((a) =>
+          a.id === albumId
+            ? {
+                ...a,
+                collectionId: nextCollectionId,
+                totalAlbumTracks: nextTotal,
+                art: nextArt,
+                year: nextYear,
+                genre: nextGenre,
+              }
+            : a,
+        );
+        if (!authUserRef.current) {
+          saveGuestCollectedAlbums(next);
+        }
+        return next;
+      });
+      const activeUser = authUserRef.current;
+      if (activeUser) {
+        void enrichCloudCollectedAlbumMeta(activeUser.uid, albumId, {
+          collectionId: nextCollectionId,
+          art: nextArt,
+          year: nextYear,
+          genre: nextGenre,
+          totalAlbumTracks: nextTotal,
+        }).catch(() => {});
+      }
+    },
+    [],
+  );
+
+  const handleTogglePinAlbum = useCallback((albumId: string) => {
+    vinylSfx.playSoftSwitch();
+    let toggledNext: boolean | null = null;
+    setCollectedAlbums((prev) => {
+      const target = prev.find((a) => a.id === albumId);
+      if (!target) return prev;
+      const pinnedCount = prev.filter((a) => a.isPinned).length;
+      if (!target.isPinned && pinnedCount >= MAX_PINNED_SHELF_ALBUMS) {
+        setNotice(`Display stand holds up to ${MAX_PINNED_SHELF_ALBUMS} pinned records.`);
+        return prev;
+      }
+      toggledNext = !target.isPinned;
+      const next = prev.map((a) =>
+        a.id === albumId ? { ...a, isPinned: !target.isPinned } : a,
+      );
+      if (!authUserRef.current) {
+        saveGuestCollectedAlbums(next);
+      }
+      return next;
+    });
+    const activeUser = authUserRef.current;
+    if (activeUser && toggledNext !== null) {
+      void updateCloudCollectedAlbum(activeUser.uid, albumId, {
+        isPinned: toggledNext,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleReorderAlbum = useCallback(
+    (albumId: string, direction: "earlier" | "later") => {
+      vinylSfx.playSoftSwitch();
+      const { nextAlbums, changedPairs } = reorderShelfAlbums(
+        collectedAlbumsRef.current,
+        albumId,
+        direction,
+      );
+      if (changedPairs.length === 0) return;
+      setCollectedAlbums(nextAlbums);
+      const activeUser = authUserRef.current;
+      if (activeUser) {
+        void batchReorderCloudCollectedAlbums(activeUser.uid, changedPairs).catch(
+          () => {},
+        );
+      } else {
+        saveGuestCollectedAlbums(nextAlbums);
+      }
+    },
+    [],
+  );
+
+  const handleSaveAlbumLinerNote = useCallback((albumId: string, note: string) => {
+    const clean = note.trim().slice(0, 500);
+    setCollectedAlbums((prev) => {
+      const next = prev.map((a) =>
+        a.id === albumId ? { ...a, personalNote: clean } : a,
+      );
+      if (!authUserRef.current) {
+        saveGuestCollectedAlbums(next);
+      }
+      return next;
+    });
+    const activeUser = authUserRef.current;
+    if (activeUser) {
+      void updateCloudCollectedAlbum(activeUser.uid, albumId, {
+        personalNote: clean,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleLoadAlbumInBooth = useCallback(
+    async (album: CollectedAlbum) => {
+      if (isFocusLockedRef.current) return;
+      vinylSfx.playCrateShuffle();
+
+      let playableTracks = sanitizePortableTracks(album.tracks);
+      if (playableTracks.length === 0) return;
+
+      const needsYtEnrich =
+        studioSettingsRef.current.youtubeFullSongs &&
+        playableTracks.some((t) => !t.youtubeId);
+
+      if (needsYtEnrich) {
+        setNotice(`Spinning up "${album.title}" for the Study Booth…`);
+        try {
+          const enriched = await fetchAlbumEditionSmart({
+            collectionId: album.collectionId,
+            title: album.title,
+            artist: album.artist,
+            enrichYoutube: true,
+          });
+          if (enriched.tracks.length > 0) {
+            if (album.isFullAlbum) {
+              playableTracks = enriched.tracks;
+            } else {
+              playableTracks = playableTracks.map((owned) => {
+                const match = enriched.tracks.find(
+                  (et) =>
+                    et.id === owned.id ||
+                    et.title.trim().toLowerCase() === owned.title.trim().toLowerCase(),
+                );
+                return match?.youtubeId ? { ...owned, youtubeId: match.youtubeId } : owned;
+              });
+            }
+          }
+        } catch {
+          // Proceed with stored previews / tracks if enrichment fails
+        }
+      }
+
+      intendedPlayingRef.current = false;
+      clearPlaybackRecoveryTimers();
+      cancelSkipFade();
+      cancelCommentaryPause();
+      cancelPrefetchTimer();
+      cancelBrowserSpeech();
+      ytMonitorRef.current?.stop();
+      activeTrackEngineRef.current = "audio";
+      setActiveTrackEngine("audio");
+      setActiveYoutubeId(null);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute("src");
+      }
+      revokeAllObjectUrls();
+      clearRecordedMix();
+      breakCacheRef.current.clear();
+      breakRoundNonceRef.current += 1;
+      broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      playedTrackHistoryRef.current = [];
+      sessionIdRef.current += 1;
+
+      originalTracksRef.current = playableTracks;
+      setTracks(playableTracks);
+      tracksRef.current = playableTracks;
+      setShowName(album.title.slice(0, 64));
+      setCurrentIndex(0);
+      indexRef.current = 0;
+      setPhase("idle");
+      phaseRef.current = "idle";
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+      setCurrentTime(0);
+      setDuration(0);
+      setTurns([]);
+      setShowCompleted(false);
+      setCrateNote(`${album.artist} · ${album.pressing.editionLabel}`);
+      recordTasteSignals(playableTracks);
+      setStudioView("booth");
+      setNotice(`Loaded "${album.title}" by ${album.artist} onto the turntable.`);
+    },
+    [
+      cancelBrowserSpeech,
+      cancelCommentaryPause,
+      cancelPrefetchTimer,
+      cancelSkipFade,
+      clearPlaybackRecoveryTimers,
+      clearRecordedMix,
+      recordTasteSignals,
+      revokeAllObjectUrls,
+    ],
+  );
 
   const handlePurchaseShopItem = useCallback(
     async (item: ShopItem) => {
@@ -5588,6 +6740,12 @@ export default function PopStudio() {
         return;
       }
       if (item.id === "ai-orb") {
+        if (hasPickedStarterPlaylistRef.current) {
+          setNotice(
+            "Pick Music was a one-time onboarding step — explore your Record Shelf & Record Store.",
+          );
+          return;
+        }
         setStudioView("input");
         return;
       }
@@ -5669,8 +6827,8 @@ export default function PopStudio() {
       setTurns([]);
       setShowCompleted(false);
       setCrateNote(null);
-      setStudioView("arrange");
-      setNotice(`Loaded station "${station.name}".`);
+      setStudioView(hasPickedStarterPlaylistRef.current ? "booth" : "arrange");
+      setNotice(`Loaded playlist "${station.name}".`);
     },
     [
       cancelBrowserSpeech,
@@ -6315,6 +7473,8 @@ export default function PopStudio() {
         return;
       }
 
+      if (!authUserRef.current) return;
+
       if (event.code === "Escape" && isFullscreenShowcase) {
         event.preventDefault();
         void exitFullscreenShowcase();
@@ -6586,25 +7746,80 @@ export default function PopStudio() {
   }, [effectivePalette]);
 
   const resolvedDiscInfoByTrackId = useMemo(() => {
-    const out: Record<string, DiscArtInfo> = { ...discInfoByTrackId };
-    for (const [trackId, variant] of Object.entries(selectedPressings)) {
-      const base = discInfoByTrackId[trackId];
-      out[trackId] = {
-        discArtUrl: variant.artUrl ?? base?.discArtUrl ?? null,
-        vinylColorHex: variant.primaryHex,
-        vinylSecondaryHex: variant.secondaryHex,
-        splatterColors: variant.splatterColors ?? null,
-        splatterStyle: variant.splatterStyle ?? null,
-        isTranslucent: variant.isTranslucent,
-        vinylColorLabel: variant.label,
-        pressingType: variant.pressingType,
-        pressingFormat: variant.format,
-        source: base?.source ?? "discogs",
-        variants: base?.variants,
-      };
+    const out: Record<string, DiscArtInfo> = {};
+    for (const track of tracks) {
+      const raw = discInfoByTrackId[track.id];
+      const access = resolveTrackPressingAccess(
+        track,
+        collectedAlbums,
+        raw as DiscArtMetadata | undefined,
+      );
+      const baseEffective = access.effectiveDiscInfo;
+      const selected = selectedPressings[track.id];
+      const selectedTier = selected ? classifyPressingTier(selected) : null;
+      const canUseSelected =
+        Boolean(selected) &&
+        selectedTier !== null &&
+        access.unlockedTiers.includes(selectedTier);
+
+      if (canUseSelected && selected) {
+        out[track.id] = {
+          discArtUrl: selected.artUrl ?? baseEffective?.discArtUrl ?? null,
+          vinylColorHex: selected.primaryHex,
+          vinylSecondaryHex: selected.secondaryHex,
+          splatterColors: selected.splatterColors ?? null,
+          splatterStyle: selected.splatterStyle ?? null,
+          isTranslucent: selected.isTranslucent,
+          vinylColorLabel: selected.label,
+          pressingType: selected.pressingType,
+          pressingFormat: selected.format,
+          source: baseEffective?.source ?? "discogs",
+          variants: baseEffective?.variants,
+        };
+      } else if (
+        access.matchedAlbum &&
+        access.unlockedTiers.includes(classifyPressingTier(access.matchedAlbum.pressing)) &&
+        access.matchedAlbum.pressing.editionLabel !== CLASSIC_BLACK_PRESSING.editionLabel
+      ) {
+        const stored = access.matchedAlbum.pressing;
+        out[track.id] = {
+          discArtUrl: baseEffective?.discArtUrl ?? null,
+          vinylColorHex: stored.primaryHex,
+          vinylSecondaryHex: stored.secondaryHex,
+          splatterColors: stored.splatterColors ?? null,
+          splatterStyle: stored.splatterStyle ?? null,
+          isTranslucent: stored.isTranslucent,
+          vinylColorLabel: stored.editionLabel,
+          pressingType: stored.pressingType,
+          pressingFormat: baseEffective?.pressingFormat ?? "Vinyl LP",
+          source: baseEffective?.source ?? "discogs",
+          variants: baseEffective?.variants,
+        };
+      } else if (baseEffective) {
+        out[track.id] = {
+          ...baseEffective,
+          variants: baseEffective.variants,
+        };
+      }
     }
     return out;
-  }, [discInfoByTrackId, selectedPressings]);
+  }, [tracks, discInfoByTrackId, collectedAlbums, selectedPressings]);
+
+  const currentTrackPressingAccess = useMemo(
+    () =>
+      resolveTrackPressingAccess(
+        currentTrack,
+        collectedAlbums,
+        currentTrack
+          ? ((discInfoByTrackId[currentTrack.id] as DiscArtMetadata | undefined) ?? null)
+          : null,
+      ),
+    [currentTrack, collectedAlbums, discInfoByTrackId],
+  );
+
+  const effectiveVinylColorMode = currentTrackPressingAccess.isFullAlbum
+    ? studioSettings.vinylColorMode
+    : "auto";
 
   const currentDiscInfo = currentTrack
     ? resolvedDiscInfoByTrackId[currentTrack.id] ?? null
@@ -6646,7 +7861,7 @@ export default function PopStudio() {
       stationName: effectiveShowName,
       stationFrequency: studioSettings.stationFrequency || "98.4 FM",
       deckMode: studioSettings.deckMode,
-      vinylColorMode: studioSettings.vinylColorMode,
+      vinylColorMode: effectiveVinylColorMode,
       discArtUrl: currentDiscInfo?.discArtUrl ?? null,
       vinylColorHex: currentDiscInfo?.vinylColorHex ?? null,
       vinylSecondaryHex: currentDiscInfo?.vinylSecondaryHex ?? null,
@@ -6689,7 +7904,7 @@ export default function PopStudio() {
     effectiveShowName,
     studioSettings.stationFrequency,
     studioSettings.deckMode,
-    studioSettings.vinylColorMode,
+    effectiveVinylColorMode,
     currentDiscInfo?.discArtUrl,
     currentDiscInfo?.vinylColorHex,
     currentDiscInfo?.vinylSecondaryHex,
@@ -7017,9 +8232,115 @@ export default function PopStudio() {
         </div>
       )}
 
-      {/* Background tab visibility watchdog: keeps audio/YouTube playing and syncs time when tab switches */}
-      <audio
-        ref={keepaliveAudioRef}
+      {!authReady ? (
+        <main className="relative z-10 flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-md liquid-glass-surface rounded-[28px] p-8 text-center space-y-4">
+            <div className="w-12 h-12 mx-auto rounded-full obsidian-dock text-white flex items-center justify-center shadow-lg">
+              <Disc3 className="w-6 h-6 animate-spin" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="font-display text-xl font-semibold text-[var(--ps-ink)]">
+                AIRROOM Students
+              </h1>
+              <p className="text-xs text-[var(--ps-muted)]">
+                Checking your student studio session…
+              </p>
+            </div>
+          </div>
+        </main>
+      ) : !authUser ? (
+        <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
+          <motion.section
+            aria-label="Sign in to AIRROOM Students"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full max-w-lg liquid-glass-surface rounded-[32px] p-6 sm:p-9 shadow-2xl space-y-6"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0 shadow-md">
+                <Disc3 className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[var(--ps-muted)]">
+                  AIRROOM for students · Cloud Study Studio
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
+                  Sign in to open your study studio.
+                </h1>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
+                <ListMusic className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
+                    One-time free starter playlist
+                  </p>
+                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
+                    Right after your first sign-up, build 1 free playlist of up to 50 tracks before Pick Music closes.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
+                <Coins className="w-4 h-4 mt-0.5 text-amber-500 shrink-0" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
+                    Study focus earns 2 coins per minute
+                  </p>
+                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
+                    Complete timed sessions in the Study Booth to fund your collection without paywalls.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
+                <Library className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
+                    Collect albums in the daily Record Store
+                  </p>
+                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
+                    Keep permanent vinyl pressings synced to your Record Shelf across every device.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {shopError && (
+              <p
+                role="alert"
+                className="rounded-2xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-600 dark:text-red-400"
+              >
+                {shopError}
+              </p>
+            )}
+
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={() => void handleStudentSignIn()}
+                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+              >
+                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {isSigningIn ? "Signing in with Google…" : "Sign in with Google"}
+                </span>
+              </button>
+              <p className="text-center text-[11px] text-[var(--ps-muted)]">
+                A Google account is required to sync your starter playlist, study coins, and Record Shelf.
+              </p>
+            </div>
+          </motion.section>
+        </main>
+      ) : (
+        <>
+          {/* Background tab visibility watchdog: keeps audio/YouTube playing and syncs time when tab switches */}
+          <audio
+            ref={keepaliveAudioRef}
         loop
         playsInline
         preload="auto"
@@ -7156,6 +8477,18 @@ export default function PopStudio() {
               disabled={isFocusLocked}
               onClick={() => {
                 if (isFocusLocked) return;
+                if (hasPickedStarterPlaylist) {
+                  vinylSfx.playSoftSwitch();
+                  setNotice(null);
+                  setStudioView(
+                    tracks.length > 0
+                      ? "booth"
+                      : collectedAlbums.length > 0
+                        ? "shelf"
+                        : "shop",
+                  );
+                  return;
+                }
                 if (studioView === "booth") {
                   handleReturnToCrate();
                 }
@@ -7213,49 +8546,53 @@ export default function PopStudio() {
             aria-label="Student workspace views"
             className="hidden md:flex items-center gap-0.5 p-1 rounded-full obsidian-dock shrink-0"
           >
-            <button
-              type="button"
-              disabled={isFocusLocked}
-              onClick={() => {
-                if (isFocusLocked) return;
-                if (studioView === "booth") {
-                  handleReturnToCrate();
+            {!hasPickedStarterPlaylist && (
+              <button
+                type="button"
+                disabled={isFocusLocked}
+                onClick={() => {
+                  if (isFocusLocked) return;
+                  if (studioView === "booth") {
+                    handleReturnToCrate();
+                  }
+                  vinylSfx.playSoftSwitch();
+                  setNotice(null);
+                  setStudioView("input");
+                }}
+                className={
+                  studioView === "input"
+                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 }
-                vinylSfx.playSoftSwitch();
-                setNotice(null);
-                setStudioView("input");
-              }}
-              className={
-                studioView === "input"
-                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-              }
-            >
-              Pick Music
-            </button>
+              >
+                Pick Music
+              </button>
+            )}
             {tracks.length > 0 && (
               <>
-                <button
-                  type="button"
-                  disabled={isFocusLocked}
-                  onClick={() => {
-                    if (isFocusLocked) return;
-                    if (studioView === "booth") {
-                      handleReturnToCrate();
-                    } else {
-                      vinylSfx.playSoftSwitch();
-                      setNotice(null);
-                      setStudioView("arrange");
+                {!hasPickedStarterPlaylist && (
+                  <button
+                    type="button"
+                    disabled={isFocusLocked}
+                    onClick={() => {
+                      if (isFocusLocked) return;
+                      if (studioView === "booth") {
+                        handleReturnToCrate();
+                      } else {
+                        vinylSfx.playSoftSwitch();
+                        setNotice(null);
+                        setStudioView("arrange");
+                      }
+                    }}
+                    className={
+                      studioView === "arrange"
+                        ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                        : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                     }
-                  }}
-                  className={
-                    studioView === "arrange"
-                      ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                      : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-                  }
-                >
-                  Arrange
-                </button>
+                  >
+                    Arrange
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -7276,6 +8613,23 @@ export default function PopStudio() {
             <button
               type="button"
               disabled={isFocusLocked}
+              onClick={handleOpenShelf}
+              className={
+                studioView === "shelf"
+                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+              }
+            >
+              <Library className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {collectedAlbums.length > 0
+                  ? `Shelf (${collectedAlbums.length})`
+                  : "Record Shelf"}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={isFocusLocked}
               onClick={handleOpenShop}
               className={
                 studioView === "shop"
@@ -7284,7 +8638,7 @@ export default function PopStudio() {
               }
             >
               <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Coin Shop</span>
+              <span>Record Store</span>
             </button>
           </nav>
 
@@ -7294,11 +8648,11 @@ export default function PopStudio() {
               type="button"
               disabled={isFocusLocked}
               onClick={handleOpenShop}
-              aria-label={`Coin balance: ${studentProfile.coins} coins. Open Coin Shop`}
+              aria-label={`Coin balance: ${studentProfile.coins} coins. Open Record Store`}
               title={
                 isFocusLocked
-                  ? "Coin Shop unlocks after your study session completes"
-                  : "Open Coin Shop"
+                  ? "Record Store unlocks after your study session completes"
+                  : "Open Record Store"
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 liquid-glass-control rounded-full disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
             >
@@ -7328,7 +8682,7 @@ export default function PopStudio() {
                   type="button"
                   disabled={isFocusLocked || isSigningIn}
                   onClick={() => void handleStudentSignIn()}
-                  title="Sign in with Google to save coins & unlocks in the cloud"
+                  title="Sign in with Google to save coins & collection in the cloud"
                   aria-label="Sign in with Google"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                 >
@@ -7348,19 +8702,19 @@ export default function PopStudio() {
                 vinylSfx.playSoftSwitch();
                 setIsStationsModalOpen(true);
               }}
-              aria-label={`Saved stations (${savedStations.length} saved)`}
+              aria-label={`Free playlist slot (${savedStations.length} saved)`}
               title={
                 isFocusLocked
-                  ? "Saved stations locked during study timer"
-                  : "Saved Study Stations"
+                  ? "Playlist slot locked during study timer"
+                  : "Free Custom Playlist (1 slot · max 50 tracks)"
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
             >
               <Bookmark className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
               <span className="hidden lg:inline">
                 {savedStations.length > 0
-                  ? `Stations (${savedStations.length})`
-                  : "Stations"}
+                  ? `Playlist (${Math.min(1, savedStations.length)}/1)`
+                  : "Free Playlist"}
               </span>
             </button>
 
@@ -7392,7 +8746,7 @@ export default function PopStudio() {
         className={`${
           studioView === "booth" && isFullscreenShowcase ? "hidden " : ""
         }${
-          studioView === "input" || studioView === "shop"
+          studioView === "input" || studioView === "shop" || studioView === "shelf"
             ? "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-10"
             : "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 pb-24"
         }`}
@@ -7422,24 +8776,55 @@ export default function PopStudio() {
         )}
 
         <AnimatePresence mode="wait">
-          {studioView === "shop" ? (
-            <CoinShopView
+          {studioView === "shelf" ? (
+            <RecordShelfView
+              albums={collectedAlbums}
+              profileCoins={studentProfile.coins}
+              isFocusLocked={isFocusLocked}
+              isLoadingAlbums={isLoadingCollectedAlbums}
+              isPurchasingTrackId={isPurchasingTrackId}
+              isPurchasingAlbumId={isPurchasingAlbumId}
+              isUnlockingPressingId={isUnlockingPressingId}
+              prefersReducedMotion={prefersReducedMotion}
+              onTogglePin={handleTogglePinAlbum}
+              onReorderAlbum={handleReorderAlbum}
+              onSaveLinerNote={handleSaveAlbumLinerNote}
+              onLoadAlbumInBooth={(album) => void handleLoadAlbumInBooth(album)}
+              onPurchaseAlbum={handlePurchaseAlbum}
+              onPurchaseSingleTrack={handlePurchaseSingleTrack}
+              onUnlockPressingTier={handleUnlockAlbumPressingTier}
+              onSelectAlbumPressing={handleSelectAlbumPressing}
+              onEnrichPartialAlbumMeta={handleEnrichPartialAlbumMeta}
+              onOpenStore={handleOpenShop}
+            />
+          ) : studioView === "shop" ? (
+            <RecordStoreView
               profile={studentProfile}
               settings={studioSettings}
               sessions={studySessions}
+              dailyOffers={dailyOffers}
+              isLoadingDaily={isLoadingDailyStore}
+              dailyError={dailyStoreError}
+              collectedAlbums={collectedAlbums}
               isSignedIn={Boolean(authUser)}
               isFocusLocked={isFocusLocked}
-              isPurchasingId={isPurchasingId}
+              isPurchasingAlbumId={isPurchasingAlbumId}
+              isPurchasingTrackId={isPurchasingTrackId}
+              isPurchasingCosmeticId={isPurchasingId}
               shopError={shopError}
               prefersReducedMotion={prefersReducedMotion}
-              onPurchaseItem={(item) => void handlePurchaseShopItem(item)}
-              onEquipItem={handleEquipShopItem}
+              onRefreshDaily={() => void loadDailyRecordStore(true)}
+              onPurchaseAlbum={handlePurchaseAlbum}
+              onPurchaseSingleTrack={handlePurchaseSingleTrack}
+              onPurchaseCosmetic={(item) => void handlePurchaseShopItem(item)}
+              onEquipCosmetic={handleEquipShopItem}
+              onOpenShelf={handleOpenShelf}
               onOpenBooth={() => {
                 vinylSfx.playSoftSwitch();
                 if (tracks.length > 0) {
                   void handleLaunchRadioFromCrate();
                 } else {
-                  setStudioView("input");
+                  setStudioView(hasPickedStarterPlaylist ? "shelf" : "input");
                 }
               }}
               onSignIn={() => void handleStudentSignIn()}
@@ -7458,24 +8843,33 @@ export default function PopStudio() {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                   <p className="text-xs font-medium text-[var(--ps-muted)]">
-                    AIRROOM for students · {studioSettings.stationFrequency || "98.4 FM"} ·{" "}
+                    One-time sign-up setup · {studioSettings.stationFrequency || "98.4 FM"} ·{" "}
                     <span className="font-mono tabular-nums">
-                      {studentProfile.coins} coins
+                      1 free playlist (up to 50 tracks)
                     </span>
                   </p>
                   <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-                    Pick your study playlist.
+                    Pick your starter playlist.
                   </h1>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                   <button
                     type="button"
+                    onClick={handleOpenShelf}
+                    className="md:hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                  >
+                    <Library className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+                    <span>Shelf ({collectedAlbums.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleOpenShop}
                     className="md:hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                   >
                     <ShoppingBag className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
-                    <span>Coin Shop</span>
+                    <span>Record Store</span>
                   </button>
 
                   {tracks.length > 0 && (
@@ -7492,6 +8886,16 @@ export default function PopStudio() {
                     </button>
                   )}
                 </div>
+              </div>
+
+              <div className="rounded-2xl liquid-glass-surface px-4 py-3 border border-[var(--ps-border)] flex items-start gap-3">
+                <Sparkles className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <p className="text-xs text-[var(--ps-muted)] leading-relaxed">
+                  <span className="font-semibold text-[var(--ps-ink)]">
+                    One-time onboarding window:
+                  </span>{" "}
+                  Choose your 1 free starter playlist now. Once you launch into the Study Booth, Pick Music closes permanently and you can grow your library with coins in the Record Store.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -8216,10 +9620,23 @@ export default function PopStudio() {
                     className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
                   >
                     <Radio className="w-4 h-4" aria-hidden="true" />
-                    <span>Enter Study Booth</span>
+                    <span>
+                      {hasPickedStarterPlaylist
+                        ? "Enter Study Booth"
+                        : "Lock Starter Playlist & Enter Booth"}
+                    </span>
                   </motion.button>
                 </div>
               </div>
+
+              {!hasPickedStarterPlaylist && (
+                <div className="mb-4 rounded-2xl liquid-glass-surface px-4 py-3 border border-[var(--ps-border)] text-xs text-[var(--ps-muted)]">
+                  <span className="font-semibold text-[var(--ps-ink)]">
+                    Final check before locking:
+                  </span>{" "}
+                  Launching into the Study Booth locks this as your 1 free starter playlist and closes Pick Music permanently.
+                </div>
+              )}
 
               {/* Compact Inline Catalog Search to Add Track Right to Crate */}
               <div className="mb-4">
@@ -8442,7 +9859,7 @@ export default function PopStudio() {
                   <PlayerDeckStage
                     deckMode={studioSettings.deckMode}
                     onChangeDeckMode={handleChangeDeckMode}
-                    vinylColorMode={studioSettings.vinylColorMode}
+                    vinylColorMode={effectiveVinylColorMode}
                     discInfo={currentDiscInfo}
                     currentTrack={currentTrack}
                     tracks={tracks}
@@ -8480,10 +9897,6 @@ export default function PopStudio() {
                     onLockedDeckClick={() => handleOpenShop()}
                     onOpenPressingPicker={() => {
                       if (isFocusLocked) return;
-                      if (!specialPressingUnlocked) {
-                        handleOpenShop();
-                        return;
-                      }
                       vinylSfx.playSoftSwitch();
                       setIsPressingPickerOpen(true);
                     }}
@@ -8973,7 +10386,7 @@ export default function PopStudio() {
                         <span>Uninterrupted Focus Audio</span>
                       </p>
                       <p className="text-[11px] text-[var(--ps-muted)] truncate mt-0.5">
-                        AI Co-Host Banter unlocks in Coin Shop · 140 coins
+                        AI Co-Host Banter unlocks in Record Store · 140 coins
                       </p>
                     </div>
                     <button
@@ -9333,14 +10746,14 @@ export default function PopStudio() {
                     disabled={isFocusLocked}
                     aria-label={
                       !autoDjUnlocked
-                        ? "Unlock Endless Auto-DJ in Coin Shop"
+                        ? "Unlock Endless Auto-DJ in Record Store"
                         : autoDjEnabled
                           ? "Endless Auto-DJ enabled"
                           : "Enable Endless Auto-DJ"
                     }
                     title={
                       !autoDjUnlocked
-                        ? "Unlock Endless Auto-DJ in Coin Shop (120 coins)"
+                        ? "Unlock Endless Auto-DJ in Record Store (120 coins)"
                         : isFocusLocked
                           ? "Locked during Focus Lock"
                           : "Endless Auto-DJ (queues similar songs automatically)"
@@ -9497,6 +10910,7 @@ export default function PopStudio() {
         currentShowName={effectiveShowName}
         currentTrackCount={tracks.length}
         portableTrackCount={portableTrackCount}
+        canSaveCustomPlaylist={!hasPickedStarterPlaylist}
         onClose={() => setIsStationsModalOpen(false)}
         onSaveCurrent={handleSaveCurrentStation}
         onLoadStation={handleLoadSavedStation}
@@ -9510,12 +10924,30 @@ export default function PopStudio() {
         track={currentTrack}
         discInfo={currentDiscInfo as DiscArtMetadata | null}
         selectedVariant={currentTrack ? selectedPressings[currentTrack.id] ?? null : null}
+        allVariantsOverride={currentTrackPressingAccess.fiveTierData.all}
+        unlockedTiers={currentTrackPressingAccess.unlockedTiers}
+        isFullAlbum={currentTrackPressingAccess.isFullAlbum}
+        matchedAlbum={currentTrackPressingAccess.matchedAlbum}
+        profileCoins={studentProfile.coins}
+        isUnlockingTier={Boolean(isUnlockingPressingId)}
+        isFocusLocked={isFocusLocked}
         onClose={() => setIsPressingPickerOpen(false)}
         onSelectVariant={(variant) => {
           if (currentTrack) handleSelectPressing(currentTrack.id, variant);
         }}
         onResetAuto={() => {
           if (currentTrack) handleResetPressing(currentTrack.id);
+        }}
+        onUnlockTier={async (album, tier, variant) => {
+          await handleUnlockAlbumPressingTier(
+            album,
+            tier,
+            pressingVariantToSpec(variant),
+          );
+        }}
+        onOpenStoreForAlbum={() => {
+          setIsPressingPickerOpen(false);
+          handleOpenShop();
         }}
       />
 
@@ -9563,7 +10995,7 @@ export default function PopStudio() {
         onRequestMonitorFullscreen={() => void requestMonitorFullscreen()}
         deckMode={studioSettings.deckMode}
         onChangeDeckMode={handleChangeDeckMode}
-        vinylColorMode={studioSettings.vinylColorMode}
+        vinylColorMode={effectiveVinylColorMode}
         discInfo={currentDiscInfo}
         currentTrack={currentTrack}
         tracks={tracks}
@@ -9608,10 +11040,6 @@ export default function PopStudio() {
         unlockedItems={unlockedItems}
         onOpenPressingPicker={() => {
           if (isFocusLocked) return;
-          if (!specialPressingUnlocked) {
-            handleOpenShop();
-            return;
-          }
           vinylSfx.playSoftSwitch();
           setIsPressingPickerOpen(true);
         }}
@@ -9626,6 +11054,8 @@ export default function PopStudio() {
         onSeek={handleSeek}
         onToggleMute={toggleMute}
       />
+        </>
+      )}
     </div>
   );
 }

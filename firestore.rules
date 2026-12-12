@@ -8,7 +8,7 @@ service cloud.firestore {
 
     // Hardened reusable primitives
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -48,6 +48,9 @@ service cloud.firestore {
           'completedSessions',
           'unlockedItems',
           'settings',
+          'tasteProfile',
+          'dailyStoreState',
+          'hasPickedStarterPlaylist',
           'createdAt',
           'updatedAt'
         ])
@@ -71,6 +74,9 @@ service cloud.firestore {
         && (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string)
         && data.settings is map
         && data.settings.size() <= 32
+        && (!('tasteProfile' in data) || (data.tasteProfile is map && data.tasteProfile.size() <= 8))
+        && (!('dailyStoreState' in data) || (data.dailyStoreState is map && data.dailyStoreState.size() <= 8))
+        && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -161,6 +167,104 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: CollectedAlbum
+    function isValidCollectedAlbum(data) {
+      return data.keys().hasAll([
+          'uid',
+          'collectionId',
+          'title',
+          'artist',
+          'year',
+          'genre',
+          'art',
+          'trackCount',
+          'tracks',
+          'pressing',
+          'pricePaid',
+          'source',
+          'isPinned',
+          'shelfOrder',
+          'personalNote',
+          'purchasedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'collectionId',
+          'title',
+          'artist',
+          'year',
+          'genre',
+          'art',
+          'trackCount',
+          'totalAlbumTracks',
+          'tracks',
+          'pressing',
+          'unlockedPressingTiers',
+          'isFullAlbum',
+          'pricePaid',
+          'source',
+          'isPinned',
+          'shelfOrder',
+          'personalNote',
+          'purchasedAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.collectionId is string
+        && data.collectionId.size() > 0
+        && data.collectionId.size() <= 64
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 160
+        && data.artist is string
+        && data.artist.size() > 0
+        && data.artist.size() <= 160
+        && data.year is string
+        && data.year.size() <= 16
+        && data.genre is string
+        && data.genre.size() <= 64
+        && data.art is string
+        && data.art.size() <= 512
+        && data.trackCount is int
+        && data.trackCount > 0
+        && data.trackCount <= 50
+        && (!('totalAlbumTracks' in data) || (
+          data.totalAlbumTracks is int
+          && data.totalAlbumTracks >= data.trackCount
+          && data.totalAlbumTracks <= 50
+        ))
+        && (!('isFullAlbum' in data) || data.isFullAlbum is bool)
+        && data.tracks is list
+        && data.tracks.size() > 0
+        && data.tracks.size() <= 50
+        && data.tracks[0] is map
+        && data.pressing is map
+        && data.pressing.size() <= 12
+        && (!('unlockedPressingTiers' in data) || (
+          data.unlockedPressingTiers is list
+          && data.unlockedPressingTiers.size() >= 1
+          && data.unlockedPressingTiers.size() <= 5
+          && data.unlockedPressingTiers[0] is string
+        ))
+        && data.pricePaid is int
+        && data.pricePaid >= 0
+        && data.pricePaid <= 500
+        && data.source is string
+        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks']
+        && data.isPinned is bool
+        && data.shelfOrder is int
+        && data.shelfOrder >= 0
+        && data.shelfOrder <= 100000
+        && data.personalNote is string
+        && data.personalNote.size() <= 500
+        && data.purchasedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Student Profile & Subcollections
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -174,6 +278,7 @@ service cloud.firestore {
         && incoming().totalStudyMinutes == 0
         && incoming().completedSessions == 0
         && incoming().unlockedItems.size() == 0
+        && (!('hasPickedStarterPlaylist' in incoming()) || incoming().hasPickedStarterPlaylist == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -205,13 +310,29 @@ service cloud.firestore {
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'settings', 'updatedAt'])
           )
+          // Action 4: Spend 5-50 coins to collect a Record Store album, single track, or pressing tier
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'dailyStoreState', 'tasteProfile', 'updatedAt'])
+            && incoming().coins < existing().coins
+            && (existing().coins - incoming().coins) >= 5
+            && (existing().coins - incoming().coins) <= 50
+          )
+          // Action 5: Update learned listening taste profile
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['tasteProfile', 'updatedAt'])
+          )
+          // Action 6: Lock one-time free starter playlist after first onboarding (never allow reverting to false)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasPickedStarterPlaylist', 'updatedAt'])
+            && incoming().hasPickedStarterPlaylist == true
+          )
         );
 
       allow delete: if false;
 
       match /studySessions/{sessionId} {
         allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
 
         allow create: if isValidId(userId)
           && isValidId(sessionId)
@@ -226,7 +347,7 @@ service cloud.firestore {
 
       match /savedStations/{stationId} {
         allow get: if isValidId(userId) && isValidId(stationId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
 
         allow create: if isValidId(userId)
           && isValidId(stationId)
@@ -254,6 +375,96 @@ service cloud.firestore {
           ]);
 
         allow delete: if isValidId(userId) && isValidId(stationId) && isOwner(userId);
+      }
+
+      match /collectedAlbums/{albumId} {
+        allow get: if isValidId(userId) && isValidId(albumId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(albumId)
+          && isOwner(userId)
+          && isValidCollectedAlbum(incoming())
+          && incoming().uid == userId
+          && incoming().purchasedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            (
+              incoming().source == 'starter-playlist'
+              && incoming().pricePaid == 0
+              && incoming().isFullAlbum == false
+              && incoming().unlockedPressingTiers.size() == 1
+              && incoming().unlockedPressingTiers[0] == 'black'
+            )
+            || (
+              incoming().pricePaid >= 5
+              && incoming().pricePaid <= 50
+              && (incoming().source != 'single-tracks' || incoming().pricePaid == 5)
+              && getAfter(/databases/$(database)/documents/users/$(userId)).data.coins
+                 == get(/databases/$(database)/documents/users/$(userId)).data.coins - incoming().pricePaid
+            )
+          );
+
+        allow update: if isValidId(userId)
+          && isValidId(albumId)
+          && isOwner(userId)
+          && isValidCollectedAlbum(incoming())
+          && incoming().uid == existing().uid
+          && incoming().source == existing().source
+          && incoming().purchasedAt == existing().purchasedAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              incoming().collectionId == existing().collectionId
+              && incoming().pricePaid == existing().pricePaid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'isPinned',
+                'shelfOrder',
+                'personalNote',
+                'pressing',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().pricePaid == existing().pricePaid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'collectionId',
+                'art',
+                'year',
+                'genre',
+                'totalAlbumTracks',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().pricePaid > existing().pricePaid
+              && (incoming().pricePaid - existing().pricePaid) >= 5
+              && (incoming().pricePaid - existing().pricePaid) <= 50
+              && incoming().tracks.size() >= existing().tracks.size()
+              && (!('isFullAlbum' in existing()) || existing().isFullAlbum == false || incoming().isFullAlbum == true)
+              && getAfter(/databases/$(database)/documents/users/$(userId)).data.coins
+                 == get(/databases/$(database)/documents/users/$(userId)).data.coins - (incoming().pricePaid - existing().pricePaid)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'collectionId',
+                'title',
+                'artist',
+                'year',
+                'genre',
+                'art',
+                'trackCount',
+                'totalAlbumTracks',
+                'tracks',
+                'pressing',
+                'unlockedPressingTiers',
+                'isFullAlbum',
+                'pricePaid',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
       }
     }
   }

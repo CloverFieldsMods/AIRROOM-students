@@ -11,7 +11,10 @@ import type {
   HostPersona,
   LiveRoomState,
   PlaylistResponse,
+  RecordStoreArtistResult,
+  RecordStoreOffer,
   ShareSnapshotPayload,
+  StudentTasteProfile,
   Track,
   TransitionBridgeContext,
 } from "../types";
@@ -940,3 +943,104 @@ export async function fetchDesktopDownloadInfo(): Promise<{
     return null;
   }
 }
+
+export async function fetchDailyRecordStoreSmart(payload: {
+  dateKey: string;
+  tasteProfile: StudentTasteProfile;
+  ownedCollectionIds: string[];
+}): Promise<{ dateKey: string; offers: RecordStoreOffer[] }> {
+  const res = await fetch(apiUrl("/api/record-store/daily"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as {
+    dateKey?: string;
+    offers?: RecordStoreOffer[];
+    error?: string;
+  };
+  if (!res.ok || !Array.isArray(data.offers)) {
+    throw new Error(data.error || "Could not load today's Record Store selection.");
+  }
+  return {
+    dateKey: data.dateKey || payload.dateKey,
+    offers: data.offers,
+  };
+}
+
+export async function searchRecordStoreArtistsSmart(
+  query: string,
+  limit = 8,
+  signal?: AbortSignal,
+): Promise<RecordStoreArtistResult[]> {
+  const cleaned = query.trim().slice(0, 120);
+  if (!cleaned) return [];
+  const res = await fetch(apiUrl("/api/record-store/artists"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: cleaned, limit }),
+    signal,
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { artists?: RecordStoreArtistResult[] };
+  return Array.isArray(data.artists) ? data.artists : [];
+}
+
+export async function fetchRecordStoreArtistAlbumsSmart(params: {
+  artistId?: string;
+  artistName?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<RecordStoreOffer[]> {
+  const res = await fetch(apiUrl("/api/record-store/artist-albums"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      artistId: params.artistId,
+      artistName: params.artistName,
+      limit: params.limit ?? 24,
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { albums?: RecordStoreOffer[] };
+  return Array.isArray(data.albums) ? data.albums : [];
+}
+
+export async function searchRecordStoreAlbumsSmart(
+  query: string,
+  limit = 8,
+  signal?: AbortSignal,
+): Promise<RecordStoreOffer[]> {
+  const cleaned = query.trim().slice(0, 120);
+  if (!cleaned) return [];
+  const res = await fetch(apiUrl("/api/record-store/search"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: cleaned, limit }),
+    signal,
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { albums?: RecordStoreOffer[] };
+  return Array.isArray(data.albums) ? data.albums : [];
+}
+
+export async function fetchAlbumEditionSmart(params: {
+  collectionId?: string;
+  title?: string;
+  artist?: string;
+  isWildcard?: boolean;
+  enrichYoutube?: boolean;
+}): Promise<RecordStoreOffer> {
+  const res = await fetch(apiUrl("/api/record-store/album"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json()) as { album?: RecordStoreOffer; error?: string };
+  if (!res.ok || !data.album) {
+    throw new Error(data.error || "Could not load full album tracklist.");
+  }
+  return data.album;
+}
+

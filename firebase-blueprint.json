@@ -36,6 +36,18 @@
           "type": "object",
           "description": "Equipped student studio settings."
         },
+        "tasteProfile": {
+          "type": "object",
+          "description": "Learned student listening genres, artists, decades, and recent seed cues."
+        },
+        "dailyStoreState": {
+          "type": "object",
+          "description": "Current daily Record Store dateKey, purchasedOfferIds, and wildcardUsedDate."
+        },
+        "hasPickedStarterPlaylist": {
+          "type": "boolean",
+          "description": "Whether the student has completed their one-time free starter playlist setup after first sign-up."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -158,12 +170,130 @@
         "savedAt",
         "updatedAt"
       ]
+    },
+    "CollectedAlbum": {
+      "title": "CollectedAlbum",
+      "description": "Permanent album edition collected by a student in the AIRROOM Record Store.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "collectionId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Catalog collection identifier."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Album title."
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Primary album artist."
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Release year."
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Primary genre."
+        },
+        "art": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Album cover artwork URL or empty string."
+        },
+        "trackCount": {
+          "type": "integer",
+          "description": "Number of owned album tracks stored (1-50)."
+        },
+        "totalAlbumTracks": {
+          "type": "integer",
+          "description": "Full track count of the canonical album edition (1-50)."
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Owned album tracklist items (1-50)."
+        },
+        "pressing": {
+          "type": "object",
+          "description": "Currently equipped vinyl pressing visual finish metadata."
+        },
+        "unlockedPressingTiers": {
+          "type": "array",
+          "description": "Unlocked vinyl pressing tiers in progression (black, color, translucent, splatter, liquid)."
+        },
+        "isFullAlbum": {
+          "type": "boolean",
+          "description": "Whether the student owns the complete album edition with all 5 pressing tiers unlocked."
+        },
+        "pricePaid": {
+          "type": "integer",
+          "description": "Cumulative study coins spent on this album and its pressing tiers (0-500)."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks"],
+          "maxLength": 24,
+          "description": "How this edition was first added to the shelf."
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether the album is pinned on the display stand."
+        },
+        "shelfOrder": {
+          "type": "integer",
+          "description": "Sort index on the student's personal shelf."
+        },
+        "personalNote": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Student's personal liner notes."
+        },
+        "purchasedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of purchase."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last shelf edit server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "collectionId",
+        "title",
+        "artist",
+        "year",
+        "genre",
+        "trackCount",
+        "tracks",
+        "pressing",
+        "pricePaid",
+        "source",
+        "isPinned",
+        "shelfOrder",
+        "personalNote",
+        "purchasedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/StudentProfile" },
-      "description": "Student account profile with coin balance, shop unlocks, study totals, and equipped studio settings."
+      "description": "Student account profile with coin balance, shop unlocks, taste profile, daily store state, and studio settings."
     },
     "/users/{userId}/studySessions/{sessionId}": {
       "schema": { "$ref": "#/entities/StudySession" },
@@ -171,7 +301,11 @@
     },
     "/users/{userId}/savedStations/{stationId}": {
       "schema": { "$ref": "#/entities/SavedStationDoc" },
-      "description": "Cloud-synced study playlists and station presets owned by the student."
+      "description": "Cloud-synced custom playlists owned by the student (1 free playlist slot)."
+    },
+    "/users/{userId}/collectedAlbums/{albumId}": {
+      "schema": { "$ref": "#/entities/CollectedAlbum" },
+      "description": "Permanent collected album editions on the student's personal Record Shelf."
     }
   }
 }

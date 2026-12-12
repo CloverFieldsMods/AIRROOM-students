@@ -320,7 +320,7 @@ export default function StudyTimerPanel({
               className="flex-1 py-2.5 px-4 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Visit Coin Shop</span>
+              <span>Visit Record Store</span>
             </button>
             <button
               type="button"

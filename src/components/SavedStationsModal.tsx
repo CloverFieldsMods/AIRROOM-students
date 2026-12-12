@@ -18,6 +18,7 @@ interface SavedStationsModalProps {
   currentShowName: string;
   currentTrackCount: number;
   portableTrackCount: number;
+  canSaveCustomPlaylist?: boolean;
   onClose: () => void;
   onSaveCurrent: (name: string) => void;
   onLoadStation: (station: SavedStation) => void;
@@ -43,6 +44,7 @@ export default function SavedStationsModal({
   currentShowName,
   currentTrackCount,
   portableTrackCount,
+  canSaveCustomPlaylist = true,
   onClose,
   onSaveCurrent,
   onLoadStation,
@@ -134,10 +136,10 @@ export default function SavedStationsModal({
                     id="saved-stations-title"
                     className="font-display text-base sm:text-lg font-semibold text-[var(--ps-ink)] truncate"
                   >
-                    Saved Stations
+                    Free Custom Playlist
                   </h2>
                   <p className="text-xs text-[var(--ps-muted)] truncate">
-                    Save broadcasts, reload crates anytime, or share a station link
+                    1 free playlist · Max 50 tracks (collected albums live on your Record Shelf)
                   </p>
                 </div>
               </div>
@@ -169,27 +171,49 @@ export default function SavedStationsModal({
                   </div>
 
                   {portableTrackCount > 0 ? (
-                    <form
-                      onSubmit={handleSaveSubmit}
-                      className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
-                    >
-                      <input
-                        type="text"
-                        value={stationNameInput}
-                        onChange={(e) => setStationNameInput(e.target.value)}
-                        maxLength={64}
-                        placeholder="Station or show name"
-                        aria-label="Name for saved station"
-                        className="flex-1 min-w-0 rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      />
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="submit"
-                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                        >
-                          <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Save Show</span>
-                        </button>
+                    canSaveCustomPlaylist ? (
+                      <form
+                        onSubmit={handleSaveSubmit}
+                        className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+                      >
+                        <input
+                          type="text"
+                          value={stationNameInput}
+                          onChange={(e) => setStationNameInput(e.target.value)}
+                          maxLength={64}
+                          placeholder="Station or show name"
+                          aria-label="Name for saved station"
+                          className="flex-1 min-w-0 rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        />
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="submit"
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {stations.length >= 1 ? "Update Free Playlist" : "Save Free Playlist"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleShareClick("current", onShareCurrent)}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                          >
+                            {copiedId === "current" ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                            ) : (
+                              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>{copiedId === "current" ? "Copied Link" : "Share"}</span>
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <p className="text-xs text-[var(--ps-muted)]">
+                          Your starter playlist was locked during first sign-up. Expand your library anytime from the Record Store.
+                        </p>
                         <button
                           type="button"
                           onClick={() => void handleShareClick("current", onShareCurrent)}
@@ -200,10 +224,10 @@ export default function SavedStationsModal({
                           ) : (
                             <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
-                          <span>{copiedId === "current" ? "Copied Link" : "Share"}</span>
+                          <span>{copiedId === "current" ? "Copied Link" : "Share Current"}</span>
                         </button>
                       </div>
-                    </form>
+                    )
                   ) : (
                     <p className="text-xs text-[var(--ps-muted)]">
                       Local audio files uploaded from your computer cannot be stored across browser reloads or shared links.
@@ -229,10 +253,10 @@ export default function SavedStationsModal({
               <section aria-label="Station library" className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Station Library
+                    Your Free Playlist Slot
                   </h3>
                   <span className="text-xs font-mono tabular-nums text-[var(--ps-muted)]">
-                    {stations.length} saved
+                    {Math.min(1, stations.length)} / 1 free slot
                   </span>
                 </div>
 
@@ -341,17 +365,19 @@ export default function SavedStationsModal({
                               </span>
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                vinylSfx.playSoftSwitch();
-                                onDeleteStation(station.id);
-                              }}
-                              aria-label={`Delete ${station.name}`}
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ps-muted)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
+                            {canSaveCustomPlaylist && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  vinylSfx.playSoftSwitch();
+                                  onDeleteStation(station.id);
+                                }}
+                                aria-label={`Delete ${station.name}`}
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ps-muted)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
                         </li>
                       );

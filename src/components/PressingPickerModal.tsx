@@ -1,9 +1,22 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Disc3, RotateCcw, Sparkles, X } from "lucide-react";
+import { Check, Disc3, Lock, RotateCcw, Sparkles, X } from "lucide-react";
+import {
+  PRESSING_TIER_META,
+  PRESSING_TIER_ORDER,
+  classifyPressingTier,
+  getNextLockedPressingTier,
+  sortUnlockedPressingTiers,
+} from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import { buildSplatterVisuals, hexToRgba, RAINBOW_SPLATTER_HEXES } from "../lib/vinylAppearance";
-import type { DiscArtMetadata, PressingVariant, Track } from "../types";
+import type {
+  CollectedAlbum,
+  DiscArtMetadata,
+  PressingVariant,
+  Track,
+  VinylPressingTier,
+} from "../types";
 
 interface PressingPickerModalProps {
   open: boolean;
@@ -11,12 +24,32 @@ interface PressingPickerModalProps {
   discInfo: DiscArtMetadata | null;
   selectedVariant: PressingVariant | null;
   isLoadingDiscArt?: boolean;
+  allVariantsOverride?: PressingVariant[];
+  unlockedTiers?: VinylPressingTier[];
+  isFullAlbum?: boolean;
+  matchedAlbum?: CollectedAlbum | null;
+  profileCoins?: number;
+  isUnlockingTier?: boolean;
+  isFocusLocked?: boolean;
   onClose: () => void;
   onSelectVariant: (variant: PressingVariant) => void;
   onResetAuto: () => void;
+  onUnlockTier?: (
+    album: CollectedAlbum,
+    tier: VinylPressingTier,
+    variant: PressingVariant,
+  ) => Promise<void> | void;
+  onOpenStoreForAlbum?: () => void;
 }
 
-type PressingFilter = "all" | "liquid" | "splatter" | "vaults" | "exclusives" | "color";
+type PressingFilter =
+  | "all"
+  | "black"
+  | "color"
+  | "translucent"
+  | "splatter"
+  | "liquid"
+  | "vaults";
 
 const VAULT_KEYWORDS = /bad world|blood records/i;
 
@@ -26,9 +59,18 @@ export default function PressingPickerModal({
   discInfo,
   selectedVariant,
   isLoadingDiscArt = false,
+  allVariantsOverride,
+  unlockedTiers,
+  isFullAlbum = false,
+  matchedAlbum = null,
+  profileCoins = 0,
+  isUnlockingTier = false,
+  isFocusLocked = false,
   onClose,
   onSelectVariant,
   onResetAuto,
+  onUnlockTier,
+  onOpenStoreForAlbum,
 }: PressingPickerModalProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [filter, setFilter] = useState<PressingFilter>("all");
@@ -48,7 +90,27 @@ export default function PressingPickerModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  const effectiveUnlockedTiers = useMemo<VinylPressingTier[]>(() => {
+    if (isFullAlbum) return [...PRESSING_TIER_ORDER];
+    if (unlockedTiers && unlockedTiers.length > 0) {
+      return sortUnlockedPressingTiers(unlockedTiers);
+    }
+    return ["black"];
+  }, [isFullAlbum, unlockedTiers]);
+
+  const unlockedSet = useMemo(
+    () => new Set<VinylPressingTier>(effectiveUnlockedTiers),
+    [effectiveUnlockedTiers],
+  );
+  const nextLockedTier = useMemo(
+    () => (isFullAlbum ? null : getNextLockedPressingTier(effectiveUnlockedTiers)),
+    [isFullAlbum, effectiveUnlockedTiers],
+  );
+
   const variants = useMemo<PressingVariant[]>(() => {
+    if (allVariantsOverride && allVariantsOverride.length > 0) {
+      return allVariantsOverride;
+    }
     const rawList = discInfo?.variants ?? [];
     if (rawList.length > 0) return rawList;
     if (discInfo?.vinylColorLabel || discInfo?.vinylColorHex || discInfo?.pressingType) {
@@ -56,8 +118,8 @@ export default function PressingPickerModal({
         {
           id: "auto-primary",
           label: discInfo.vinylColorLabel || "Auto Pressing",
-          pressingType: discInfo.pressingType ?? "color",
-          primaryHex: discInfo.vinylColorHex || "#181422",
+          pressingType: discInfo.pressingType ?? null,
+          primaryHex: discInfo.vinylColorHex || "#16121F",
           secondaryHex: discInfo.vinylSecondaryHex ?? null,
           splatterColors: discInfo.splatterColors ?? null,
           splatterStyle: discInfo.splatterStyle ?? null,
@@ -70,27 +132,30 @@ export default function PressingPickerModal({
       ];
     }
     return [];
-  }, [discInfo]);
+  }, [allVariantsOverride, discInfo]);
 
   const filtered = useMemo(() => {
     return variants.filter((v) => {
+      const tier = classifyPressingTier(v);
       if (filter === "all") return true;
-      if (filter === "liquid") return v.pressingType === "liquid";
-      if (filter === "splatter") return v.pressingType === "splatter";
-      if (filter === "color") return v.pressingType === "color";
+      if (filter === "black") return tier === "black";
+      if (filter === "color") return tier === "color";
+      if (filter === "translucent") return tier === "translucent";
+      if (filter === "splatter") return tier === "splatter";
+      if (filter === "liquid") return tier === "liquid";
       if (filter === "vaults") return Boolean(v.vaultTag && VAULT_KEYWORDS.test(v.vaultTag));
-      if (filter === "exclusives") return Boolean(v.vaultTag);
       return true;
     });
   }, [variants, filter]);
 
   const filterTabs: Array<{ id: PressingFilter; label: string; count: number }> = [
     { id: "all", label: "All", count: variants.length },
-    { id: "liquid", label: "Liquid", count: variants.filter((v) => v.pressingType === "liquid").length },
-    { id: "splatter", label: "Splatter", count: variants.filter((v) => v.pressingType === "splatter").length },
+    { id: "black", label: "Black", count: variants.filter((v) => classifyPressingTier(v) === "black").length },
+    { id: "color", label: "Color", count: variants.filter((v) => classifyPressingTier(v) === "color").length },
+    { id: "translucent", label: "Translucent", count: variants.filter((v) => classifyPressingTier(v) === "translucent").length },
+    { id: "splatter", label: "Splatter", count: variants.filter((v) => classifyPressingTier(v) === "splatter").length },
+    { id: "liquid", label: "Liquid", count: variants.filter((v) => classifyPressingTier(v) === "liquid").length },
     { id: "vaults", label: "Vaults", count: variants.filter((v) => Boolean(v.vaultTag && VAULT_KEYWORDS.test(v.vaultTag))).length },
-    { id: "exclusives", label: "Exclusives", count: variants.filter((v) => Boolean(v.vaultTag)).length },
-    { id: "color", label: "Color", count: variants.filter((v) => v.pressingType === "color").length },
   ];
 
   return (
@@ -160,6 +225,31 @@ export default function PressingPickerModal({
               </div>
             </div>
 
+            {/* Progression Status Strip */}
+            <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[var(--ps-muted)]">
+                {isFullAlbum ? (
+                  "Full album owned — all 5 Discogs tiers unlocked & playable."
+                ) : (
+                  <>
+                    Order: Black → Color (10c) → Translucent (15c) → Splatter (20c) → Liquid (25c)
+                  </>
+                )}
+              </span>
+              {!isFullAlbum && onOpenStoreForAlbum && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenStoreForAlbum();
+                  }}
+                  className="text-xs font-semibold text-[var(--ps-ink)] underline underline-offset-4 hover:opacity-80 whitespace-nowrap"
+                >
+                  Buy full album to unlock all →
+                </button>
+              )}
+            </div>
+
             {/* Filter Bar */}
             <div className="px-6 py-3 border-b border-[var(--ps-border)] flex items-center gap-1.5 overflow-x-auto">
               {filterTabs.map((tab) => {
@@ -208,6 +298,18 @@ export default function PressingPickerModal({
               ) : (
                 <ul className="divide-y divide-[var(--ps-border)]">
                   {filtered.map((variant) => {
+                    const tier = classifyPressingTier(variant);
+                    const tierMeta = PRESSING_TIER_META[tier];
+                    const isUnlocked = unlockedSet.has(tier);
+                    const isNextLocked = nextLockedTier === tier;
+                    const prevTierIdx = Math.max(0, PRESSING_TIER_ORDER.indexOf(tier) - 1);
+                    const prevTierLabel = PRESSING_TIER_META[PRESSING_TIER_ORDER[prevTierIdx]].shortLabel;
+                    const canUnlockNow =
+                      Boolean(matchedAlbum && onUnlockTier && isNextLocked) &&
+                      !isFocusLocked &&
+                      profileCoins >= tierMeta.price &&
+                      !isUnlockingTier;
+
                     const isSelected = selectedVariant
                       ? selectedVariant.id === variant.id
                       : discInfo?.vinylColorLabel === variant.label &&
@@ -235,27 +337,21 @@ export default function PressingPickerModal({
                           : variant.primaryHex;
 
                     const metaParts = [
+                      tierMeta.label,
                       variant.vaultTag,
-                      variant.pressingType
-                        ? `${variant.pressingType.charAt(0).toUpperCase()}${variant.pressingType.slice(1)} pressing`
-                        : null,
                       variant.format,
                       variant.source,
                     ].filter(Boolean);
 
                     return (
                       <li key={variant.id} className="py-3 first:pt-0 last:pb-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            onSelectVariant(variant);
-                            onClose();
-                          }}
+                        <div
                           className={`w-full text-left flex items-center justify-between gap-3 p-3 rounded-2xl transition-colors ${
-                            isSelected
+                            isSelected && isUnlocked
                               ? "bento-lavender ring-2 ring-[var(--ps-accent)]"
-                              : "hover:bg-[var(--ps-ink)]/[0.04]"
+                              : isUnlocked
+                                ? "hover:bg-[var(--ps-ink)]/[0.04]"
+                                : "opacity-80"
                           }`}
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
@@ -307,7 +403,7 @@ export default function PressingPickerModal({
                               </p>
                               <p
                                 className={`text-xs truncate mt-0.5 ${
-                                  isSelected ? "opacity-80" : "text-[var(--ps-muted)]"
+                                  isSelected && isUnlocked ? "opacity-80" : "text-[var(--ps-muted)]"
                                 }`}
                               >
                                 {metaParts.join(" · ")}
@@ -316,18 +412,48 @@ export default function PressingPickerModal({
                           </div>
 
                           <div className="shrink-0">
-                            {isSelected ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold whitespace-nowrap">
-                                <Check className="w-3 h-3" aria-hidden="true" />
-                                Active
-                              </span>
+                            {isUnlocked ? (
+                              isSelected ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold whitespace-nowrap">
+                                  <Check className="w-3 h-3" aria-hidden="true" />
+                                  Active
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    vinylSfx.playSoftSwitch();
+                                    onSelectVariant(variant);
+                                    onClose();
+                                  }}
+                                  className="px-3 py-1 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                                >
+                                  Apply
+                                </button>
+                              )
+                            ) : isNextLocked && matchedAlbum && onUnlockTier ? (
+                              <button
+                                type="button"
+                                disabled={!canUnlockNow}
+                                onClick={() => void onUnlockTier(matchedAlbum, tier, variant)}
+                                className="px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold font-mono tabular-nums disabled:opacity-45 whitespace-nowrap"
+                              >
+                                {isUnlockingTier
+                                  ? "Unlocking…"
+                                  : profileCoins >= tierMeta.price
+                                    ? `Unlock · ${tierMeta.price}c`
+                                    : `Need ${tierMeta.price - profileCoins}c`}
+                              </button>
                             ) : (
-                              <span className="px-3 py-1 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap">
-                                Apply
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--ps-muted)] whitespace-nowrap">
+                                <Lock className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {matchedAlbum ? `Unlock ${prevTierLabel} first` : "Collect album"}
+                                </span>
                               </span>
                             )}
                           </div>
-                        </button>
+                        </div>
                       </li>
                     );
                   })}

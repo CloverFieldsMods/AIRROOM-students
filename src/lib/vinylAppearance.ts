@@ -372,6 +372,25 @@ export function resolveVinylAppearance(
   if (discInfo?.vinylColorHex) {
     const hex = discInfo.vinylColorHex.toUpperCase();
     const label = discInfo.vinylColorLabel || "Colored Pressing";
+    if (
+      !discInfo.pressingType &&
+      (hex === "#16121F" ||
+        hex === "#181422" ||
+        /\b(classic black|standard black|180g black)\b/i.test(label))
+    ) {
+      return {
+        pressingKind: "black",
+        baseColor: "#16121F",
+        secondaryColor: null,
+        splatterColors: [],
+        splatterStyle: "streaks",
+        label: discInfo.vinylColorLabel || "Classic Black 180g",
+        isLight: false,
+        isTranslucent: false,
+        translucentAlpha: 1,
+        seedKey: 101,
+      };
+    }
     const isTranslucent = looksTranslucentHexOrLabel(
       hex,
       label,
