@@ -33,6 +33,8 @@ interface CrateOrbAssistantProps {
   stationName: string;
   prefersReducedMotion: boolean;
   rundownSeeds?: string[];
+  defaultOpen?: boolean;
+  allowAppend?: boolean;
   onApplyTracks: (
     tracks: Track[],
     meta: { note: string; stationTitle: string },
@@ -487,10 +489,12 @@ export default function CrateOrbAssistant({
   stationName,
   prefersReducedMotion,
   rundownSeeds = [],
+  defaultOpen = false,
+  allowAppend = true,
   onApplyTracks,
   onAppendToRundown,
 }: CrateOrbAssistantProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [step, setStep] = useState<OrbStep>(1);
 
   // Round 1: 3 Anthem Slots
@@ -940,16 +944,16 @@ export default function CrateOrbAssistant({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="font-display text-sm sm:text-[15px] font-semibold">
-                Aurora Sound Quiz
+                Aurora Orb · Sound Quiz
               </span>
               <span className="text-[11px] opacity-75">
-                Optional · 5 quick rounds
+                5 quick rounds
               </span>
             </div>
             <p className="text-xs opacity-80 truncate">
               {isOpen
                 ? getOrbHostLine()
-                : "Play a 30-second music quiz and let the Orb build your broadcast."}
+                : "Play a 30-second music quiz and let the Aurora Orb build your Study Booth tracks."}
             </p>
           </div>
         </button>
@@ -2058,14 +2062,16 @@ export default function CrateOrbAssistant({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleAddToRundown}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                        >
-                          <ListPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Add to Rundown</span>
-                        </button>
+                        {allowAppend && (
+                          <button
+                            type="button"
+                            onClick={handleAddToRundown}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                          >
+                            <ListPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Add to Rundown</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={handleUseTracks}

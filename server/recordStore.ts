@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import type {
   AlbumPressingSpec,
+  PressingVariant,
   RecordStoreArtistResult,
   RecordStoreOffer,
   StudentTasteProfile,
@@ -226,71 +227,33 @@ const CURATED_ROTATION_POOL: CuratedSeedAlbum[] = [
   },
 ];
 
-const PRESSING_PALETTES: AlbumPressingSpec[] = [
-  {
-    pressingType: "color",
-    primaryHex: "#9E8CF9",
+const STANDARD_BLACK_PRESSING: AlbumPressingSpec = {
+  pressingType: null,
+  primaryHex: "#16121F",
+  secondaryHex: null,
+  splatterColors: null,
+  splatterStyle: null,
+  isTranslucent: false,
+  editionLabel: "Classic Black 180g",
+};
+
+function makeStandardBlackVariant(artUrl: string | null = null): PressingVariant {
+  return {
+    id: "standard-black-180g",
+    label: "Classic Black 180g",
+    pressingType: null,
+    tier: "black",
+    primaryHex: "#16121F",
     secondaryHex: null,
     splatterColors: null,
     splatterStyle: null,
-    isTranslucent: true,
-    editionLabel: "Translucent Lavender Pressing",
-  },
-  {
-    pressingType: "splatter",
-    primaryHex: "#F4F0FA",
-    secondaryHex: "#78B7FA",
-    splatterColors: ["#78B7FA", "#A998FA", "#F4A3F1"],
-    splatterStyle: "starburst",
     isTranslucent: false,
-    editionLabel: "Aurora Starburst Splatter",
-  },
-  {
-    pressingType: "liquid",
-    primaryHex: "#78B7FA",
-    secondaryHex: "#9FC9FA",
-    splatterColors: ["#BFE0FE", "#FFFFFF"],
-    splatterStyle: "speckled",
-    isTranslucent: true,
-    editionLabel: "Sky Glass Liquid Edition",
-  },
-  {
-    pressingType: "color",
-    primaryHex: "#D97706",
-    secondaryHex: null,
-    splatterColors: null,
-    splatterStyle: null,
-    isTranslucent: true,
-    editionLabel: "Warm Amber Translucent LP",
-  },
-  {
-    pressingType: "splatter",
-    primaryHex: "#18181B",
-    secondaryHex: "#F59E0B",
-    splatterColors: ["#F59E0B", "#E11D48", "#FFFFFF"],
-    splatterStyle: "streaks",
-    isTranslucent: false,
-    editionLabel: "Midnight Streak Splatter",
-  },
-  {
-    pressingType: "color",
-    primaryHex: "#0D9488",
-    secondaryHex: null,
-    splatterColors: null,
-    splatterStyle: null,
-    isTranslucent: true,
-    editionLabel: "Seafoam Mint Audiophile LP",
-  },
-  {
-    pressingType: "color",
-    primaryHex: "#BE123C",
-    secondaryHex: null,
-    splatterColors: null,
-    splatterStyle: null,
-    isTranslucent: true,
-    editionLabel: "Ruby Velvet Edition",
-  },
-];
+    format: '180g 12" Vinyl LP',
+    vaultTag: null,
+    artUrl,
+    source: "standard",
+  };
+}
 
 const dailyOfferCache = new Map<string, { expiresAt: number; offers: RecordStoreOffer[] }>();
 const albumDetailCache = new Map<string, { expiresAt: number; album: RecordStoreOffer }>();
@@ -321,9 +284,8 @@ function normalizeKey(value: string): string {
     .trim();
 }
 
-export function buildFallbackPressing(seed: string): AlbumPressingSpec {
-  const idx = hashString(seed) % PRESSING_PALETTES.length;
-  return { ...PRESSING_PALETTES[idx] };
+export function buildStandardBlackPressing(): AlbumPressingSpec {
+  return { ...STANDARD_BLACK_PRESSING };
 }
 
 export function calculateAlbumPrice(
@@ -349,13 +311,42 @@ export function calculateAlbumPrice(
   return Math.max(30, Math.min(50, Math.round(price / 5) * 5));
 }
 
-async function resolveAlbumPressing(
+function variantToAlbumPressingSpec(v: PressingVariant): AlbumPressingSpec {
+  const pressingType: VinylPressingType | null =
+    v.pressingType === "liquid" ||
+    v.pressingType === "splatter" ||
+    v.pressingType === "color"
+      ? v.pressingType
+      : null;
+  const splatterStyle: VinylSplatterStyle | null =
+    v.splatterStyle === "starburst" ||
+    v.splatterStyle === "streaks" ||
+    v.splatterStyle === "speckled" ||
+    v.splatterStyle === "multicolor"
+      ? v.splatterStyle
+      : null;
+  return {
+    pressingType,
+    primaryHex: v.primaryHex || STANDARD_BLACK_PRESSING.primaryHex,
+    secondaryHex: v.secondaryHex ?? null,
+    splatterColors:
+      Array.isArray(v.splatterColors) && v.splatterColors.length > 0
+        ? v.splatterColors.slice(0, 5)
+        : null,
+    splatterStyle,
+    isTranslucent: Boolean(v.isTranslucent),
+    editionLabel: (v.label || STANDARD_BLACK_PRESSING.editionLabel).slice(0, 80),
+  };
+}
+
+async function resolveAlbumPressings(
   artist: string,
   albumTitle: string,
   sampleTrackTitle: string,
-  collectionId: string,
-): Promise<AlbumPressingSpec> {
-  const fallback = buildFallbackPressing(`${collectionId}:${artist}:${albumTitle}`);
+  albumArt: string | null = null,
+  timeoutMs = 22000,
+): Promise<{ pressing: AlbumPressingSpec; variants: PressingVariant[] }> {
+  const standardBlack = makeStandardBlackVariant(albumArt);
   try {
     const meta = await Promise.race([
       lookupDiscArtMetadata({
@@ -363,42 +354,98 @@ async function resolveAlbumPressing(
         title: sampleTrackTitle || albumTitle,
         album: albumTitle,
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
     ]);
-    if (!meta || !meta.vinylColorHex) {
-      return fallback;
+
+    if (!meta) {
+      return {
+        pressing: buildStandardBlackPressing(),
+        variants: [standardBlack],
+      };
     }
-    const pressingType: VinylPressingType | null =
-      meta.pressingType === "liquid" ||
-      meta.pressingType === "splatter" ||
-      meta.pressingType === "color"
-        ? meta.pressingType
-        : "color";
-    const splatterStyle: VinylSplatterStyle | null =
-      meta.splatterStyle === "starburst" ||
-      meta.splatterStyle === "streaks" ||
-      meta.splatterStyle === "speckled" ||
-      meta.splatterStyle === "multicolor"
-        ? meta.splatterStyle
-        : null;
+
+    const rawVariants: PressingVariant[] = Array.isArray(meta.variants)
+      ? meta.variants.filter((v) => Boolean(v && v.label))
+      : [];
+
+    const hasTopPressing = Boolean(
+      meta.vinylColorHex && (meta.pressingType || meta.vinylColorLabel),
+    );
+    if (rawVariants.length === 0 && hasTopPressing && meta.vinylColorHex) {
+      const pressingType: VinylPressingType | null =
+        meta.pressingType === "liquid" ||
+        meta.pressingType === "splatter" ||
+        meta.pressingType === "color"
+          ? meta.pressingType
+          : null;
+      const splatterStyle: VinylSplatterStyle | null =
+        meta.splatterStyle === "starburst" ||
+        meta.splatterStyle === "streaks" ||
+        meta.splatterStyle === "speckled" ||
+        meta.splatterStyle === "multicolor"
+          ? meta.splatterStyle
+          : null;
+      rawVariants.push({
+        id: `${meta.source || "discogs"}-primary-0`,
+        label: (meta.vinylColorLabel || meta.pressingFormat || "Official Vinyl").slice(
+          0,
+          80,
+        ),
+        pressingType,
+        primaryHex: meta.vinylColorHex,
+        secondaryHex: meta.vinylSecondaryHex ?? null,
+        ...(Array.isArray(meta.splatterColors) && meta.splatterColors.length > 0
+          ? { splatterColors: meta.splatterColors.slice(0, 5) }
+          : {}),
+        ...(splatterStyle ? { splatterStyle } : {}),
+        ...(typeof meta.isTranslucent === "boolean"
+          ? { isTranslucent: meta.isTranslucent }
+          : {}),
+        format: meta.pressingFormat || "Vinyl LP",
+        vaultTag: null,
+        artUrl: meta.discArtUrl ?? albumArt ?? null,
+        source: meta.source || "discogs",
+      });
+    }
+
+    const dedupedVariants: PressingVariant[] = [];
+    const seenKeys = new Set<string>();
+    for (const v of rawVariants) {
+      const key = `${v.label.toLowerCase()}|${v.pressingType ?? "std"}|${(v.vaultTag ?? "").toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      dedupedVariants.push({
+        ...v,
+        artUrl: v.artUrl ?? albumArt ?? null,
+      });
+    }
+
+    const hasBlackOption = dedupedVariants.some(
+      (v) =>
+        !v.pressingType &&
+        (/black/i.test(v.label) || v.primaryHex.toUpperCase() === "#16121F"),
+    );
+    if (!hasBlackOption) {
+      dedupedVariants.push({
+        ...standardBlack,
+        artUrl: meta.discArtUrl ?? albumArt ?? null,
+      });
+    }
+
+    const featured =
+      dedupedVariants.find((v) => v.pressingType !== null) ?? dedupedVariants[0];
 
     return {
-      pressingType,
-      primaryHex: meta.vinylColorHex,
-      secondaryHex: meta.vinylSecondaryHex ?? null,
-      splatterColors:
-        Array.isArray(meta.splatterColors) && meta.splatterColors.length > 0
-          ? meta.splatterColors.slice(0, 5)
-          : null,
-      splatterStyle,
-      isTranslucent: Boolean(meta.isTranslucent),
-      editionLabel: (meta.vinylColorLabel || meta.pressingFormat || fallback.editionLabel).slice(
-        0,
-        80,
-      ),
+      pressing: featured
+        ? variantToAlbumPressingSpec(featured)
+        : buildStandardBlackPressing(),
+      variants: dedupedVariants,
     };
   } catch {
-    return fallback;
+    return {
+      pressing: buildStandardBlackPressing(),
+      variants: [standardBlack],
+    };
   }
 }
 
@@ -475,6 +522,36 @@ export async function searchRecordStoreArtists(
   }
 }
 
+const NON_OFFICIAL_CLONE_PATTERN =
+  /\b(karaoke|tribute|piano\s+(?:version|cover|instrumental|tribute)|lullaby|8d\s+audio|sped\s+up|slowed\s*\+?\s*reverb|in\s+the\s+style\s+of|originally\s+performed\s+by|sollos\s+relax)\b/i;
+
+function scoreStudioAlbumCandidate(
+  item: ITunesAlbumItem,
+  targetArtistNorm: string,
+): number {
+  const title = item.collectionName || "";
+  const artist = item.artistName || "";
+  let score = 0;
+  if (targetArtistNorm && normalizeKey(artist) === targetArtistNorm) score += 25;
+  const tc = item.trackCount ?? 0;
+  if (tc >= 8) score += 20;
+  else if (tc >= 4) score += 5;
+
+  if (/\b(live|itunes festival|apple music live|in concert|mtv unplugged)\b/i.test(title)) {
+    score -= 18;
+  }
+  if (/\b(remix|remixes|commentary|behind the curtain|encore|instrumental)\b/i.test(title)) {
+    score -= 12;
+  }
+  if (/\s+-\s+ep\b/i.test(title) || /\bep\b$/i.test(title)) {
+    score -= 10;
+  }
+  if (NON_OFFICIAL_CLONE_PATTERN.test(title) || NON_OFFICIAL_CLONE_PATTERN.test(artist)) {
+    score -= 40;
+  }
+  return score;
+}
+
 export async function fetchRecordStoreArtistAlbums(params: {
   artistId?: string;
   artistName?: string;
@@ -485,7 +562,7 @@ export async function fetchRecordStoreArtistAlbums(params: {
   const clamped = Math.max(1, Math.min(40, Math.floor(params.limit ?? 24)));
   if (!cleanId && !cleanName) return [];
 
-  const cacheKey = `${cleanId || normalizeKey(cleanName)}::${clamped}`;
+  const cacheKey = `v2:${cleanId || normalizeKey(cleanName)}::${clamped}`;
   const cached = artistAlbumsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.albums;
@@ -496,10 +573,10 @@ export async function fetchRecordStoreArtistAlbums(params: {
     try {
       const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(
         cleanId,
-      )}&entity=album&limit=50&country=US`;
+      )}&entity=album&limit=200&country=US`;
       const res = await fetch(lookupUrl, {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(7500),
       });
       if (res.ok) {
         const json = (await res.json()) as { results?: ITunesAlbumItem[] };
@@ -512,11 +589,11 @@ export async function fetchRecordStoreArtistAlbums(params: {
     }
   }
 
-  if (items.length === 0 && cleanName) {
+  if (items.length < 4 && cleanName) {
     try {
       const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
         cleanName,
-      )}&entity=album&attribute=artistTerm&media=music&limit=35&country=US`;
+      )}&entity=album&attribute=artistTerm&media=music&limit=50&country=US`;
       const res = await fetch(searchUrl, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(7000),
@@ -524,24 +601,34 @@ export async function fetchRecordStoreArtistAlbums(params: {
       if (res.ok) {
         const json = (await res.json()) as { results?: ITunesAlbumItem[] };
         const targetNorm = normalizeKey(cleanName);
-        items = (json.results ?? []).filter((r) => {
-          if (!r.collectionId || !r.collectionName || !r.artistName) return false;
+        const existingCids = new Set(items.map((i) => String(i.collectionId || "")));
+        for (const r of json.results ?? []) {
+          if (!r.collectionId || !r.collectionName || !r.artistName) continue;
+          if (existingCids.has(String(r.collectionId))) continue;
           const aNorm = normalizeKey(r.artistName);
-          return aNorm === targetNorm || aNorm.includes(targetNorm) || targetNorm.includes(aNorm);
-        });
+          if (aNorm === targetNorm || aNorm.includes(targetNorm) || targetNorm.includes(aNorm)) {
+            items.push(r);
+          }
+        }
       }
     } catch {
-      items = [];
+      // Keep whatever items lookup returned
     }
   }
 
   const targetArtistNorm = normalizeKey(cleanName);
   const filtered = items
-    .filter((item) => (item.trackCount ?? 0) >= 4)
+    .filter(
+      (item) =>
+        (item.trackCount ?? 0) >= 4 &&
+        !NON_OFFICIAL_CLONE_PATTERN.test(item.collectionName || "") &&
+        !NON_OFFICIAL_CLONE_PATTERN.test(item.artistName || ""),
+    )
     .sort((a, b) => {
-      const aExact = targetArtistNorm && normalizeKey(a.artistName || "") === targetArtistNorm ? 1 : 0;
-      const bExact = targetArtistNorm && normalizeKey(b.artistName || "") === targetArtistNorm ? 1 : 0;
-      if (aExact !== bExact) return bExact - aExact;
+      const scoreDiff =
+        scoreStudioAlbumCandidate(b, targetArtistNorm) -
+        scoreStudioAlbumCandidate(a, targetArtistNorm);
+      if (scoreDiff !== 0) return scoreDiff;
       return String(b.releaseDate || "").localeCompare(String(a.releaseDate || ""));
     });
 
@@ -554,7 +641,7 @@ export async function fetchRecordStoreArtistAlbums(params: {
     if (!titleNorm || seenTitles.has(titleNorm)) continue;
     seenTitles.add(titleNorm);
 
-    const pressing = buildFallbackPressing(`${cid}:${item.artistName}`);
+    const pressing = buildStandardBlackPressing();
     const trackCount = Math.max(1, Math.min(50, Number(item.trackCount ?? 10)));
     offers.push({
       offerId: `wildcard-${cid}`,
@@ -596,52 +683,432 @@ export async function searchRecordStoreAlbums(
   const cleaned = query.trim().slice(0, 120);
   if (!cleaned) return [];
   const clamped = Math.max(1, Math.min(12, Math.floor(limit)));
+  const allowClones = NON_OFFICIAL_CLONE_PATTERN.test(cleaned);
 
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
       cleaned,
-    )}&entity=album&media=music&limit=${Math.min(25, clamped * 3)}&country=US`;
-    const res = await fetch(url, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { results?: ITunesAlbumItem[] };
-    const items = Array.isArray(data.results) ? data.results : [];
+    )}&entity=album&media=music&limit=${Math.min(40, clamped * 5)}&country=US`;
+    const deezerUrl = `https://api.deezer.com/search/album?q=${encodeURIComponent(
+      cleaned,
+    )}&limit=${Math.min(15, clamped * 2)}`;
 
-    const seen = new Set<string>();
-    const offers: RecordStoreOffer[] = [];
-    for (const item of items) {
+    const [itunesRes, deezerRes] = await Promise.all([
+      fetch(itunesUrl, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(6500),
+      }).catch(() => null),
+      fetch(deezerUrl, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(6000),
+      }).catch(() => null),
+    ]);
+
+    const itunesItems: ITunesAlbumItem[] =
+      itunesRes && itunesRes.ok
+        ? (((await itunesRes.json()) as { results?: ITunesAlbumItem[] }).results ?? [])
+        : [];
+
+    type DeezerSearchAlbum = {
+      id?: number;
+      title?: string;
+      cover_xl?: string;
+      cover_big?: string;
+      cover_medium?: string;
+      nb_tracks?: number;
+      record_type?: string;
+      artist?: { name?: string };
+    };
+    const deezerItems: DeezerSearchAlbum[] =
+      deezerRes && deezerRes.ok
+        ? (((await deezerRes.json()) as { data?: DeezerSearchAlbum[] }).data ?? [])
+        : [];
+
+    const queryNorm = normalizeKey(cleaned);
+    const itunesByKey = new Map<string, ITunesAlbumItem>();
+    for (const item of itunesItems) {
       if (!item.collectionId || !item.collectionName || !item.artistName) continue;
-      if ((item.trackCount ?? 0) < 3) continue;
-      const cid = String(item.collectionId);
-      const dedupeKey = `${normalizeKey(item.artistName)}::${normalizeKey(item.collectionName)}`;
-      if (seen.has(dedupeKey)) continue;
+      if ((item.trackCount ?? 0) < 4) continue;
+      const key = `${normalizeKey(item.artistName)}::${normalizeKey(item.collectionName)}`;
+      if (!itunesByKey.has(key)) itunesByKey.set(key, item);
+    }
+
+    interface AlbumCandidate {
+      collectionId: string;
+      title: string;
+      artist: string;
+      year: string;
+      genre: string;
+      art: string | null;
+      trackCount: number;
+      score: number;
+    }
+
+    const candidates: AlbumCandidate[] = [];
+    const seen = new Set<string>();
+
+    // First score Deezer hits (Deezer ranks famous studio albums accurately by popularity)
+    deezerItems.forEach((dz, idx) => {
+      if (!dz.id || !dz.title || !dz.artist?.name) return;
+      const tc = Number(dz.nb_tracks ?? 0);
+      if (tc < 4) return;
+      if (
+        !allowClones &&
+        (NON_OFFICIAL_CLONE_PATTERN.test(dz.title) ||
+          NON_OFFICIAL_CLONE_PATTERN.test(dz.artist.name))
+      ) {
+        return;
+      }
+      const dedupeKey = `${normalizeKey(dz.artist.name)}::${normalizeKey(dz.title)}`;
+      if (seen.has(dedupeKey)) return;
       seen.add(dedupeKey);
 
-      const pressing = buildFallbackPressing(`${cid}:${item.artistName}`);
-      const trackCount = Math.max(1, Math.min(50, Number(item.trackCount ?? 10)));
-      offers.push({
-        offerId: `wildcard-${cid}`,
-        collectionId: cid,
+      const itunesMatch = itunesByKey.get(dedupeKey);
+      const titleNorm = normalizeKey(dz.title);
+      const artistNorm = normalizeKey(dz.artist.name);
+      let s = 30 - idx * 2; // preserve popularity rank
+      if (titleNorm === queryNorm) s += 45;
+      else if (titleNorm.includes(queryNorm)) s += 20;
+      if (artistNorm === queryNorm) s += 20;
+      if (tc >= 8) s += 8;
+      if (/\b(live|remix|soundtrack)\b/i.test(dz.title)) s -= 10;
+
+      candidates.push({
+        collectionId: itunesMatch?.collectionId
+          ? String(itunesMatch.collectionId)
+          : `dz-${dz.id}`,
+        title: (itunesMatch?.collectionName || dz.title).trim().slice(0, 160),
+        artist: (itunesMatch?.artistName || dz.artist.name).trim().slice(0, 160),
+        year: itunesMatch?.releaseDate ? String(itunesMatch.releaseDate).slice(0, 4) : "",
+        genre: (itunesMatch?.primaryGenreName || "Music").trim().slice(0, 64),
+        art:
+          upgradeArtwork(itunesMatch?.artworkUrl100) ||
+          dz.cover_xl ||
+          dz.cover_big ||
+          dz.cover_medium ||
+          null,
+        trackCount: Math.max(
+          1,
+          Math.min(50, Number(itunesMatch?.trackCount ?? dz.nb_tracks ?? 10)),
+        ),
+        score: s,
+      });
+    });
+
+    // Then add remaining iTunes hits
+    itunesItems.forEach((item, idx) => {
+      if (!item.collectionId || !item.collectionName || !item.artistName) return;
+      if ((item.trackCount ?? 0) < 4) return;
+      if (
+        !allowClones &&
+        (NON_OFFICIAL_CLONE_PATTERN.test(item.collectionName) ||
+          NON_OFFICIAL_CLONE_PATTERN.test(item.artistName))
+      ) {
+        return;
+      }
+      const dedupeKey = `${normalizeKey(item.artistName)}::${normalizeKey(item.collectionName)}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+
+      const titleNorm = normalizeKey(item.collectionName);
+      const artistNorm = normalizeKey(item.artistName);
+      let s = Math.max(0, 15 - idx);
+      if (titleNorm === queryNorm) s += 40;
+      else if (titleNorm.includes(queryNorm)) s += 20;
+      if (artistNorm === queryNorm) s += 20;
+      if ((item.trackCount ?? 0) >= 8) s += 6;
+      if (/\b(live|remix|soundtrack)\b/i.test(item.collectionName)) s -= 10;
+
+      candidates.push({
+        collectionId: String(item.collectionId),
         title: item.collectionName.trim().slice(0, 160),
         artist: item.artistName.trim().slice(0, 160),
         year: item.releaseDate ? String(item.releaseDate).slice(0, 4) : "",
         genre: (item.primaryGenreName || "Music").trim().slice(0, 64),
         art: upgradeArtwork(item.artworkUrl100),
-        trackCount,
-        tracks: [],
-        pressing,
-        price: calculateAlbumPrice(trackCount, pressing, true),
-        rationale: "Your own album choice · Wildcard Record Store selection",
-        isWildcardSlot: true,
+        trackCount: Math.max(1, Math.min(50, Number(item.trackCount ?? 10))),
+        score: s,
       });
+    });
 
-      if (offers.length >= clamped) break;
-    }
-    return offers;
+    candidates.sort((a, b) => b.score - a.score);
+
+    const pressing = buildStandardBlackPressing();
+    return candidates.slice(0, clamped).map((c) => ({
+      offerId: `wildcard-${c.collectionId}`,
+      collectionId: c.collectionId,
+      title: c.title,
+      artist: c.artist,
+      year: c.year,
+      genre: c.genre,
+      art: c.art,
+      trackCount: c.trackCount,
+      tracks: [],
+      pressing,
+      price: calculateAlbumPrice(c.trackCount, pressing, true),
+      rationale: "Your own album choice · Wildcard Record Store selection",
+      isWildcardSlot: true,
+    }));
   } catch {
     return [];
+  }
+}
+
+async function lookupItunesAlbumRows(
+  collectionId: string,
+  country?: string,
+): Promise<{
+  collectionRow: ITunesAlbumItem | null;
+  songRows: Array<ITunesAlbumItem & ITunesTrackItem>;
+}> {
+  if (!collectionId) return { collectionRow: null, songRows: [] };
+  try {
+    const countryParam = country ? `&country=${encodeURIComponent(country)}` : "";
+    const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(
+      collectionId,
+    )}&entity=song&limit=200${countryParam}`;
+    const res = await fetch(lookupUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return { collectionRow: null, songRows: [] };
+    const json = (await res.json()) as {
+      results?: Array<ITunesAlbumItem & ITunesTrackItem>;
+    };
+    const results = Array.isArray(json.results) ? json.results : [];
+    const collectionRow =
+      results.find((r) => r.wrapperType === "collection") ?? null;
+    const songRows = results.filter(
+      (r) =>
+        (r.wrapperType === "track" || r.kind === "song") &&
+        Boolean(r.trackName),
+    );
+    return { collectionRow, songRows };
+  } catch {
+    return { collectionRow: null, songRows: [] };
+  }
+}
+
+async function searchItunesAlbumCandidates(
+  artist: string,
+  title: string,
+): Promise<ITunesAlbumItem[]> {
+  const term = `${artist} ${title}`.trim();
+  if (!term) return [];
+  try {
+    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
+      term,
+    )}&entity=album&media=music&limit=12&country=US`;
+    const res = await fetch(searchUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { results?: ITunesAlbumItem[] };
+    const candidates = (json.results ?? []).filter(
+      (r) => r.collectionId && r.collectionName && (r.trackCount ?? 0) >= 1,
+    );
+    const targetNorm = normalizeKey(title);
+    const artistNorm = normalizeKey(artist);
+    candidates.sort((a, b) => {
+      const scoreItem = (it: ITunesAlbumItem) => {
+        const cNorm = normalizeKey(it.collectionName || "");
+        const aNorm = normalizeKey(it.artistName || "");
+        let s = 0;
+        if (targetNorm && cNorm === targetNorm) s += 10;
+        else if (targetNorm && cNorm.includes(targetNorm)) s += 5;
+        if (artistNorm && aNorm === artistNorm) s += 10;
+        else if (artistNorm && aNorm.includes(artistNorm)) s += 5;
+        if (
+          /live|deluxe|karaoke|tribute/i.test(it.collectionName || "") &&
+          !/live|deluxe/i.test(title)
+        ) {
+          s -= 4;
+        }
+        return s;
+      };
+      return scoreItem(b) - scoreItem(a);
+    });
+    return candidates;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDeezerAlbumFallback(params: {
+  collectionId: string;
+  artist: string;
+  title: string;
+  rationale?: string;
+  isWildcard?: boolean;
+  enrichYoutube?: boolean;
+}): Promise<RecordStoreOffer | null> {
+  try {
+    const directDzMatch = /^dz-([0-9]+)$/i.exec((params.collectionId || "").trim());
+    let pickedId: number | string | null = directDzMatch ? directDzMatch[1] : null;
+    let pickedMeta: {
+      id?: number;
+      title?: string;
+      cover_xl?: string;
+      cover_big?: string;
+      cover_medium?: string;
+      artist?: { name?: string };
+    } | null = null;
+
+    if (!pickedId) {
+      const query = `${params.artist} ${params.title}`.trim();
+      if (!query) return null;
+      const searchUrl = `https://api.deezer.com/search/album?q=${encodeURIComponent(
+        query,
+      )}&limit=6`;
+      const searchRes = await fetch(searchUrl, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!searchRes.ok) return null;
+      const searchJson = (await searchRes.json()) as {
+        data?: Array<{
+          id?: number;
+          title?: string;
+          cover_xl?: string;
+          cover_big?: string;
+          cover_medium?: string;
+          nb_tracks?: number;
+          artist?: { name?: string };
+        }>;
+      };
+      const targetNorm = normalizeKey(params.title);
+      const artistNorm = normalizeKey(params.artist);
+      const candidates = (searchJson.data ?? []).filter((a) => Boolean(a.id && a.title));
+      if (candidates.length === 0) return null;
+
+      candidates.sort((a, b) => {
+        const score = (it: (typeof candidates)[number]) => {
+          const tNorm = normalizeKey(it.title || "");
+          const aNorm = normalizeKey(it.artist?.name || "");
+          let s = 0;
+          if (targetNorm && tNorm === targetNorm) s += 10;
+          else if (targetNorm && (tNorm.includes(targetNorm) || targetNorm.includes(tNorm))) s += 5;
+          if (artistNorm && aNorm === artistNorm) s += 10;
+          else if (artistNorm && (aNorm.includes(artistNorm) || artistNorm.includes(aNorm))) s += 5;
+          return s;
+        };
+        return score(b) - score(a);
+      });
+
+      pickedMeta = candidates[0] ?? null;
+      pickedId = pickedMeta?.id ?? null;
+    }
+
+    if (!pickedId) return null;
+
+    const tracksRes = await fetch(
+      `https://api.deezer.com/album/${pickedId}?limit=50`,
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!tracksRes.ok) return null;
+    const albumJson = (await tracksRes.json()) as {
+      id?: number;
+      title?: string;
+      release_date?: string;
+      cover_xl?: string;
+      cover_big?: string;
+      genres?: { data?: Array<{ name?: string }> };
+      artist?: { name?: string };
+      tracks?: {
+        data?: Array<{
+          id?: number;
+          title?: string;
+          preview?: string;
+          artist?: { name?: string };
+        }>;
+      };
+    };
+
+    const rawTracks = albumJson.tracks?.data ?? [];
+    if (rawTracks.length === 0) return null;
+
+    const effectiveCid = params.collectionId || `dz-${pickedId}`;
+    const albumTitle = (albumJson.title || pickedMeta?.title || params.title || "Album Edition")
+      .trim()
+      .slice(0, 160);
+    const albumArtist = (
+      albumJson.artist?.name ||
+      pickedMeta?.artist?.name ||
+      params.artist ||
+      "Artist"
+    )
+      .trim()
+      .slice(0, 160);
+    const albumYear = albumJson.release_date
+      ? String(albumJson.release_date).slice(0, 4)
+      : "";
+    const albumGenre = (
+      albumJson.genres?.data?.[0]?.name || "Music"
+    )
+      .trim()
+      .slice(0, 64);
+    const albumArt =
+      albumJson.cover_xl ||
+      albumJson.cover_big ||
+      pickedMeta?.cover_xl ||
+      pickedMeta?.cover_big ||
+      pickedMeta?.cover_medium ||
+      null;
+
+    let tracks: Track[] = rawTracks.slice(0, 50).map((row, idx) => ({
+      id: row.id
+        ? `album-${effectiveCid}-dz-${row.id}`
+        : `album-${effectiveCid}-dz-${idx}`,
+      title: (row.title || `Track ${idx + 1}`).trim().slice(0, 140),
+      artist: (row.artist?.name || albumArtist).trim().slice(0, 140),
+      album: albumTitle.slice(0, 140),
+      year: albumYear,
+      genre: albumGenre.slice(0, 60),
+      art: albumArt,
+      preview: row.preview || null,
+      matched: Boolean(row.preview || row.title),
+    }));
+
+    if (params.enrichYoutube) {
+      tracks = await enrichTracksWithYoutube(tracks, 12);
+    }
+
+    const { pressing, variants } = await resolveAlbumPressings(
+      albumArtist,
+      albumTitle,
+      tracks[0]?.title || "",
+      albumArt,
+    );
+    const price = calculateAlbumPrice(
+      tracks.length,
+      pressing,
+      Boolean(params.isWildcard),
+    );
+
+    return {
+      offerId: params.isWildcard ? `wildcard-${effectiveCid}` : `album-${effectiveCid}`,
+      collectionId: effectiveCid,
+      title: albumTitle,
+      artist: albumArtist,
+      year: albumYear,
+      genre: albumGenre,
+      art: albumArt,
+      trackCount: tracks.length,
+      tracks,
+      pressing,
+      variants,
+      price,
+      rationale:
+        params.rationale?.trim() ||
+        `${albumGenre} album edition · ${tracks.length} tracks`,
+      ...(params.isWildcard ? { isWildcardSlot: true } : {}),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -653,18 +1120,24 @@ export async function fetchAlbumEditionDetails(params: {
   isWildcard?: boolean;
   enrichYoutube?: boolean;
 }): Promise<RecordStoreOffer | null> {
-  const rawCid = (params.collectionId || "").replace(/[^0-9]/g, "");
+  const inputCid = (params.collectionId || "").trim();
+  const isDeezerCid = /^dz-[0-9]+$/i.test(inputCid);
+  const rawCid = isDeezerCid ? "" : inputCid.replace(/[^0-9]/g, "");
+  const cacheLookupId = isDeezerCid ? inputCid.toLowerCase() : rawCid;
   const fallbackTitle = (params.title || "").trim();
   const fallbackArtist = (params.artist || "").trim();
 
-  if (rawCid) {
-    const cached = albumDetailCache.get(rawCid);
+  if (cacheLookupId) {
+    const cached = albumDetailCache.get(cacheLookupId);
     if (cached && cached.expiresAt > Date.now()) {
-      const cloned = {
+      const cloned: RecordStoreOffer = {
         ...cached.album,
         ...(params.rationale ? { rationale: params.rationale } : {}),
         ...(typeof params.isWildcard === "boolean"
           ? {
+              offerId: params.isWildcard
+                ? `wildcard-${cached.album.collectionId}`
+                : `album-${cached.album.collectionId}`,
               isWildcardSlot: params.isWildcard,
               price: calculateAlbumPrice(
                 cached.album.trackCount,
@@ -686,75 +1159,65 @@ export async function fetchAlbumEditionDetails(params: {
 
   let collectionId = rawCid;
   let albumMeta: ITunesAlbumItem | null = null;
+  let collectionRow: ITunesAlbumItem | null = null;
+  let songRows: Array<ITunesAlbumItem & ITunesTrackItem> = [];
 
-  if (!collectionId && (fallbackTitle || fallbackArtist)) {
-    const term = `${fallbackArtist} ${fallbackTitle}`.trim();
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
-      term,
-    )}&entity=album&media=music&limit=10&country=US`;
-    try {
-      const res = await fetch(searchUrl, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(6500),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { results?: ITunesAlbumItem[] };
-        const candidates = (json.results ?? []).filter(
-          (r) => r.collectionId && r.collectionName && (r.trackCount ?? 0) >= 3,
-        );
-        const targetNorm = normalizeKey(fallbackTitle);
-        const artistNorm = normalizeKey(fallbackArtist);
-        candidates.sort((a, b) => {
-          const scoreItem = (it: ITunesAlbumItem) => {
-            const cNorm = normalizeKey(it.collectionName || "");
-            const aNorm = normalizeKey(it.artistName || "");
-            let s = 0;
-            if (targetNorm && cNorm === targetNorm) s += 10;
-            else if (targetNorm && cNorm.includes(targetNorm)) s += 5;
-            if (artistNorm && aNorm === artistNorm) s += 10;
-            else if (artistNorm && aNorm.includes(artistNorm)) s += 5;
-            if (/live|deluxe|karaoke|tribute/i.test(it.collectionName || "") && !/live|deluxe/i.test(fallbackTitle)) {
-              s -= 4;
-            }
-            return s;
-          };
-          return scoreItem(b) - scoreItem(a);
-        });
-        if (candidates[0]?.collectionId) {
-          albumMeta = candidates[0];
-          collectionId = String(candidates[0].collectionId);
-        }
+  if (collectionId) {
+    const usLookup = await lookupItunesAlbumRows(collectionId, "US");
+    collectionRow = usLookup.collectionRow;
+    songRows = usLookup.songRows;
+
+    if (songRows.length === 0) {
+      const globalLookup = await lookupItunesAlbumRows(collectionId);
+      if (globalLookup.songRows.length > 0) {
+        collectionRow = globalLookup.collectionRow || collectionRow;
+        songRows = globalLookup.songRows;
       }
-    } catch {
-      return null;
     }
   }
 
-  if (!collectionId) return null;
+  if (songRows.length === 0 && !isDeezerCid && (fallbackTitle || fallbackArtist)) {
+    const candidates = await searchItunesAlbumCandidates(
+      fallbackArtist,
+      fallbackTitle,
+    );
+    for (const cand of candidates.slice(0, 3)) {
+      const candCid = cand.collectionId ? String(cand.collectionId) : "";
+      if (!candCid || candCid === collectionId) continue;
+      const candLookup = await lookupItunesAlbumRows(candCid, "US");
+      if (candLookup.songRows.length > 0) {
+        albumMeta = cand;
+        collectionId = collectionId || candCid;
+        collectionRow = candLookup.collectionRow || cand;
+        songRows = candLookup.songRows;
+        break;
+      }
+    }
+  }
+
+  if (songRows.length === 0) {
+    const deezerOffer = await fetchDeezerAlbumFallback({
+      collectionId: isDeezerCid ? inputCid : collectionId,
+      artist: fallbackArtist,
+      title: fallbackTitle,
+      rationale: params.rationale,
+      isWildcard: params.isWildcard,
+      enrichYoutube: params.enrichYoutube,
+    });
+    if (deezerOffer) {
+      albumDetailCache.set(deezerOffer.collectionId, {
+        expiresAt: Date.now() + 1000 * 60 * 60 * 6,
+        album: deezerOffer,
+      });
+      return deezerOffer;
+    }
+    return null;
+  }
 
   try {
-    const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(
-      collectionId,
-    )}&entity=song&limit=55&country=US`;
-    const res = await fetch(lookupUrl, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      results?: Array<ITunesAlbumItem & ITunesTrackItem>;
-    };
-    const results = Array.isArray(json.results) ? json.results : [];
-    const collectionRow =
-      results.find((r) => r.wrapperType === "collection") || albumMeta;
-    const songRows = results.filter(
-      (r) => r.wrapperType === "track" && Boolean(r.trackName),
-    );
-
-    if (songRows.length === 0) return null;
-
+    const effectiveCollectionRow = collectionRow || albumMeta;
     const albumTitle = (
-      collectionRow?.collectionName ||
+      effectiveCollectionRow?.collectionName ||
       songRows[0]?.collectionName ||
       fallbackTitle ||
       "Album Edition"
@@ -762,7 +1225,7 @@ export async function fetchAlbumEditionDetails(params: {
       .trim()
       .slice(0, 160);
     const albumArtist = (
-      collectionRow?.artistName ||
+      effectiveCollectionRow?.artistName ||
       songRows[0]?.artistName ||
       fallbackArtist ||
       "Artist"
@@ -770,19 +1233,19 @@ export async function fetchAlbumEditionDetails(params: {
       .trim()
       .slice(0, 160);
     const albumYear = (
-      collectionRow?.releaseDate ||
+      effectiveCollectionRow?.releaseDate ||
       songRows[0]?.releaseDate ||
       ""
     ).slice(0, 4);
     const albumGenre = (
-      collectionRow?.primaryGenreName ||
+      effectiveCollectionRow?.primaryGenreName ||
       songRows[0]?.primaryGenreName ||
       "Music"
     )
       .trim()
       .slice(0, 64);
     const albumArt = upgradeArtwork(
-      collectionRow?.artworkUrl100 || songRows[0]?.artworkUrl100,
+      effectiveCollectionRow?.artworkUrl100 || songRows[0]?.artworkUrl100,
     );
 
     let tracks: Track[] = songRows.slice(0, 50).map((row, idx) => ({
@@ -803,11 +1266,11 @@ export async function fetchAlbumEditionDetails(params: {
       tracks = await enrichTracksWithYoutube(tracks, 12);
     }
 
-    const pressing = await resolveAlbumPressing(
+    const { pressing, variants } = await resolveAlbumPressings(
       albumArtist,
       albumTitle,
       tracks[0]?.title || "",
-      collectionId,
+      albumArt,
     );
     const price = calculateAlbumPrice(
       tracks.length,
@@ -826,6 +1289,7 @@ export async function fetchAlbumEditionDetails(params: {
       trackCount: tracks.length,
       tracks,
       pressing,
+      variants,
       price,
       rationale:
         params.rationale?.trim() ||
@@ -1034,9 +1498,9 @@ export async function generateDailyRecordStore(params: {
   const offers: RecordStoreOffer[] = [];
   const seenCollectionIds = new Set<string>();
 
-  // Resolve in small batches of 5 to keep latency snappy
-  for (let start = 0; start < combinedCandidates.length && offers.length < 5; start += 5) {
-    const slice = combinedCandidates.slice(start, start + 5);
+  // Resolve in batches of 2 so MusicBrainz's 1.15s serial queue doesn't starve later albums
+  for (let start = 0; start < combinedCandidates.length && offers.length < 5; start += 2) {
+    const slice = combinedCandidates.slice(start, start + 2);
     const resolved = await Promise.all(
       slice.map((cand) =>
         fetchAlbumEditionDetails({

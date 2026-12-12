@@ -13,7 +13,7 @@ import type {
   VinylSplatterStyle,
 } from "../types";
 
-const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v1";
+const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v2";
 const GUEST_COLLECTED_ALBUMS_KEY = "airroom-collected-albums-v1";
 
 export const MAX_PINNED_SHELF_ALBUMS = 4;
@@ -306,9 +306,12 @@ export function sortUnlockedPressingTiers(raw: unknown): VinylPressingTier[] {
 
 export function getNextLockedPressingTier(
   unlockedTiers: readonly VinylPressingTier[],
+  availableTiers: readonly VinylPressingTier[] = PRESSING_TIER_ORDER,
 ): VinylPressingTier | null {
   const set = new Set<VinylPressingTier>(["black", ...unlockedTiers]);
+  const availableSet = new Set<VinylPressingTier>(["black", ...availableTiers]);
   for (const tier of PRESSING_TIER_ORDER) {
+    if (!availableSet.has(tier)) continue;
     if (!set.has(tier)) return tier;
   }
   return null;
@@ -416,6 +419,34 @@ export function findMatchingCollectedAlbum(
   return (
     collectedAlbums.find(
       (a) => normalizeAlbumLookupKey(a.artist, a.title) === targetKey,
+    ) ?? null
+  );
+}
+
+export function isSameAlbumIdentity(
+  a: { collectionId?: string; artist: string; title: string },
+  b: { collectionId?: string; artist: string; title: string },
+): boolean {
+  if (
+    a.collectionId &&
+    b.collectionId &&
+    !a.collectionId.startsWith("starter-") &&
+    !b.collectionId.startsWith("starter-") &&
+    a.collectionId === b.collectionId
+  ) {
+    return true;
+  }
+  const keyA = normalizeAlbumLookupKey(a.artist, a.title);
+  const keyB = normalizeAlbumLookupKey(b.artist, b.title);
+  return Boolean(keyA && keyA !== "::" && keyA === keyB);
+}
+
+export function getLockedInProgressAlbum(
+  collectedAlbums: readonly CollectedAlbum[],
+): CollectedAlbum | null {
+  return (
+    collectedAlbums.find(
+      (album) => album.pricePaid > 0 && !album.isFullAlbum,
     ) ?? null
   );
 }
@@ -586,15 +617,6 @@ export function groupTracksIntoStarterAlbums(
   return created;
 }
 
-const FALLBACK_TIER_SWATCHES = [
-  { hex: "#DC2626", label: "Ruby Red" },
-  { hex: "#2563EB", label: "Cobalt Blue" },
-  { hex: "#0D9488", label: "Seafoam" },
-  { hex: "#9333EA", label: "Amethyst Violet" },
-  { hex: "#EA580C", label: "Sunset Amber" },
-  { hex: "#DB2777", label: "Rose Magenta" },
-];
-
 export function pressingVariantToSpec(variant: PressingVariant): AlbumPressingSpec {
   return {
     pressingType: variant.pressingType,
@@ -609,8 +631,8 @@ export function pressingVariantToSpec(variant: PressingVariant): AlbumPressingSp
 
 export function buildFiveTierPressingVariants(
   discInfo: Partial<DiscArtMetadata> | null | undefined,
-  artist: string,
-  album: string,
+  _artist: string,
+  _album: string,
   artUrl?: string | null,
 ): {
   byTier: Record<VinylPressingTier, PressingVariant[]>;
@@ -625,7 +647,11 @@ export function buildFiveTierPressingVariants(
   };
 
   const candidates: PressingVariant[] = [...(discInfo?.variants ?? [])];
-  if (discInfo?.vinylColorHex || discInfo?.vinylColorLabel || discInfo?.pressingType) {
+  if (
+    discInfo?.vinylColorHex ||
+    discInfo?.vinylColorLabel ||
+    discInfo?.pressingType
+  ) {
     candidates.unshift({
       id: "discogs-primary",
       label: discInfo.vinylColorLabel || "Discogs Pressing",
@@ -661,12 +687,6 @@ export function buildFiveTierPressingVariants(
     });
   }
 
-  // Ensure every tier has at least one playable pressing grounded in Discogs / deterministic studio pressings
-  const seedNum = Number.parseInt(hashSlug(`${artist}::${album}`), 36) || 7;
-  const accent = FALLBACK_TIER_SWATCHES[seedNum % FALLBACK_TIER_SWATCHES.length];
-  const secondaryAccent =
-    FALLBACK_TIER_SWATCHES[(seedNum + 2) % FALLBACK_TIER_SWATCHES.length];
-
   if (byTier.black.length === 0) {
     byTier.black.push({
       id: "tier-black-180g",
@@ -681,88 +701,7 @@ export function buildFiveTierPressingVariants(
       format: '180g 12" Vinyl LP',
       vaultTag: null,
       artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
-      source: "discogs",
-    });
-  }
-
-  if (byTier.color.length === 0) {
-    byTier.color.push({
-      id: "tier-color-std",
-      label: `${accent.label} Vinyl`,
-      pressingType: "color",
-      tier: "color",
-      primaryHex: accent.hex,
-      secondaryHex: null,
-      splatterColors: null,
-      splatterStyle: null,
-      isTranslucent: false,
-      format: "Colored Vinyl LP",
-      vaultTag: "Discogs Catalog",
-      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
-      source: "discogs",
-    });
-  }
-
-  if (byTier.translucent.length === 0) {
-    const baseColor = byTier.color[0];
-    const transHex =
-      baseColor && baseColor.primaryHex !== "#16121F"
-        ? baseColor.primaryHex
-        : accent.hex;
-    const transName =
-      baseColor && !/translucent|clear/i.test(baseColor.label)
-        ? `Translucent ${baseColor.label.replace(/\s+vinyl$/i, "")} Vinyl`
-        : `Translucent ${accent.label} Vinyl`;
-    byTier.translucent.push({
-      id: "tier-translucent-std",
-      label: transName,
-      pressingType: "color",
-      tier: "translucent",
-      primaryHex: transHex,
-      secondaryHex: null,
-      splatterColors: null,
-      splatterStyle: null,
-      isTranslucent: true,
-      format: "Translucent Vinyl LP",
-      vaultTag: "Discogs Edition",
-      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
-      source: "discogs",
-    });
-  }
-
-  if (byTier.splatter.length === 0) {
-    byTier.splatter.push({
-      id: "tier-splatter-std",
-      label: `Crystal Clear w/ ${accent.label} & ${secondaryAccent.label} Splatter`,
-      pressingType: "splatter",
-      tier: "splatter",
-      primaryHex: "#CFE2F4",
-      secondaryHex: accent.hex,
-      splatterColors: [accent.hex, secondaryAccent.hex],
-      splatterStyle: "streaks",
-      isTranslucent: true,
-      format: "Splatter Vinyl LP",
-      vaultTag: "Indie Exclusive",
-      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
-      source: "discogs",
-    });
-  }
-
-  if (byTier.liquid.length === 0) {
-    byTier.liquid.push({
-      id: "tier-liquid-std",
-      label: `${accent.label} Liquid-Filled Vinyl`,
-      pressingType: "liquid",
-      tier: "liquid",
-      primaryHex: "#CFE2F4",
-      secondaryHex: accent.hex,
-      splatterColors: null,
-      splatterStyle: null,
-      isTranslucent: true,
-      format: "Liquid-Filled Vinyl LP",
-      vaultTag: "Bad World",
-      artUrl: discInfo?.discArtUrl ?? artUrl ?? null,
-      source: "discogs",
+      source: "standard",
     });
   }
 
@@ -825,7 +764,6 @@ export function resolveTrackPressingAccess(
       ? sortUnlockedPressingTiers(matchedAlbum.unlockedPressingTiers)
       : ["black"];
   const unlockedSet = new Set<VinylPressingTier>(unlockedTiers);
-  const nextLockedTier = getNextLockedPressingTier(unlockedTiers);
 
   const fiveTierData = buildFiveTierPressingVariants(
     rawDiscInfo,
@@ -833,25 +771,28 @@ export function resolveTrackPressingAccess(
     track.album || track.title,
     track.art,
   );
+  const availableTiers = PRESSING_TIER_ORDER.filter(
+    (t) => fiveTierData.byTier[t].length > 0,
+  );
+  const nextLockedTier = getNextLockedPressingTier(unlockedTiers, availableTiers);
   const unlockedVariants = fiveTierData.all.filter((v) =>
     unlockedSet.has(classifyPressingTier(v)),
   );
 
-  // Pick the highest unlocked tier pressing (Black on initial start -> Color -> Translucent -> Splatter -> Liquid)
+  // Pick the highest unlocked tier that actually has a verified pressing
   let highestTier: VinylPressingTier = "black";
-  for (const t of PRESSING_TIER_ORDER) {
+  for (const t of availableTiers) {
     if (unlockedSet.has(t)) highestTier = t;
   }
 
   let activeDefault: PressingVariant | undefined;
   if (matchedAlbum && classifyPressingTier(matchedAlbum.pressing) === highestTier) {
-    // Prefer real Discogs match if rawDiscInfo brought one for that tier, otherwise album's stored pressing
     const discogsMatch = fiveTierData.byTier[highestTier].find(
       (v) => v.source === "discogs" || v.source === "web-search" || v.source === "musicbrainz",
     );
     activeDefault = discogsMatch ?? fiveTierData.byTier[highestTier][0];
   } else {
-    activeDefault = fiveTierData.byTier[highestTier][0];
+    activeDefault = fiveTierData.byTier[highestTier][0] ?? fiveTierData.byTier.black[0];
   }
 
   const effectiveDiscInfo: DiscArtMetadata = activeDefault

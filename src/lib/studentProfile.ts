@@ -378,6 +378,24 @@ export async function recordCloudStudyCompletion(
   }
 }
 
+export async function grantCloudPromoCoins(
+  uid: string,
+  amount = 1000,
+): Promise<number> {
+  const cleanAmount = Math.max(0, Math.min(100000, Math.floor(amount)));
+  if (cleanAmount <= 0) return 0;
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, "users", uid), {
+      coins: increment(cleanAmount),
+      updatedAt: serverTimestamp(),
+    });
+    return cleanAmount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function purchaseCloudShopItem(
   uid: string,
   itemId: ShopItemId,

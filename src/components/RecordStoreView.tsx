@@ -22,18 +22,24 @@ import {
 import {
   fetchAlbumEditionSmart,
   fetchRecordStoreArtistAlbumsSmart,
+  searchRecordStoreAlbumsSmart,
   searchRecordStoreArtistsSmart,
 } from "../lib/apiClient";
 import {
   SINGLE_TRACK_PRICE,
   calculateAlbumDiscount,
+  classifyPressingTier,
   formatCountdownToMidnight,
   getLocalDateKey,
+  getLockedInProgressAlbum,
+  isSameAlbumIdentity,
   isTrackOwnedInAlbum,
+  pressingVariantToSpec,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import type {
   CollectedAlbum,
+  PressingVariant,
   RecordStoreArtistResult,
   RecordStoreOffer,
   ShopItem,
@@ -69,6 +75,9 @@ interface RecordStoreViewProps {
   onOpenShelf: () => void;
   onOpenBooth: () => void;
   onSignIn: () => void;
+  onRedeemPromoCode?: (
+    code: string,
+  ) => Promise<{ ok: boolean; coinsAdded?: number; message: string }>;
 }
 
 export default function RecordStoreView({
@@ -94,13 +103,20 @@ export default function RecordStoreView({
   onOpenShelf,
   onOpenBooth,
   onSignIn,
+  onRedeemPromoCode,
 }: RecordStoreViewProps) {
   const [storeTab, setStoreTab] = useState<"records" | "cosmetics">("records");
   const [countdown, setCountdown] = useState(() => formatCountdownToMidnight());
   const [wildcardQuery, setWildcardQuery] = useState("");
+  const [promoBanner, setPromoBanner] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [wildcardArtists, setWildcardArtists] = useState<
     RecordStoreArtistResult[]
   >([]);
+  const [wildcardAlbums, setWildcardAlbums] = useState<RecordStoreOffer[]>([]);
+  const [wildcardError, setWildcardError] = useState<string | null>(null);
   const [selectedWildcardArtist, setSelectedWildcardArtist] =
     useState<RecordStoreArtistResult | null>(null);
   const [selectedArtistAlbums, setSelectedArtistAlbums] = useState<
@@ -114,6 +130,8 @@ export default function RecordStoreView({
   );
   const [isLoadingInspectedDetails, setIsLoadingInspectedDetails] =
     useState(false);
+  const [inspectedError, setInspectedError] = useState<string | null>(null);
+  const inspectRequestIdRef = useRef(0);
   const [previewPlayingTrackId, setPreviewPlayingTrackId] = useState<
     string | null
   >(null);
@@ -149,6 +167,8 @@ export default function RecordStoreView({
 
   useEffect(() => {
     if (!inspectedOffer) {
+      inspectRequestIdRef.current++;
+      setIsLoadingInspectedDetails(false);
       stopPreviewAudio();
       return;
     }
@@ -182,13 +202,38 @@ export default function RecordStoreView({
     const q = wildcardQuery.trim();
     if (!q) return;
     vinylSfx.playSoftSwitch();
+    setPromoBanner(null);
+    setWildcardError(null);
+    if (q === "DBti-3530" && onRedeemPromoCode) {
+      setWildcardQuery("");
+      setIsSearchingWildcard(true);
+      try {
+        const result = await onRedeemPromoCode(q);
+        setPromoBanner({ ok: result.ok, message: result.message });
+      } finally {
+        setIsSearchingWildcard(false);
+      }
+      return;
+    }
     setSelectedWildcardArtist(null);
     setSelectedArtistAlbums([]);
+    setWildcardArtists([]);
+    setWildcardAlbums([]);
     setIsSearchingWildcard(true);
     setHasSearchedWildcard(true);
     try {
-      const artists = await searchRecordStoreArtistsSmart(q, 8);
+      const [artists, albums] = await Promise.all([
+        searchRecordStoreArtistsSmart(q, 6),
+        searchRecordStoreAlbumsSmart(q, 6),
+      ]);
       setWildcardArtists(artists);
+      setWildcardAlbums(albums);
+    } catch (err) {
+      setWildcardError(
+        err instanceof Error
+          ? err.message
+          : "Search failed. Please try again.",
+      );
     } finally {
       setIsSearchingWildcard(false);
     }
@@ -200,6 +245,7 @@ export default function RecordStoreView({
     vinylSfx.playSoftSwitch();
     setSelectedWildcardArtist(artist);
     setSelectedArtistAlbums([]);
+    setWildcardError(null);
     setIsLoadingArtistAlbums(true);
     try {
       const albums = await fetchRecordStoreArtistAlbumsSmart({
@@ -208,6 +254,12 @@ export default function RecordStoreView({
         limit: 24,
       });
       setSelectedArtistAlbums(albums);
+    } catch (err) {
+      setWildcardError(
+        err instanceof Error
+          ? err.message
+          : `Could not load albums for ${artist.name}.`,
+      );
     } finally {
       setIsLoadingArtistAlbums(false);
     }
@@ -215,26 +267,47 @@ export default function RecordStoreView({
 
   const handleInspectOffer = async (offer: RecordStoreOffer) => {
     vinylSfx.playSoftSwitch();
+    const reqId = ++inspectRequestIdRef.current;
     setInspectedOffer(offer);
-    if (offer.tracks.length === 0) {
-      setIsLoadingInspectedDetails(true);
-      try {
-        const fullOffer = await fetchAlbumEditionSmart({
-          collectionId: offer.collectionId,
-          title: offer.title,
-          artist: offer.artist,
-          isWildcard: Boolean(offer.isWildcardSlot),
-          enrichYoutube: false,
-        });
-        setInspectedOffer({
+    setInspectedError(null);
+    const needsDetails =
+      offer.tracks.length === 0 ||
+      !offer.variants ||
+      offer.variants.length === 0;
+    if (!needsDetails) {
+      setIsLoadingInspectedDetails(false);
+      return;
+    }
+    setIsLoadingInspectedDetails(true);
+    try {
+      const fullOffer = await fetchAlbumEditionSmart({
+        collectionId: offer.collectionId.startsWith("starter-")
+          ? undefined
+          : offer.collectionId,
+        title: offer.title,
+        artist: offer.artist,
+        isWildcard: Boolean(offer.isWildcardSlot),
+        enrichYoutube: false,
+      });
+      if (inspectRequestIdRef.current !== reqId) return;
+      setInspectedOffer((prev) => {
+        const base = prev && prev.offerId === offer.offerId ? prev : offer;
+        return {
           ...fullOffer,
-          offerId: offer.offerId,
-          rationale: offer.rationale || fullOffer.rationale,
-          isWildcardSlot: offer.isWildcardSlot,
-        });
-      } catch {
-        // Keep partial offer open with notice if lookup fails
-      } finally {
+          offerId: base.offerId,
+          rationale: base.rationale || fullOffer.rationale,
+          isWildcardSlot: base.isWildcardSlot,
+        };
+      });
+    } catch (err) {
+      if (inspectRequestIdRef.current !== reqId) return;
+      setInspectedError(
+        err instanceof Error
+          ? err.message
+          : "Could not load tracks and pressings for this album.",
+      );
+    } finally {
+      if (inspectRequestIdRef.current === reqId) {
         setIsLoadingInspectedDetails(false);
       }
     }
@@ -243,11 +316,14 @@ export default function RecordStoreView({
   const handleCollectFromModal = async () => {
     if (!inspectedOffer || isFocusLocked) return;
     let readyOffer = inspectedOffer;
+    setInspectedError(null);
     if (readyOffer.tracks.length === 0) {
       setIsLoadingInspectedDetails(true);
       try {
         const full = await fetchAlbumEditionSmart({
-          collectionId: readyOffer.collectionId,
+          collectionId: readyOffer.collectionId.startsWith("starter-")
+            ? undefined
+            : readyOffer.collectionId,
           title: readyOffer.title,
           artist: readyOffer.artist,
           isWildcard: Boolean(readyOffer.isWildcardSlot),
@@ -256,8 +332,17 @@ export default function RecordStoreView({
         readyOffer = {
           ...full,
           offerId: readyOffer.offerId,
+          rationale: readyOffer.rationale || full.rationale,
           isWildcardSlot: readyOffer.isWildcardSlot,
         };
+        setInspectedOffer(readyOffer);
+      } catch (err) {
+        setInspectedError(
+          err instanceof Error
+            ? err.message
+            : "Could not load tracks for this album.",
+        );
+        return;
       } finally {
         setIsLoadingInspectedDetails(false);
       }
@@ -274,17 +359,84 @@ export default function RecordStoreView({
     ...profile.tasteProfile.topArtists.slice(0, 2),
   ];
 
+  const lockedAlbum = getLockedInProgressAlbum(collectedAlbums);
+
+  const handleOpenLockedAlbumModal = () => {
+    if (!lockedAlbum) return;
+    const matchingDaily = dailyOffers.find((d) =>
+      isSameAlbumIdentity(d, lockedAlbum),
+    );
+    if (matchingDaily) {
+      void handleInspectOffer(matchingDaily);
+      return;
+    }
+    const totalNeeded = Math.max(
+      lockedAlbum.trackCount,
+      lockedAlbum.totalAlbumTracks || lockedAlbum.tracks.length || 1,
+    );
+    const hasAllTracksAlready =
+      lockedAlbum.tracks.length >= totalNeeded && totalNeeded > 1;
+    void handleInspectOffer({
+      offerId: `locked-${lockedAlbum.id}`,
+      collectionId: lockedAlbum.collectionId,
+      title: lockedAlbum.title,
+      artist: lockedAlbum.artist,
+      year: lockedAlbum.year,
+      genre: lockedAlbum.genre,
+      art: lockedAlbum.art,
+      trackCount: totalNeeded,
+      tracks: hasAllTracksAlready ? lockedAlbum.tracks : [],
+      pressing: lockedAlbum.pressing,
+      price: 40,
+      rationale: "Finish completing this album to unlock buying from other albums.",
+      isWildcardSlot: false,
+    });
+  };
+
   const inspectedDiscount = inspectedOffer
     ? calculateAlbumDiscount(inspectedOffer, collectedAlbums)
     : null;
   const inspectedOwned = Boolean(inspectedDiscount?.isOwnedFull);
+  const inspectedLockedToOther = Boolean(
+    inspectedOffer &&
+      lockedAlbum &&
+      !isSameAlbumIdentity(inspectedOffer, lockedAlbum),
+  );
   const inspectedWildcardBlocked = Boolean(
-    inspectedOffer?.isWildcardSlot && wildcardUsedToday && !inspectedOwned,
+    inspectedOffer?.isWildcardSlot &&
+      wildcardUsedToday &&
+      !inspectedOwned &&
+      !inspectedDiscount?.matchedAlbum,
   );
   const inspectedEffectivePrice = inspectedDiscount?.finalPrice ?? inspectedOffer?.price ?? 0;
   const inspectedCanAfford = inspectedOffer
     ? profile.coins >= inspectedEffectivePrice
     : false;
+  const inspectedVariants: PressingVariant[] = inspectedOffer
+    ? inspectedOffer.variants && inspectedOffer.variants.length > 0
+      ? inspectedOffer.variants
+      : [
+          {
+            id: "offer-default-pressing",
+            label: inspectedOffer.pressing.editionLabel,
+            pressingType: inspectedOffer.pressing.pressingType,
+            tier: classifyPressingTier(inspectedOffer.pressing),
+            primaryHex: inspectedOffer.pressing.primaryHex,
+            secondaryHex: inspectedOffer.pressing.secondaryHex,
+            splatterColors: inspectedOffer.pressing.splatterColors,
+            splatterStyle: inspectedOffer.pressing.splatterStyle,
+            isTranslucent: inspectedOffer.pressing.isTranslucent,
+            format: '12" Vinyl LP',
+            vaultTag: null,
+            artUrl: inspectedOffer.art,
+            source:
+              inspectedOffer.pressing.pressingType === null &&
+              inspectedOffer.pressing.editionLabel === "Classic Black 180g"
+                ? "standard"
+                : "discogs",
+          },
+        ]
+    : [];
 
   return (
     <motion.section
@@ -452,6 +604,26 @@ export default function RecordStoreView({
         </div>
       )}
 
+      {lockedAlbum && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="flex items-center gap-2 font-medium">
+            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+            <span>
+              Album lock active: finish completing{" "}
+              <strong className="font-semibold">&ldquo;{lockedAlbum.title}&rdquo;</strong>{" "}
+              ({lockedAlbum.tracks.length}/{Math.max(lockedAlbum.trackCount, lockedAlbum.totalAlbumTracks)} tracks) before buying from another album.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={handleOpenLockedAlbumModal}
+            className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+          >
+            Finish &ldquo;{lockedAlbum.title}&rdquo;
+          </button>
+        </div>
+      )}
+
       {shopError && (
         <div
           role="alert"
@@ -542,6 +714,9 @@ export default function RecordStoreView({
                   const owned = discount.isOwnedFull;
                   const canAfford = profile.coins >= discount.finalPrice;
                   const busy = isPurchasingAlbumId === offer.offerId;
+                  const lockedToOther = Boolean(
+                    lockedAlbum && !isSameAlbumIdentity(offer, lockedAlbum),
+                  );
 
                   return (
                     <article
@@ -604,7 +779,14 @@ export default function RecordStoreView({
                               .join(" · ")}
                           </p>
 
-                          <p className="mt-2 text-xs text-[var(--ps-ink)]/85 line-clamp-2 leading-relaxed">
+                          <p className="mt-1 text-[11px] text-[var(--ps-muted)] truncate">
+                            {offer.pressing.editionLabel}
+                            {offer.variants && offer.variants.length > 1
+                              ? ` · +${offer.variants.length - 1} real ${offer.variants.length - 1 === 1 ? "edition" : "editions"}`
+                              : ""}
+                          </p>
+
+                          <p className="mt-1.5 text-xs text-[var(--ps-ink)]/85 line-clamp-2 leading-relaxed">
                             {offer.rationale}
                           </p>
                         </div>
@@ -631,15 +813,19 @@ export default function RecordStoreView({
                         ) : (
                           <button
                             type="button"
-                            disabled={isFocusLocked || !canAfford || busy}
+                            disabled={
+                              isFocusLocked || lockedToOther || !canAfford || busy
+                            }
                             onClick={() => void onPurchaseAlbum(offer)}
-                            className="px-4 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                            className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                           >
                             {busy
-                              ? "Collecting…"
-                              : canAfford
-                                ? `${discount.hasOwnedTracks ? "Complete" : "Collect"} · ${discount.finalPrice}c`
-                                : `Need ${discount.finalPrice - profile.coins}c`}
+                              ? "Buying…"
+                              : lockedToOther
+                                ? "Locked to active album"
+                                : canAfford
+                                  ? `${discount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${discount.finalPrice}c`
+                                  : `Need ${discount.finalPrice - profile.coins}c`}
                           </button>
                         )}
                       </div>
@@ -665,7 +851,7 @@ export default function RecordStoreView({
                     Your own album choice
                   </h3>
                   <p className="mt-1 text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Search an artist outside today&apos;s 5 recommendations, click them to view their albums, and claim one wildcard pressing per 24h cycle.
+                    Search any artist or album outside today&apos;s 5 recommendations, inspect tracks &amp; real Discogs pressings, and claim one wildcard pressing per 24h cycle.
                   </p>
                 </div>
 
@@ -679,8 +865,8 @@ export default function RecordStoreView({
                       type="text"
                       value={wildcardQuery}
                       onChange={(e) => setWildcardQuery(e.target.value)}
-                      placeholder="Search artist name…"
-                      aria-label="Search wildcard artist"
+                      placeholder="Search artist or album…"
+                      aria-label="Search wildcard artist or album"
                       className="w-full rounded-full liquid-glass-subtle pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                     />
                   </div>
@@ -692,6 +878,31 @@ export default function RecordStoreView({
                     {isSearchingWildcard ? "…" : "Search"}
                   </button>
                 </form>
+
+                {wildcardError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-red-500/25 bg-red-500/10 px-3.5 py-2 text-xs text-[var(--ps-ink)]"
+                  >
+                    {wildcardError}
+                  </div>
+                )}
+
+                {promoBanner && (
+                  <div
+                    role="status"
+                    className={
+                      promoBanner.ok
+                        ? "rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+                        : "rounded-2xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-[var(--ps-ink)]"
+                    }
+                  >
+                    {promoBanner.ok && (
+                      <Coins className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{promoBanner.message}</span>
+                  </div>
+                )}
 
                 {selectedWildcardArtist ? (
                   <div className="space-y-2.5">
@@ -792,51 +1003,109 @@ export default function RecordStoreView({
                       </p>
                     )}
                   </div>
-                ) : wildcardArtists.length > 0 ? (
-                  <ul className="divide-y divide-[var(--ps-border)] max-h-56 overflow-y-auto studio-scroll">
-                    {wildcardArtists.map((artist) => (
-                      <li key={artist.artistId} className="py-2 first:pt-0 last:pb-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleSelectWildcardArtist(artist)}
-                          className="w-full flex items-center gap-2.5 text-left rounded-xl p-1.5 hover:bg-[var(--ps-border)]/40 transition-colors group"
-                        >
-                          <div className="w-10 h-10 rounded-full overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
-                            {artist.art ? (
-                              <img
-                                src={artist.art}
-                                alt={artist.name}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <User className="w-4 h-4 text-[var(--ps-muted)]" aria-hidden="true" />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
-                              {artist.name}
-                            </p>
-                            <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                              {artist.genre || "Artist"}
-                            </p>
-                          </div>
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--ps-muted)] group-hover:text-[var(--ps-ink)] shrink-0">
-                            <span>Albums</span>
-                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                ) : wildcardAlbums.length > 0 || wildcardArtists.length > 0 ? (
+                  <div className="space-y-3 max-h-60 overflow-y-auto studio-scroll pr-0.5">
+                    {wildcardAlbums.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-muted)]">
+                          Matching Albums
+                        </p>
+                        <ul className="divide-y divide-[var(--ps-border)]">
+                          {wildcardAlbums.map((album) => {
+                            const rowDiscount = calculateAlbumDiscount(album, collectedAlbums);
+                            const alreadyOwned = rowDiscount.isOwnedFull;
+                            return (
+                              <li key={`wc-alb-${album.collectionId}`} className="py-1.5 first:pt-0 last:pb-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleInspectOffer(album)}
+                                  className="w-full flex items-center gap-2.5 text-left rounded-xl p-1.5 hover:bg-[var(--ps-border)]/40 transition-colors"
+                                >
+                                  <div className="w-9 h-9 rounded-lg overflow-hidden bg-[var(--ps-border)] shrink-0">
+                                    {album.art ? (
+                                      <img
+                                        src={album.art}
+                                        alt={`${album.title} cover`}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Disc3 className="w-4 h-4 m-2.5 text-[var(--ps-muted)]" />
+                                    )}
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                      {album.title}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                      {[album.artist, album.year, `${album.trackCount} tracks`]
+                                        .filter(Boolean)
+                                        .join(" · ")}
+                                    </p>
+                                  </div>
+                                  <span className="text-[11px] font-mono tabular-nums font-semibold text-[var(--ps-muted)] shrink-0">
+                                    {alreadyOwned ? "Owned" : `${rowDiscount.finalPrice}c`}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    {wildcardArtists.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-muted)]">
+                          Artists
+                        </p>
+                        <ul className="divide-y divide-[var(--ps-border)]">
+                          {wildcardArtists.map((artist) => (
+                            <li key={artist.artistId} className="py-1.5 first:pt-0 last:pb-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleSelectWildcardArtist(artist)}
+                                className="w-full flex items-center gap-2.5 text-left rounded-xl p-1.5 hover:bg-[var(--ps-border)]/40 transition-colors group"
+                              >
+                                <div className="w-9 h-9 rounded-full overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
+                                  {artist.art ? (
+                                    <img
+                                      src={artist.art}
+                                      alt={artist.name}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <User className="w-4 h-4 text-[var(--ps-muted)]" aria-hidden="true" />
+                                  )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-xs font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
+                                    {artist.name}
+                                  </p>
+                                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                    {artist.genre || "Artist"}
+                                  </p>
+                                </div>
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--ps-muted)] group-hover:text-[var(--ps-ink)] shrink-0">
+                                  <span>Albums</span>
+                                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
                 ) : hasSearchedWildcard && !isSearchingWildcard ? (
                   <p className="text-xs text-[var(--ps-muted)] py-3 text-center">
-                    No matching artists found. Try another artist name.
+                    No matching artists or albums found. Try another search.
                   </p>
                 ) : (
                   <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Try searching <span className="font-medium text-[var(--ps-ink)]">Billie Eilish</span>,{" "}
-                    <span className="font-medium text-[var(--ps-ink)]">Laufey</span>, or any favorite artist to browse their albums.
+                    Search an artist like <span className="font-medium text-[var(--ps-ink)]">Billie Eilish</span> or an album title like{" "}
+                    <span className="font-medium text-[var(--ps-ink)]">Currents</span> to inspect tracks &amp; pressings.
                   </div>
                 )}
               </div>
@@ -934,12 +1203,94 @@ export default function RecordStoreView({
                       {inspectedOffer.rationale}
                     </p>
                     <p className="text-[11px] text-[var(--ps-muted)]">
-                      Pressing: <span className="font-medium text-[var(--ps-ink)]">{inspectedOffer.pressing.editionLabel}</span>
+                      Selected Pressing:{" "}
+                      <span className="font-medium text-[var(--ps-ink)]">
+                        {inspectedOffer.pressing.editionLabel}
+                      </span>
                     </p>
                     <p className="text-[11px] text-[var(--ps-muted)]">
                       Preview any track free before adding this edition to your shelf.
                     </p>
                   </div>
+                </div>
+
+                {/* Verified Vinyl Pressings Selector */}
+                <div className="rounded-2xl liquid-glass-subtle p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
+                      Verified Vinyl Pressings
+                    </h3>
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
+                      {isLoadingInspectedDetails
+                        ? "Checking vaults…"
+                        : `${inspectedVariants.length} ${inspectedVariants.length === 1 ? "edition" : "editions"}`}
+                    </span>
+                  </div>
+
+                  {isLoadingInspectedDetails ? (
+                    <p className="text-[11px] text-[var(--ps-muted)]">
+                      Checking Discogs, Bad World, Blood Records &amp; MusicBrainz pressings…
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-1.5">
+                        {inspectedVariants.map((variant) => {
+                          const isSelected =
+                            inspectedOffer.pressing.editionLabel.toLowerCase() ===
+                              variant.label.toLowerCase() &&
+                            inspectedOffer.pressing.pressingType === variant.pressingType;
+                          const sourceLabel =
+                            variant.vaultTag ||
+                            (variant.source === "standard"
+                              ? "Standard"
+                              : variant.source === "web-search"
+                                ? "Verified"
+                                : variant.source);
+                          return (
+                            <button
+                              key={variant.id}
+                              type="button"
+                              onClick={() => {
+                                vinylSfx.playSoftSwitch();
+                                const nextSpec = pressingVariantToSpec(variant);
+                                setInspectedOffer((prev) =>
+                                  prev ? { ...prev, pressing: nextSpec } : null,
+                                );
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors ${
+                                isSelected
+                                  ? "border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-semibold"
+                                  : "border-[var(--ps-border)] liquid-glass-control text-[var(--ps-ink)] hover:border-[var(--ps-accent)]/60"
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="w-3 h-3 rounded-full border border-white/75 shrink-0"
+                                style={{
+                                  background:
+                                    variant.pressingType === "liquid"
+                                      ? `radial-gradient(circle, #fff 0%, ${variant.secondaryHex || "#38BDF8"} 85%)`
+                                      : variant.primaryHex || "#16121F",
+                                }}
+                              />
+                              <span className="truncate max-w-[220px]">{variant.label}</span>
+                              {sourceLabel && (
+                                <span className="text-[10px] opacity-75 whitespace-nowrap">
+                                  · {sourceLabel}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {inspectedVariants.length === 1 &&
+                        inspectedVariants[0].source === "standard" && (
+                          <p className="text-[11px] text-[var(--ps-muted)]">
+                            No special colored or vault pressing verified on Discogs or MusicBrainz — Classic Black 180g standard pressing shown.
+                          </p>
+                        )}
+                    </>
+                  )}
                 </div>
 
                 {/* Tracklist Preview */}
@@ -958,8 +1309,18 @@ export default function RecordStoreView({
                       Loading album sleeve &amp; tracklist…
                     </div>
                   ) : inspectedOffer.tracks.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-[var(--ps-muted)]">
-                      Tracklist unavailable right now.
+                    <div className="py-6 text-center space-y-2.5">
+                      <p className="text-xs text-[var(--ps-muted)]">
+                        {inspectedError || "Tracklist unavailable right now."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleInspectOffer(inspectedOffer)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                      >
+                        <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                        <span>Retry loading tracks</span>
+                      </button>
                     </div>
                   ) : (
                     <ul className="divide-y divide-[var(--ps-border)] rounded-2xl liquid-glass-subtle px-3.5 py-1.5 max-h-60 overflow-y-auto studio-scroll">
@@ -1020,6 +1381,11 @@ export default function RecordStoreView({
                                   <Check className="w-3 h-3" aria-hidden="true" />
                                   <span>Owned</span>
                                 </span>
+                              ) : inspectedLockedToOther ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
+                                  <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span>Locked</span>
+                                </span>
                               ) : (
                                 <button
                                   type="button"
@@ -1039,6 +1405,33 @@ export default function RecordStoreView({
                 </div>
               </div>
 
+              {inspectedLockedToOther && lockedAlbum && (
+                <div className="mx-6 mb-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)] flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                    <span>
+                      Finish completing &ldquo;{lockedAlbum.title}&rdquo; before buying from another album.
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleOpenLockedAlbumModal}
+                    className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap"
+                  >
+                    Open &ldquo;{lockedAlbum.title}&rdquo;
+                  </button>
+                </div>
+              )}
+
+              {shopError && (
+                <div
+                  role="alert"
+                  className="mx-6 mb-2 rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-2 text-xs text-[var(--ps-ink)]"
+                >
+                  {shopError}
+                </div>
+              )}
+
               <div className="px-6 py-4 border-t border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs font-mono tabular-nums">
                   {inspectedDiscount?.hasOwnedTracks && !inspectedOwned ? (
@@ -1054,7 +1447,7 @@ export default function RecordStoreView({
                       </div>
                       <p className="text-[11px] font-sans text-[var(--ps-muted)]">
                         Discounted because you own {inspectedDiscount.ownedTrackCount} of{" "}
-                        {inspectedDiscount.totalTrackCount} tracks · unlocks all 5 pressings
+                        {inspectedDiscount.totalTrackCount} tracks · unlocks verified pressings
                       </p>
                     </div>
                   ) : (
@@ -1064,7 +1457,7 @@ export default function RecordStoreView({
                         {inspectedEffectivePrice} coins
                       </span>
                       <span className="text-[11px] font-sans text-[var(--ps-muted)] ml-1.5">
-                        · unlocks all Discogs pressings
+                        · unlocks verified Discogs pressings
                       </span>
                     </div>
                   )}
@@ -1091,8 +1484,10 @@ export default function RecordStoreView({
                     type="button"
                     disabled={
                       isFocusLocked ||
+                      inspectedLockedToOther ||
                       !inspectedCanAfford ||
                       isLoadingInspectedDetails ||
+                      (inspectedOffer.tracks.length === 0 && Boolean(inspectedError)) ||
                       isPurchasingAlbumId === inspectedOffer.offerId
                     }
                     onClick={() => void handleCollectFromModal()}
@@ -1101,12 +1496,14 @@ export default function RecordStoreView({
                     <Coins className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
                       {isPurchasingAlbumId === inspectedOffer.offerId
-                        ? "Adding to Shelf…"
-                        : inspectedCanAfford
-                          ? inspectedDiscount?.hasOwnedTracks
-                            ? `Complete Album · ${inspectedEffectivePrice} coins`
-                            : `Add Album to Shelf · ${inspectedEffectivePrice} coins`
-                          : `Need ${inspectedEffectivePrice - profile.coins} more coins`}
+                        ? "Buying Full Album…"
+                        : inspectedLockedToOther && lockedAlbum
+                          ? `Finish "${lockedAlbum.title}" first`
+                          : inspectedCanAfford
+                            ? inspectedDiscount?.hasOwnedTracks
+                              ? `Complete Full Album · ${inspectedEffectivePrice} coins`
+                              : `Buy Full Album · ${inspectedEffectivePrice} coins`
+                            : `Need ${inspectedEffectivePrice - profile.coins} more coins`}
                     </span>
                   </button>
                 )}

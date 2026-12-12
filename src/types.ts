@@ -429,6 +429,7 @@ export interface RecordStoreOffer {
   trackCount: number;
   tracks: Track[];
   pressing: AlbumPressingSpec;
+  variants?: PressingVariant[];
   price: number;
   rationale: string;
   isWildcardSlot?: boolean;

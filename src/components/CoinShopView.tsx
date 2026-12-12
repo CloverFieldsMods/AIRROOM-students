@@ -148,7 +148,10 @@ export default function CoinShopView({
       ? STUDENT_SHOP_CATALOG
       : STUDENT_SHOP_CATALOG.filter((item) => item.category === activeCategory);
 
-  const unlockedCount = profile.unlockedItems.length;
+  const catalogIds = new Set(STUDENT_SHOP_CATALOG.map((item) => item.id));
+  const unlockedCount = profile.unlockedItems.filter((id) =>
+    catalogIds.has(id),
+  ).length;
   const totalCount = STUDENT_SHOP_CATALOG.length;
 
   return (

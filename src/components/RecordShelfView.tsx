@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Coins,
   Disc3,
   Eye,
   Lock,
@@ -22,11 +21,8 @@ import {
   MAX_PINNED_SHELF_ALBUMS,
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
-  SINGLE_TRACK_PRICE,
   buildFiveTierPressingVariants,
-  calculateAlbumDiscount,
   classifyPressingTier,
-  getNextLockedPressingTier,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
   sortUnlockedPressingTiers,
@@ -37,31 +33,19 @@ import type {
   CollectedAlbum,
   DiscArtMetadata,
   RecordStoreOffer,
-  Track,
   VinylPressingTier,
 } from "../types";
 import VinylSleeveVisual from "./VinylSleeveVisual";
 
 interface RecordShelfViewProps {
   albums: CollectedAlbum[];
-  profileCoins: number;
   isFocusLocked: boolean;
   isLoadingAlbums: boolean;
-  isPurchasingTrackId: string | null;
-  isPurchasingAlbumId: string | null;
-  isUnlockingPressingId: string | null;
   prefersReducedMotion: boolean;
   onTogglePin: (albumId: string) => void;
   onReorderAlbum: (albumId: string, direction: "earlier" | "later") => void;
   onSaveLinerNote: (albumId: string, note: string) => void;
   onLoadAlbumInBooth: (album: CollectedAlbum) => void;
-  onPurchaseAlbum: (offer: RecordStoreOffer) => Promise<boolean>;
-  onPurchaseSingleTrack: (offer: RecordStoreOffer, track: Track) => Promise<boolean>;
-  onUnlockPressingTier: (
-    album: CollectedAlbum,
-    tier: VinylPressingTier,
-    pressingSpec: AlbumPressingSpec,
-  ) => Promise<boolean>;
   onSelectAlbumPressing: (album: CollectedAlbum, pressingSpec: AlbumPressingSpec) => void;
   onEnrichPartialAlbumMeta?: (
     albumId: string,
@@ -86,20 +70,13 @@ function chunkIntoRows<T>(items: T[], rowSize: number): T[][] {
 
 export default function RecordShelfView({
   albums,
-  profileCoins,
   isFocusLocked,
   isLoadingAlbums,
-  isPurchasingTrackId,
-  isPurchasingAlbumId,
-  isUnlockingPressingId,
   prefersReducedMotion,
   onTogglePin,
   onReorderAlbum,
   onSaveLinerNote,
   onLoadAlbumInBooth,
-  onPurchaseAlbum,
-  onPurchaseSingleTrack,
-  onUnlockPressingTier,
   onSelectAlbumPressing,
   onEnrichPartialAlbumMeta,
   onOpenStore,
@@ -119,7 +96,6 @@ export default function RecordShelfView({
   const [canonicalOfferByAlbumId, setCanonicalOfferByAlbumId] = useState<
     Record<string, RecordStoreOffer>
   >({});
-  const [isLoadingCanonical, setIsLoadingCanonical] = useState(false);
 
   const orderedAlbums = useMemo(
     () => [...albums].sort((a, b) => a.shelfOrder - b.shelfOrder),
@@ -196,7 +172,6 @@ export default function RecordShelfView({
     }
 
     if (!activeAlbum.isFullAlbum && !canonicalOfferByAlbumId[activeAlbum.id]) {
-      setIsLoadingCanonical(true);
       void fetchAlbumEditionSmart({
         collectionId: activeAlbum.collectionId.startsWith("starter-")
           ? undefined
@@ -226,10 +201,7 @@ export default function RecordShelfView({
             });
           }
         })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setIsLoadingCanonical(false);
-        });
+        .catch(() => {});
     }
 
     return () => {
@@ -285,6 +257,13 @@ export default function RecordShelfView({
     );
   }, [activeAlbum, discMetaByAlbumId]);
 
+  const activeAvailableTiers = useMemo<VinylPressingTier[]>(() => {
+    if (!activeFiveTier) return ["black"];
+    return PRESSING_TIER_ORDER.filter(
+      (tier) => activeFiveTier.byTier[tier].length > 0,
+    );
+  }, [activeFiveTier]);
+
   const activeUnlockedTiers = useMemo<VinylPressingTier[]>(() => {
     if (!activeAlbum) return ["black"];
     return activeAlbum.isFullAlbum
@@ -292,38 +271,10 @@ export default function RecordShelfView({
       : sortUnlockedPressingTiers(activeAlbum.unlockedPressingTiers);
   }, [activeAlbum]);
 
-  const activeNextLockedTier = useMemo(
-    () => (activeAlbum?.isFullAlbum ? null : getNextLockedPressingTier(activeUnlockedTiers)),
-    [activeAlbum?.isFullAlbum, activeUnlockedTiers],
-  );
-
   const activeCanonicalOffer = useMemo<RecordStoreOffer | null>(() => {
     if (!activeAlbum || activeAlbum.isFullAlbum) return null;
-    const fetched = canonicalOfferByAlbumId[activeAlbum.id];
-    if (fetched) return fetched;
-    return {
-      offerId: `shelf-upgrade-${activeAlbum.id}`,
-      collectionId: activeAlbum.collectionId,
-      title: activeAlbum.title,
-      artist: activeAlbum.artist,
-      year: activeAlbum.year,
-      genre: activeAlbum.genre,
-      art: activeAlbum.art,
-      trackCount: Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks || 10),
-      tracks: activeAlbum.tracks,
-      pressing: activeFiveTier?.byTier.liquid[0]
-        ? pressingVariantToSpec(activeFiveTier.byTier.liquid[0])
-        : activeAlbum.pressing,
-      price: 40,
-      rationale: "Upgrade from your shelf to unlock every track & all 5 pressings",
-      isWildcardSlot: false,
-    };
-  }, [activeAlbum, canonicalOfferByAlbumId, activeFiveTier]);
-
-  const activeAlbumDiscount = useMemo(() => {
-    if (!activeCanonicalOffer) return null;
-    return calculateAlbumDiscount(activeCanonicalOffer, albums);
-  }, [activeCanonicalOffer, albums]);
+    return canonicalOfferByAlbumId[activeAlbum.id] ?? null;
+  }, [activeAlbum, canonicalOfferByAlbumId]);
 
   return (
     <motion.section
@@ -825,8 +776,8 @@ export default function RecordShelfView({
                           </p>
                           <p className="text-[var(--ps-muted)]">
                             {activeAlbum.isFullAlbum
-                              ? "Full album owned — all 5 Discogs pressing tiers unlocked & playable."
-                              : "Partial album — unlock pressings step-by-step or buy the discounted full album to unlock all pressings."}
+                              ? "Full album owned — all verified Discogs & vault pressings unlocked & playable."
+                              : "Partial album — visit the Record Store to buy remaining tracks or complete the full album."}
                           </p>
                         </div>
 
@@ -845,79 +796,53 @@ export default function RecordShelfView({
                             }}
                             className="px-3.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
                           >
-                            {activeAlbum.isFullAlbum
-                              ? "Read Tracklist & Edit Liner Notes"
-                              : "Buy Single Tracks & Edit Notes"}
+                            Read Tracklist &amp; Edit Liner Notes
                           </button>
-
-                          {!activeAlbum.isFullAlbum && activeCanonicalOffer && activeAlbumDiscount && (
-                            <button
-                              type="button"
-                              disabled={
-                                isFocusLocked ||
-                                isLoadingCanonical ||
-                                profileCoins < activeAlbumDiscount.finalPrice ||
-                                isPurchasingAlbumId === activeCanonicalOffer.offerId
-                              }
-                              onClick={() => void onPurchaseAlbum(activeCanonicalOffer)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 whitespace-nowrap transition-colors"
-                            >
-                              <Coins className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                {isPurchasingAlbumId === activeCanonicalOffer.offerId
-                                  ? "Unlocking Album…"
-                                  : isLoadingCanonical
-                                    ? "Loading album…"
-                                    : profileCoins >= activeAlbumDiscount.finalPrice
-                                      ? `Complete Album · ${activeAlbumDiscount.finalPrice}c (was ${activeAlbumDiscount.basePrice}c)`
-                                      : `Complete Album · Need ${activeAlbumDiscount.finalPrice - profileCoins}c`}
-                              </span>
-                            </button>
-                          )}
                         </div>
                       </div>
                     </div>
 
-                    {/* 5-Tier Discogs Pressing Progression */}
+                    {/* Verified Discogs & Vault Pressing Progression */}
                     {activeFiveTier && (
                       <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
-                              Discogs Vinyl Pressing Progression
+                              Discogs &amp; Vault Pressing Progression
                             </h3>
                             <p className="text-[11px] text-[var(--ps-muted)]">
-                              Black → Color → Translucent → Splatter → Liquid · Full album unlocks all pressings
+                              Only pressings verified on Discogs, MusicBrainz, Bad World &amp; Blood Records are shown
                             </p>
                           </div>
                           <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
-                            {activeUnlockedTiers.length} / {PRESSING_TIER_ORDER.length} unlocked
+                            {activeUnlockedTiers.filter((t) => activeAvailableTiers.includes(t)).length} / {activeAvailableTiers.length} unlocked
                           </span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
                           {PRESSING_TIER_ORDER.map((tier) => {
                             const meta = PRESSING_TIER_META[tier];
-                            const variant = activeFiveTier.byTier[tier][0];
-                            const isUnlocked = activeUnlockedTiers.includes(tier);
-                            const isNext = activeNextLockedTier === tier;
+                            const tierVariants = activeFiveTier.byTier[tier];
+                            const variant = tierVariants[0];
+                            const hasRealVariant = Boolean(variant);
+                            const isUnlocked = hasRealVariant && activeUnlockedTiers.includes(tier);
                             const activeTier = classifyPressingTier(activeAlbum.pressing);
-                            const isEquipped = activeTier === tier;
+                            const isEquipped = hasRealVariant && activeTier === tier;
                             const spec = variant
                               ? pressingVariantToSpec(variant)
                               : activeAlbum.pressing;
-                            const busy = isUnlockingPressingId === `${activeAlbum.id}:${tier}`;
-                            const canAfford = profileCoins >= meta.price;
 
                             return (
                               <div
                                 key={tier}
                                 className={`rounded-xl p-2.5 flex flex-col justify-between gap-2 border transition-colors ${
-                                  isEquipped
-                                    ? "border-[var(--ps-accent)] bg-[var(--ps-accent)]/10"
-                                    : isUnlocked
-                                      ? "border-[var(--ps-border)] bg-white/40 dark:bg-white/5"
-                                      : "border-dashed border-[var(--ps-border)] opacity-85"
+                                  !hasRealVariant
+                                    ? "border-dashed border-[var(--ps-border)] opacity-55"
+                                    : isEquipped
+                                      ? "border-[var(--ps-accent)] bg-[var(--ps-accent)]/10"
+                                      : isUnlocked
+                                        ? "border-[var(--ps-border)] bg-white/40 dark:bg-white/5"
+                                        : "border-dashed border-[var(--ps-border)] opacity-85"
                                 }`}
                               >
                                 <div className="space-y-1">
@@ -926,25 +851,36 @@ export default function RecordShelfView({
                                       aria-hidden="true"
                                       className="w-3.5 h-3.5 rounded-full border border-white/70 shadow-xs shrink-0"
                                       style={{
-                                        background:
-                                          tier === "liquid"
+                                        background: !hasRealVariant
+                                          ? "transparent"
+                                          : tier === "liquid"
                                             ? `radial-gradient(circle, #fff 0%, ${variant?.secondaryHex || "#38BDF8"} 85%)`
                                             : variant?.primaryHex || "#16121F",
                                       }}
                                     />
                                     <span className="text-[10px] font-mono tabular-nums text-[var(--ps-muted)]">
-                                      {isUnlocked ? "Open" : `${meta.price}c`}
+                                      {!hasRealVariant
+                                        ? "None"
+                                        : isUnlocked
+                                          ? "Open"
+                                          : "Locked"}
                                     </span>
                                   </div>
                                   <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
                                     {meta.shortLabel}
                                   </p>
                                   <p className="text-[10px] text-[var(--ps-muted)] line-clamp-2 leading-snug">
-                                    {variant?.label || meta.description}
+                                    {hasRealVariant
+                                      ? variant.label
+                                      : "No verified pressing"}
                                   </p>
                                 </div>
 
-                                {isUnlocked ? (
+                                {!hasRealVariant ? (
+                                  <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)]">
+                                    Not pressed
+                                  </span>
+                                ) : isUnlocked ? (
                                   <button
                                     type="button"
                                     disabled={isEquipped}
@@ -960,27 +896,70 @@ export default function RecordShelfView({
                                   >
                                     {isEquipped ? "Playing" : "Equip"}
                                   </button>
-                                ) : isNext ? (
-                                  <button
-                                    type="button"
-                                    disabled={isFocusLocked || !canAfford || busy}
-                                    onClick={() =>
-                                      void onUnlockPressingTier(activeAlbum, tier, spec)
-                                    }
-                                    className="w-full py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-45 transition-colors"
-                                  >
-                                    {busy ? "…" : `Unlock · ${meta.price}c`}
-                                  </button>
                                 ) : (
                                   <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)] inline-flex items-center justify-center gap-1">
                                     <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                    <span>Locked</span>
+                                    <span>In Store</span>
                                   </span>
                                 )}
                               </div>
                             );
                           })}
                         </div>
+
+                        {activeFiveTier.all.length > 1 && (
+                          <div className="pt-2 border-t border-[var(--ps-border)] space-y-1.5">
+                            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                              Verified editions ({activeFiveTier.all.length})
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeFiveTier.all.map((v) => {
+                                const vTier = classifyPressingTier(v);
+                                const vUnlocked = activeUnlockedTiers.includes(vTier);
+                                const vSelected =
+                                  activeAlbum.pressing.editionLabel.toLowerCase() ===
+                                    v.label.toLowerCase() &&
+                                  activeAlbum.pressing.pressingType === v.pressingType;
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    disabled={!vUnlocked}
+                                    onClick={() => {
+                                      vinylSfx.playSoftSwitch();
+                                      onSelectAlbumPressing(
+                                        activeAlbum,
+                                        pressingVariantToSpec(v),
+                                      );
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                                      vSelected
+                                        ? "border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-semibold"
+                                        : vUnlocked
+                                          ? "border-[var(--ps-border)] liquid-glass-control text-[var(--ps-ink)]"
+                                          : "border-dashed border-[var(--ps-border)] text-[var(--ps-muted)] opacity-55"
+                                    }`}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-2.5 h-2.5 rounded-full border border-white/70 shrink-0"
+                                      style={{
+                                        background:
+                                          v.pressingType === "liquid"
+                                            ? `radial-gradient(circle, #fff 0%, ${v.secondaryHex || "#38BDF8"} 85%)`
+                                            : v.primaryHex || "#16121F",
+                                      }}
+                                    />
+                                    <span className="truncate max-w-[200px]">{v.label}</span>
+                                    {v.vaultTag && (
+                                      <span className="text-[10px] opacity-75">· {v.vaultTag}</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1007,7 +986,6 @@ export default function RecordShelfView({
                           const isPlayingThis = previewPlayingTrackId === track.id;
                           const owned =
                             activeAlbum.isFullAlbum || isTrackOwnedInAlbum(activeAlbum, track);
-                          const buyingTrack = isPurchasingTrackId === track.id;
                           return (
                             <li
                               key={track.id}
@@ -1055,22 +1033,10 @@ export default function RecordShelfView({
                                     <span>Owned</span>
                                   </span>
                                 ) : (
-                                  activeCanonicalOffer && (
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        isFocusLocked ||
-                                        profileCoins < SINGLE_TRACK_PRICE ||
-                                        buyingTrack
-                                      }
-                                      onClick={() =>
-                                        void onPurchaseSingleTrack(activeCanonicalOffer, track)
-                                      }
-                                      className="px-2.5 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold font-mono tabular-nums disabled:opacity-40 whitespace-nowrap"
-                                    >
-                                      {buyingTrack ? "…" : `Buy · ${SINGLE_TRACK_PRICE}c`}
-                                    </button>
-                                  )
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
+                                    <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <span>In Store</span>
+                                  </span>
                                 )}
                               </div>
                             </li>

@@ -43,7 +43,7 @@ export const SHOP_CATEGORY_LABELS: Array<{
   {
     id: "ai",
     label: "AI Radio & Discovery",
-    description: "Co-host commentary, smart crate curation, and Auto-DJ",
+    description: "Smart crate curation and extra radio host voices",
   },
 ];
 
@@ -120,35 +120,17 @@ export const STUDENT_SHOP_CATALOG: ShopItem[] = [
     price: 90,
     previewSwatches: ["#F59E0B", "#0D9488"],
   },
-  {
-    id: "ai-orb",
-    category: "ai",
-    title: "Crate Orb AI Curator",
-    description: "Unlock the interactive Crate Orb to build custom study playlists from 3 favorite tracks.",
-    price: 110,
-    previewSwatches: ["#CFC4FE", "#A998FA"],
-  },
-  {
-    id: "ai-autodj",
-    category: "ai",
-    title: "Endless Auto-DJ",
-    description: "Automatically queue matching study tracks so your music never stops mid-session.",
-    price: 120,
-    previewSwatches: ["#78B7FA", "#A3E499"],
-  },
-  {
-    id: "ai-banter",
-    category: "ai",
-    title: "AI Co-Host Banter",
-    description: "Unlock live AI radio host commentary breaks between songs and host customization.",
-    price: 140,
-    previewSwatches: ["#FFD482", "#FBC2F9"],
-  },
 ];
 
 export const VALID_SHOP_ITEM_IDS = new Set<ShopItemId>(
   STUDENT_SHOP_CATALOG.map((item) => item.id),
 );
+
+const LEGACY_FREE_ITEM_IDS = new Set<ShopItemId>([
+  "ai-banter",
+  "ai-autodj",
+  "ai-orb",
+]);
 
 export function clampStudyMinutes(raw: number): number {
   if (!Number.isFinite(raw)) return 25;
@@ -170,7 +152,8 @@ export function sanitizeUnlockedItems(raw: unknown): ShopItemId[] {
   for (const item of raw) {
     if (
       typeof item === "string" &&
-      VALID_SHOP_ITEM_IDS.has(item as ShopItemId) &&
+      (VALID_SHOP_ITEM_IDS.has(item as ShopItemId) ||
+        LEGACY_FREE_ITEM_IDS.has(item as ShopItemId)) &&
       !seen.has(item as ShopItemId)
     ) {
       seen.add(item as ShopItemId);
@@ -185,6 +168,7 @@ export function isFeatureUnlocked(
   unlockedItems: readonly ShopItemId[],
   itemId: ShopItemId,
 ): boolean {
+  if (LEGACY_FREE_ITEM_IDS.has(itemId)) return true;
   return unlockedItems.includes(itemId);
 }
 

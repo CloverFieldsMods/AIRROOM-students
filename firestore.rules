@@ -326,6 +326,11 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['hasPickedStarterPlaylist', 'updatedAt'])
             && incoming().hasPickedStarterPlaylist == true
           )
+          // Action 7: Redeem promo coin grant (+1000 coins)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
+            && incoming().coins == existing().coins + 1000
+          )
         );
 
       allow delete: if false;

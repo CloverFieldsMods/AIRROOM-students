@@ -779,31 +779,6 @@ export default function StudioCustomizerModal({
 
               {activeTab === "talk" && (
                 <div className="space-y-4">
-                  {unlockedItems && !isFeatureUnlocked(unlockedItems, "ai-banter") && (
-                    <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div className="text-xs text-[var(--ps-ink)]">
-                        <p className="font-semibold flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                          <span>AI Co-Host Banter is locked</span>
-                        </p>
-                        <p className="text-[var(--ps-muted)] mt-0.5">
-                          Unlock AI Co-Host Banter in the Record Store (Studio Cosmetics tab) to hear live radio commentary breaks.
-                        </p>
-                      </div>
-                      {onOpenShop && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onOpenShop();
-                          }}
-                          className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
-                        >
-                          Open Record Store
-                        </button>
-                      )}
-                    </div>
-                  )}
                   <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl liquid-glass-subtle">
                     <div>
                       <p className="text-xs font-semibold text-[var(--ps-ink)]">

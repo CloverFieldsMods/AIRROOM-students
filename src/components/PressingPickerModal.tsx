@@ -31,6 +31,7 @@ interface PressingPickerModalProps {
   profileCoins?: number;
   isUnlockingTier?: boolean;
   isFocusLocked?: boolean;
+  lockedAlbumTitle?: string | null;
   onClose: () => void;
   onSelectVariant: (variant: PressingVariant) => void;
   onResetAuto: () => void;
@@ -38,6 +39,7 @@ interface PressingPickerModalProps {
     album: CollectedAlbum,
     tier: VinylPressingTier,
     variant: PressingVariant,
+    availableTiers?: readonly VinylPressingTier[],
   ) => Promise<void> | void;
   onOpenStoreForAlbum?: () => void;
 }
@@ -66,6 +68,7 @@ export default function PressingPickerModal({
   profileCoins = 0,
   isUnlockingTier = false,
   isFocusLocked = false,
+  lockedAlbumTitle = null,
   onClose,
   onSelectVariant,
   onResetAuto,
@@ -98,15 +101,6 @@ export default function PressingPickerModal({
     return ["black"];
   }, [isFullAlbum, unlockedTiers]);
 
-  const unlockedSet = useMemo(
-    () => new Set<VinylPressingTier>(effectiveUnlockedTiers),
-    [effectiveUnlockedTiers],
-  );
-  const nextLockedTier = useMemo(
-    () => (isFullAlbum ? null : getNextLockedPressingTier(effectiveUnlockedTiers)),
-    [isFullAlbum, effectiveUnlockedTiers],
-  );
-
   const variants = useMemo<PressingVariant[]>(() => {
     if (allVariantsOverride && allVariantsOverride.length > 0) {
       return allVariantsOverride;
@@ -133,6 +127,25 @@ export default function PressingPickerModal({
     }
     return [];
   }, [allVariantsOverride, discInfo]);
+
+  const availableTiers = useMemo<VinylPressingTier[]>(() => {
+    const present = PRESSING_TIER_ORDER.filter((t) =>
+      variants.some((v) => classifyPressingTier(v) === t),
+    );
+    return present.length > 0 ? present : ["black"];
+  }, [variants]);
+
+  const unlockedSet = useMemo(
+    () => new Set<VinylPressingTier>(effectiveUnlockedTiers),
+    [effectiveUnlockedTiers],
+  );
+  const nextLockedTier = useMemo(
+    () =>
+      isFullAlbum
+        ? null
+        : getNextLockedPressingTier(effectiveUnlockedTiers, availableTiers),
+    [isFullAlbum, effectiveUnlockedTiers, availableTiers],
+  );
 
   const filtered = useMemo(() => {
     return variants.filter((v) => {
@@ -229,7 +242,7 @@ export default function PressingPickerModal({
             <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ps-muted)]">
                 {isFullAlbum ? (
-                  "Full album owned — all 5 Discogs tiers unlocked & playable."
+                  "Full album owned — all verified Discogs & vault pressings unlocked & playable."
                 ) : (
                   <>
                     Order: Black → Color (10c) → Translucent (15c) → Splatter (20c) → Liquid (25c)
@@ -302,8 +315,10 @@ export default function PressingPickerModal({
                     const tierMeta = PRESSING_TIER_META[tier];
                     const isUnlocked = unlockedSet.has(tier);
                     const isNextLocked = nextLockedTier === tier;
-                    const prevTierIdx = Math.max(0, PRESSING_TIER_ORDER.indexOf(tier) - 1);
-                    const prevTierLabel = PRESSING_TIER_META[PRESSING_TIER_ORDER[prevTierIdx]].shortLabel;
+                    const tierPos = availableTiers.indexOf(tier);
+                    const prevTierIdx = Math.max(0, tierPos - 1);
+                    const prevTierLabel =
+                      PRESSING_TIER_META[availableTiers[prevTierIdx] ?? "black"].shortLabel;
                     const canUnlockNow =
                       Boolean(matchedAlbum && onUnlockTier && isNextLocked) &&
                       !isFocusLocked &&
@@ -435,7 +450,9 @@ export default function PressingPickerModal({
                               <button
                                 type="button"
                                 disabled={!canUnlockNow}
-                                onClick={() => void onUnlockTier(matchedAlbum, tier, variant)}
+                                onClick={() =>
+                                  void onUnlockTier(matchedAlbum, tier, variant, availableTiers)
+                                }
                                 className="px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold font-mono tabular-nums disabled:opacity-45 whitespace-nowrap"
                               >
                                 {isUnlockingTier
@@ -448,7 +465,11 @@ export default function PressingPickerModal({
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--ps-muted)] whitespace-nowrap">
                                 <Lock className="w-3 h-3" aria-hidden="true" />
                                 <span>
-                                  {matchedAlbum ? `Unlock ${prevTierLabel} first` : "Collect album"}
+                                  {lockedAlbumTitle
+                                    ? `Finish "${lockedAlbumTitle}" first`
+                                    : matchedAlbum
+                                      ? `Unlock ${prevTierLabel} first`
+                                      : "Collect album"}
                                 </span>
                               </span>
                             )}

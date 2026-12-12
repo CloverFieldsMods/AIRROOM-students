@@ -85,8 +85,10 @@ import {
   classifyPressingTier,
   findMatchingCollectedAlbum,
   getLocalDateKey,
+  getLockedInProgressAlbum,
   getNextLockedPressingTier,
   groupTracksIntoStarterAlbums,
+  isSameAlbumIdentity,
   isTrackOwnedInAlbum,
   loadCachedDailyStore,
   loadGuestCollectedAlbums,
@@ -108,6 +110,7 @@ import {
   fetchCloudCollectedAlbums,
   fetchCloudSavedStations,
   fetchCloudStudySessions,
+  grantCloudPromoCoins,
   loadGuestStudentProfile,
   loadGuestStudySessions,
   markCloudStarterPlaylistPicked,
@@ -172,6 +175,7 @@ import showcaseCassetteDeckImg from "../assets/images/showcase_cassette_deck_179
 import showcaseVinylBoothImg from "../assets/images/showcase_vinyl_booth_1796914408123.jpg";
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
+import ChooseTracksView from "./ChooseTracksView";
 import CrateFlipbook from "./CrateFlipbook";
 import CrateOrbAssistant from "./CrateOrbAssistant";
 import FullscreenShowcaseModal from "./FullscreenShowcaseModal";
@@ -620,11 +624,7 @@ export default function PopStudio() {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [phase, setPhase] = useState<PlaybackPhase>("idle");
   const [isPlaying, setIsPlaying] = useState(false);
-  const [banterMode, setBanterMode] = useState<BanterMode>(() =>
-    isFeatureUnlocked(loadGuestStudentProfile().unlockedItems, "ai-banter")
-      ? "every"
-      : "chill",
-  );
+  const [banterMode, setBanterMode] = useState<BanterMode>("every");
   const [fadeEnabled, setFadeEnabled] = useState(true);
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [fadeStage, setFadeStage] = useState<"in" | "out" | null>(null);
@@ -702,7 +702,7 @@ export default function PopStudio() {
   const [duration, setDuration] = useState(0);
   const [isBuildingPlaylist, setIsBuildingPlaylist] = useState(false);
   const [studioView, setStudioView] = useState<
-    "input" | "arrange" | "booth" | "shelf" | "shop"
+    "input" | "arrange" | "choose" | "booth" | "shelf" | "shop"
   >("input");
   const [crateSourceTab, setCrateSourceTab] = useState<
     "tracklist" | "local" | "curated"
@@ -861,9 +861,9 @@ export default function PopStudio() {
   const savedStationsRef = useRef<SavedStation[]>(savedStations);
 
   const unlockedItems = studentProfile.unlockedItems;
-  const banterUnlocked = isFeatureUnlocked(unlockedItems, "ai-banter");
-  const orbUnlocked = isFeatureUnlocked(unlockedItems, "ai-orb");
-  const autoDjUnlocked = isFeatureUnlocked(unlockedItems, "ai-autodj");
+  const banterUnlocked = true;
+  const orbUnlocked = true;
+  const autoDjUnlocked = true;
 
   const effectiveShowName = studioSettings.stationName.trim() || showName;
 
@@ -877,11 +877,11 @@ export default function PopStudio() {
   activeYoutubeIdRef.current = activeYoutubeId;
   breakKindRef.current = breakKind;
   showNameRef.current = effectiveShowName;
-  modeRef.current = banterUnlocked ? banterMode : "chill";
+  modeRef.current = banterMode;
   isPlayingRef.current = isPlaying;
   fadeEnabledRef.current = fadeEnabled;
   sfxEnabledRef.current = sfxEnabled;
-  autoDjEnabledRef.current = autoDjUnlocked && autoDjEnabled;
+  autoDjEnabledRef.current = autoDjEnabled;
   loopEnabledRef.current = loopEnabled;
   isMutedRef.current = isMuted;
   isRecordingMixRef.current = isRecordingMix;
@@ -1203,7 +1203,7 @@ export default function PopStudio() {
         setTurns([]);
         setStudioSettings(cleanDefault);
         studioSettingsRef.current = cleanDefault;
-        setBanterMode("chill");
+        setBanterMode("every");
         setAutoDjEnabled(false);
         setIsLoadingCollectedAlbums(false);
         setStudioView("input");
@@ -1213,13 +1213,13 @@ export default function PopStudio() {
       void (async () => {
         setIsLoadingCollectedAlbums(true);
         try {
-          const [initial, sessions, cloudStations, cloudAlbums] =
-            await Promise.all([
-              ensureCloudStudentProfile(user),
-              fetchCloudStudySessions(user.uid).catch(() => []),
-              fetchCloudSavedStations(user.uid).catch(() => []),
-              fetchCloudCollectedAlbums(user.uid).catch(() => []),
-            ]);
+          const initial = await ensureCloudStudentProfile(user);
+          if (myToken !== activeSessionToken) return;
+          const [sessions, cloudStations, cloudAlbums] = await Promise.all([
+            fetchCloudStudySessions(user.uid).catch(() => []),
+            fetchCloudSavedStations(user.uid).catch(() => []),
+            fetchCloudCollectedAlbums(user.uid).catch(() => []),
+          ]);
           if (myToken !== activeSessionToken) return;
 
           const inferredPicked =
@@ -1245,12 +1245,6 @@ export default function PopStudio() {
           setStudioSettings(cleanCloudSettings);
           studioSettingsRef.current = cleanCloudSettings;
           saveStudioSettings(cleanCloudSettings);
-          if (!isFeatureUnlocked(resolvedProfile.unlockedItems, "ai-banter")) {
-            setBanterMode("chill");
-          }
-          if (!isFeatureUnlocked(resolvedProfile.unlockedItems, "ai-autodj")) {
-            setAutoDjEnabled(false);
-          }
 
           setStudySessions(sessions);
           const boundedStations = cloudStations.slice(
@@ -1330,12 +1324,6 @@ export default function PopStudio() {
             setStudioSettings(nextClean);
             studioSettingsRef.current = nextClean;
             saveStudioSettings(nextClean);
-            if (!isFeatureUnlocked(cloudProfile.unlockedItems, "ai-banter")) {
-              setBanterMode("chill");
-            }
-            if (!isFeatureUnlocked(cloudProfile.unlockedItems, "ai-autodj")) {
-              setAutoDjEnabled(false);
-            }
           });
         } catch (err) {
           setShopError(
@@ -4913,7 +4901,7 @@ export default function PopStudio() {
       setTtsNotice(null);
       setNotice(null);
       recordTasteSignals(orbTracks);
-      setStudioView("arrange");
+      setStudioView(hasPickedStarterPlaylistRef.current ? "booth" : "arrange");
       vinylSfx.playCrateShuffle();
     },
     [
@@ -5278,10 +5266,6 @@ export default function PopStudio() {
 
   const toggleAutoDj = useCallback(() => {
     if (isFocusLockedRef.current) return;
-    if (!isFeatureUnlocked(unlockedItemsRef.current, "ai-autodj")) {
-      setStudioView("shop");
-      return;
-    }
     vinylSfx.playSoftSwitch();
     setAutoDjEnabled((prev) => {
       const next = !prev;
@@ -5920,6 +5904,56 @@ export default function PopStudio() {
     void loadDailyRecordStore(false);
   }, [loadDailyRecordStore]);
 
+  const handleRedeemStoreCode = useCallback(
+    async (
+      rawCode: string,
+    ): Promise<{ ok: boolean; coinsAdded?: number; message: string }> => {
+      const code = rawCode.trim();
+      if (code !== "DBti-3530") {
+        return { ok: false, message: "Invalid code." };
+      }
+      const reward = 1000;
+      if (studentProfile.coins + reward > 1000000) {
+        return {
+          ok: false,
+          message: "Coin balance limit reached.",
+        };
+      }
+
+      setShopError(null);
+      try {
+        const activeUser = authUserRef.current;
+        if (activeUser) {
+          await grantCloudPromoCoins(activeUser.uid, reward);
+          setStudentProfile((prev) => ({
+            ...prev,
+            coins: Math.min(1000000, prev.coins + reward),
+          }));
+        } else {
+          const updatedGuest: StudentProfile = {
+            ...studentProfile,
+            coins: Math.min(1000000, studentProfile.coins + reward),
+          };
+          setStudentProfile(updatedGuest);
+          saveGuestStudentProfile(updatedGuest);
+        }
+
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        const message = "Code DBti-3530 applied · +1,000 coins added!";
+        setNotice(message);
+        return { ok: true, coinsAdded: reward, message };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not redeem coin code.";
+        setShopError(msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [studentProfile],
+  );
+
   const handleOpenShelf = useCallback(() => {
     if (isFocusLockedRef.current) {
       setNotice("Record Shelf switching unlocks after your active study timer finishes.");
@@ -5934,9 +5968,31 @@ export default function PopStudio() {
     setStudioView("shelf");
   }, []);
 
+  const handleOpenChooseTracks = useCallback(() => {
+    if (isFocusLockedRef.current) {
+      setStudioView("booth");
+      setNotice("Choose Tracks unlocks after your active study timer finishes.");
+      return;
+    }
+    vinylSfx.playSoftSwitch();
+    setShopError(null);
+    setIsCustomizerOpen(false);
+    setIsHostModalOpen(false);
+    setIsStationsModalOpen(false);
+    setIsPressingPickerOpen(false);
+    setStudioView("choose");
+  }, []);
+
   const handlePurchaseAlbum = useCallback(
     async (offer: RecordStoreOffer): Promise<boolean> => {
       if (isFocusLockedRef.current) return false;
+      const lockedAlbum = getLockedInProgressAlbum(collectedAlbumsRef.current);
+      if (lockedAlbum && !isSameAlbumIdentity(offer, lockedAlbum)) {
+        const lockMsg = `Finish completing "${lockedAlbum.title}" before buying from another album.`;
+        setShopError(lockMsg);
+        setNotice(lockMsg);
+        return false;
+      }
       const initialDiscount = calculateAlbumDiscount(offer, collectedAlbumsRef.current);
       if (initialDiscount.isOwnedFull) {
         setNotice(`"${offer.title}" is already complete on your Record Shelf.`);
@@ -5945,6 +6001,7 @@ export default function PopStudio() {
       const todayKey = getLocalDateKey();
       if (
         offer.isWildcardSlot &&
+        !initialDiscount.matchedAlbum &&
         studentProfile.dailyStoreState?.wildcardUsedDate === todayKey
       ) {
         setShopError("Today's Wildcard album choice has already been claimed.");
@@ -5957,7 +6014,9 @@ export default function PopStudio() {
         let readyOffer = offer;
         if (readyOffer.tracks.length === 0) {
           const full = await fetchAlbumEditionSmart({
-            collectionId: readyOffer.collectionId,
+            collectionId: readyOffer.collectionId.startsWith("starter-")
+              ? undefined
+              : readyOffer.collectionId,
             title: readyOffer.title,
             artist: readyOffer.artist,
             isWildcard: Boolean(readyOffer.isWildcardSlot),
@@ -5975,14 +6034,42 @@ export default function PopStudio() {
           collectedAlbumsRef.current,
         );
         const price = finalDiscount.finalPrice;
+        const safeCid = readyOffer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
         const existingPartial =
-          finalDiscount.matchedAlbum && !finalDiscount.matchedAlbum.isFullAlbum
+          (finalDiscount.matchedAlbum && !finalDiscount.matchedAlbum.isFullAlbum
             ? finalDiscount.matchedAlbum
-            : null;
+            : null) ??
+          collectedAlbumsRef.current.find(
+            (a) => !a.isFullAlbum && Boolean(safeCid) && a.id === `album-${safeCid}`,
+          ) ??
+          null;
+
+        const baseTracks = sanitizePortableTracks(readyOffer.tracks);
+        if (existingPartial && existingPartial.tracks.length > 0) {
+          const seenIds = new Set(baseTracks.map((t) => t.id));
+          const seenTitles = new Set(
+            baseTracks.map((t) => t.title.toLowerCase().trim()),
+          );
+          for (const prevTrack of existingPartial.tracks) {
+            if (baseTracks.length >= 50) break;
+            const tKey = prevTrack.title.toLowerCase().trim();
+            if (seenIds.has(prevTrack.id) || (tKey && seenTitles.has(tKey))) {
+              continue;
+            }
+            seenIds.add(prevTrack.id);
+            if (tKey) seenTitles.add(tKey);
+            baseTracks.push(prevTrack);
+          }
+        }
+        const mergedOffer: RecordStoreOffer = {
+          ...readyOffer,
+          tracks: baseTracks,
+          trackCount: baseTracks.length,
+        };
 
         if (studentProfile.coins < price) {
           setShopError(
-            `Need ${price - studentProfile.coins} more coins to collect ${readyOffer.title}.`,
+            `Need ${price - studentProfile.coins} more coins to collect ${mergedOffer.title}.`,
           );
           return false;
         }
@@ -5994,7 +6081,7 @@ export default function PopStudio() {
           const { updatedProfile, collectedAlbum } = await purchaseCloudAlbum(
             activeUser.uid,
             studentProfile,
-            { ...readyOffer, price },
+            { ...mergedOffer, price },
             collectedAlbumsRef.current.length,
             pinnedCount,
             existingPartial,
@@ -6006,11 +6093,11 @@ export default function PopStudio() {
               : [...prev, collectedAlbum],
           );
         } else {
-          const cleanTracks = sanitizePortableTracks(readyOffer.tracks);
+          const cleanTracks = baseTracks;
           const nextAlbum: CollectedAlbum = {
             id:
               existingPartial?.id ??
-              `album-${readyOffer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "") || Date.now()}`,
+              `album-${safeCid || Date.now()}`,
             uid: "guest",
             collectionId: readyOffer.collectionId,
             title: readyOffer.title,
@@ -6077,8 +6164,8 @@ export default function PopStudio() {
         }
         setNotice(
           existingPartial
-            ? `Completed "${readyOffer.title}" — all 5 Discogs pressing tiers unlocked!`
-            : `Added "${readyOffer.title}" with all 5 pressing tiers to your Record Shelf!`,
+            ? `Completed "${mergedOffer.title}" — all verified Discogs pressings unlocked!`
+            : `Added "${mergedOffer.title}" with its verified pressings to your Record Shelf!`,
         );
         return true;
       } catch (err) {
@@ -6098,6 +6185,13 @@ export default function PopStudio() {
   const handlePurchaseSingleTrack = useCallback(
     async (offer: RecordStoreOffer, track: Track): Promise<boolean> => {
       if (isFocusLockedRef.current) return false;
+      const lockedAlbum = getLockedInProgressAlbum(collectedAlbumsRef.current);
+      if (lockedAlbum && !isSameAlbumIdentity(offer, lockedAlbum)) {
+        const lockMsg = `Finish completing "${lockedAlbum.title}" before buying tracks from another album.`;
+        setShopError(lockMsg);
+        setNotice(lockMsg);
+        return false;
+      }
       const matchedAlbum = findMatchingCollectedAlbum(collectedAlbumsRef.current, {
         collectionId: offer.collectionId,
         artist: offer.artist,
@@ -6313,8 +6407,16 @@ export default function PopStudio() {
       album: CollectedAlbum,
       tier: VinylPressingTier,
       pressingSpec: AlbumPressingSpec,
+      availableTiers: readonly VinylPressingTier[] = PRESSING_TIER_ORDER,
     ): Promise<boolean> => {
       if (isFocusLockedRef.current) return false;
+      const lockedAlbum = getLockedInProgressAlbum(collectedAlbumsRef.current);
+      if (lockedAlbum && !isSameAlbumIdentity(album, lockedAlbum)) {
+        const lockMsg = `Finish completing "${lockedAlbum.title}" before unlocking pressings for another album.`;
+        setShopError(lockMsg);
+        setNotice(lockMsg);
+        return false;
+      }
       const unlocked = album.isFullAlbum
         ? [...PRESSING_TIER_ORDER]
         : sortUnlockedPressingTiers(album.unlockedPressingTiers);
@@ -6323,7 +6425,7 @@ export default function PopStudio() {
         return true;
       }
 
-      const expectedNext = getNextLockedPressingTier(unlocked);
+      const expectedNext = getNextLockedPressingTier(unlocked, availableTiers);
       if (expectedNext !== tier) {
         const neededLabel = expectedNext
           ? PRESSING_TIER_META[expectedNext].label
@@ -6665,6 +6767,66 @@ export default function PopStudio() {
     ],
   );
 
+  const handleLoadSelectedTracksInBooth = useCallback(
+    (selectedTracks: Track[], label: string) => {
+      if (isFocusLockedRef.current || selectedTracks.length === 0) return;
+      const playableTracks = sanitizePortableTracks(selectedTracks);
+      if (playableTracks.length === 0) return;
+      vinylSfx.playCrateShuffle();
+
+      intendedPlayingRef.current = false;
+      clearPlaybackRecoveryTimers();
+      cancelSkipFade();
+      cancelCommentaryPause();
+      cancelPrefetchTimer();
+      cancelBrowserSpeech();
+      ytMonitorRef.current?.stop();
+      activeTrackEngineRef.current = "audio";
+      setActiveTrackEngine("audio");
+      setActiveYoutubeId(null);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute("src");
+      }
+      revokeAllObjectUrls();
+      clearRecordedMix();
+      breakCacheRef.current.clear();
+      breakRoundNonceRef.current += 1;
+      broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      playedTrackHistoryRef.current = [];
+      sessionIdRef.current += 1;
+
+      originalTracksRef.current = playableTracks;
+      setTracks(playableTracks);
+      tracksRef.current = playableTracks;
+      setShowName(label.slice(0, 64));
+      setCurrentIndex(0);
+      indexRef.current = 0;
+      setPhase("idle");
+      phaseRef.current = "idle";
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+      setCurrentTime(0);
+      setDuration(0);
+      setTurns([]);
+      setShowCompleted(false);
+      setCrateNote(`${playableTracks.length} selected tracks loaded for Study Booth`);
+      recordTasteSignals(playableTracks);
+      setStudioView("booth");
+      setNotice(`Loaded ${playableTracks.length} tracks into the Study Booth.`);
+    },
+    [
+      cancelBrowserSpeech,
+      cancelCommentaryPause,
+      cancelPrefetchTimer,
+      cancelSkipFade,
+      clearPlaybackRecoveryTimers,
+      clearRecordedMix,
+      recordTasteSignals,
+      revokeAllObjectUrls,
+    ],
+  );
+
   const handlePurchaseShopItem = useCallback(
     async (item: ShopItem) => {
       if (isFocusLockedRef.current) return;
@@ -6740,13 +6902,7 @@ export default function PopStudio() {
         return;
       }
       if (item.id === "ai-orb") {
-        if (hasPickedStarterPlaylistRef.current) {
-          setNotice(
-            "Pick Music was a one-time onboarding step — explore your Record Shelf & Record Store.",
-          );
-          return;
-        }
-        setStudioView("input");
+        handleOpenChooseTracks();
         return;
       }
       if (item.id === "ai-voices") {
@@ -8568,48 +8724,52 @@ export default function PopStudio() {
                 Pick Music
               </button>
             )}
-            {tracks.length > 0 && (
-              <>
-                {!hasPickedStarterPlaylist && (
-                  <button
-                    type="button"
-                    disabled={isFocusLocked}
-                    onClick={() => {
-                      if (isFocusLocked) return;
-                      if (studioView === "booth") {
-                        handleReturnToCrate();
-                      } else {
-                        vinylSfx.playSoftSwitch();
-                        setNotice(null);
-                        setStudioView("arrange");
-                      }
-                    }}
-                    className={
-                      studioView === "arrange"
-                        ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                        : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-                    }
-                  >
-                    Arrange
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (studioView !== "booth") {
-                      void handleLaunchRadioFromCrate();
-                    }
-                  }}
-                  className={
-                    studioView === "booth"
-                      ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                      : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            {tracks.length > 0 && !hasPickedStarterPlaylist && (
+              <button
+                type="button"
+                disabled={isFocusLocked}
+                onClick={() => {
+                  if (isFocusLocked) return;
+                  if (studioView === "booth") {
+                    handleReturnToCrate();
+                  } else {
+                    vinylSfx.playSoftSwitch();
+                    setNotice(null);
+                    setStudioView("arrange");
                   }
-                >
-                  Study Booth
-                </button>
-              </>
+                }}
+                className={
+                  studioView === "arrange"
+                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                }
+              >
+                Arrange
+              </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                if (isFocusLocked) {
+                  setStudioView("booth");
+                  return;
+                }
+                if (studioView === "choose") {
+                  if (tracks.length > 0) {
+                    void handleLaunchRadioFromCrate();
+                  }
+                  return;
+                }
+                handleOpenChooseTracks();
+              }}
+              className={
+                studioView === "booth" || studioView === "choose"
+                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              }
+            >
+              Study Booth
+            </button>
             <button
               type="button"
               disabled={isFocusLocked}
@@ -8746,7 +8906,10 @@ export default function PopStudio() {
         className={`${
           studioView === "booth" && isFullscreenShowcase ? "hidden " : ""
         }${
-          studioView === "input" || studioView === "shop" || studioView === "shelf"
+          studioView === "input" ||
+          studioView === "choose" ||
+          studioView === "shop" ||
+          studioView === "shelf"
             ? "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-10"
             : "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 pb-24"
         }`}
@@ -8779,20 +8942,13 @@ export default function PopStudio() {
           {studioView === "shelf" ? (
             <RecordShelfView
               albums={collectedAlbums}
-              profileCoins={studentProfile.coins}
               isFocusLocked={isFocusLocked}
               isLoadingAlbums={isLoadingCollectedAlbums}
-              isPurchasingTrackId={isPurchasingTrackId}
-              isPurchasingAlbumId={isPurchasingAlbumId}
-              isUnlockingPressingId={isUnlockingPressingId}
               prefersReducedMotion={prefersReducedMotion}
               onTogglePin={handleTogglePinAlbum}
               onReorderAlbum={handleReorderAlbum}
               onSaveLinerNote={handleSaveAlbumLinerNote}
               onLoadAlbumInBooth={(album) => void handleLoadAlbumInBooth(album)}
-              onPurchaseAlbum={handlePurchaseAlbum}
-              onPurchaseSingleTrack={handlePurchaseSingleTrack}
-              onUnlockPressingTier={handleUnlockAlbumPressingTier}
               onSelectAlbumPressing={handleSelectAlbumPressing}
               onEnrichPartialAlbumMeta={handleEnrichPartialAlbumMeta}
               onOpenStore={handleOpenShop}
@@ -8818,16 +8974,54 @@ export default function PopStudio() {
               onPurchaseSingleTrack={handlePurchaseSingleTrack}
               onPurchaseCosmetic={(item) => void handlePurchaseShopItem(item)}
               onEquipCosmetic={handleEquipShopItem}
+              onRedeemPromoCode={handleRedeemStoreCode}
               onOpenShelf={handleOpenShelf}
               onOpenBooth={() => {
                 vinylSfx.playSoftSwitch();
                 if (tracks.length > 0) {
                   void handleLaunchRadioFromCrate();
                 } else {
-                  setStudioView(hasPickedStarterPlaylist ? "shelf" : "input");
+                  handleOpenChooseTracks();
                 }
               }}
               onSignIn={() => void handleStudentSignIn()}
+            />
+          ) : studioView === "choose" ? (
+            <ChooseTracksView
+              stationName={studioSettings.stationName}
+              currentTracks={tracks}
+              collectedAlbums={collectedAlbums}
+              hasPickedStarterPlaylist={hasPickedStarterPlaylist}
+              starterCrates={STARTER_CRATES}
+              isBuildingPlaylist={isBuildingPlaylist}
+              isFocusLocked={isFocusLocked}
+              prefersReducedMotion={Boolean(prefersReducedMotion)}
+              rundownSeeds={
+                tracks.length > 0
+                  ? tracks.slice(0, 3).map((t) => `${t.artist} - ${t.title}`)
+                  : songText
+                      .split(/\r?\n/)
+                      .map((line) => line.trim())
+                      .filter((line) => line.length > 0 && !/^https?:\/\//i.test(line))
+                      .slice(0, 3)
+              }
+              onApplyOrbTracks={handleApplyOrbTracks}
+              onAppendOrbLines={handleAppendOrbLines}
+              onLoadTracksInBooth={handleLoadSelectedTracksInBooth}
+              onLoadAlbumInBooth={(album) => void handleLoadAlbumInBooth(album)}
+              onEnterCurrentBooth={() => void handleLaunchRadioFromCrate()}
+              onTriggerLocalFiles={() => fileInputRef.current?.click()}
+              onSelectStarterCrate={(crate) => {
+                const text = crate.songs.join("\n");
+                setSongText(text);
+                void handleBuildPlaylist(text);
+              }}
+              onOpenPickMusic={() => {
+                vinylSfx.playSoftSwitch();
+                setStudioView("input");
+              }}
+              onOpenShelf={handleOpenShelf}
+              onOpenStore={handleOpenShop}
             />
           ) : studioView === "input" ? (
             <motion.section
@@ -9471,61 +9665,40 @@ export default function PopStudio() {
                         <div className="text-xs font-medium text-[var(--ps-muted)] mb-1.5">
                           Commentary Pacing
                         </div>
-                        {banterUnlocked ? (
-                          <div
-                            role="radiogroup"
-                            aria-label="Commentary frequency"
-                            className="grid grid-cols-3 p-1 rounded-full obsidian-dock"
-                          >
-                            {(
-                              [
-                                { value: "every", label: "Every song" },
-                                { value: "three", label: "Every 3" },
-                                { value: "chill", label: "Chill" },
-                              ] as const
-                            ).map((opt) => {
-                              const selected = banterMode === opt.value;
-                              return (
-                                <button
-                                  key={opt.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={selected}
-                                  onClick={() => {
-                                    vinylSfx.playSoftSwitch();
-                                    setBanterMode(opt.value);
-                                  }}
-                                  className={
-                                    selected
-                                      ? "py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm"
-                                      : "py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white"
-                                  }
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="rounded-2xl liquid-glass-subtle p-3 flex items-center justify-between gap-2 border border-[var(--ps-border)]">
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium text-[var(--ps-ink)] flex items-center gap-1.5">
-                                <Lock className="w-3 h-3 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                                <span>Focus Music Only</span>
-                              </p>
-                              <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                AI Co-Host Banter · 140 coins
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={handleOpenShop}
-                              className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                            >
-                              Shop
-                            </button>
-                          </div>
-                        )}
+                        <div
+                          role="radiogroup"
+                          aria-label="Commentary frequency"
+                          className="grid grid-cols-3 p-1 rounded-full obsidian-dock"
+                        >
+                          {(
+                            [
+                              { value: "every", label: "Every song" },
+                              { value: "three", label: "Every 3" },
+                              { value: "chill", label: "Chill" },
+                            ] as const
+                          ).map((opt) => {
+                            const selected = banterMode === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  vinylSfx.playSoftSwitch();
+                                  setBanterMode(opt.value);
+                                }}
+                                className={
+                                  selected
+                                    ? "py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm"
+                                    : "py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white"
+                                }
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -10224,182 +10397,156 @@ export default function PopStudio() {
                   onOpenShop={handleOpenShop}
                 />
 
-                {banterUnlocked ? (
-                  <section
-                    aria-label="Host transcript"
-                    className="p-5 sm:p-6 flex flex-col min-h-[180px]"
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--ps-border)]">
-                      <div className="min-w-0">
-                        <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
-                          Liner Notes
-                        </h2>
-                        <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                          {breakKind === "intro" && turns.length > 0
-                            ? `Show Intro · ${effectiveShowName}`
-                            : breakKind === "outro" && turns.length > 0
-                              ? `Show Outro · ${effectiveShowName}`
-                              : breakKind === "station-id" && turns.length > 0
-                                ? `Station ID · ${effectiveShowName}`
-                                : isDeepDive
-                                  ? `Deep Dive · ${effectiveShowName}`
-                                  : effectiveShowName}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isFocusLocked}
-                        onClick={() => {
-                          if (isFocusLocked) return;
-                          vinylSfx.playSoftSwitch();
-                          setIsHostModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        <Users className="w-3 h-3 text-[var(--ps-muted)]" aria-hidden="true" />
-                        <span>Hosts</span>
-                      </button>
-                    </div>
-
-                    <div className="mt-3.5 max-h-[210px] overflow-y-auto studio-scroll space-y-3 pr-1">
-                      {ttsNotice && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-2xl liquid-glass-subtle px-3 py-2 text-[var(--ps-muted)]">
-                          <span>{ttsNotice}</span>
-                          {isDesktopApp && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void (
-                                  window as Window & {
-                                    popStudioDesktop?: {
-                                      openConfigFolder?: () => Promise<string>;
-                                    };
-                                  }
-                                ).popStudioDesktop?.openConfigFolder?.();
-                              }}
-                              className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                            >
-                              Open .env folder
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {phase === "loading-break" ? (
-                        <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
-                          {breakKind === "intro"
-                            ? pauseStage === "post"
-                              ? "Dropping the needle on the opening track…"
-                              : studioSettings.hostFormat === "solo"
-                                ? `Cueing the ${effectiveShowName} intro… ${hostA.name} is stepping up to the mic.`
-                                : `Cueing the ${effectiveShowName} intro… ${hostA.name} and ${hostB.name} are stepping up to the mic.`
-                            : breakKind === "outro"
-                              ? pauseStage === "post"
-                                ? `Lifting the tonearm and fading out ${effectiveShowName}…`
-                                : "Wrapping up tonight's session for the Show Outro…"
-                              : pauseStage === "pre"
-                                ? studioSettings.hostFormat === "solo"
-                                  ? `Cueing ${hostA.name} to the mic…`
-                                  : `Cueing ${hostA.name} and ${hostB.name} to the mic…`
-                                : pauseStage === "post"
-                                  ? "Dropping the needle next…"
-                                  : studioSettings.hostFormat === "solo"
-                                    ? `${hostA.name} is checking the liner notes…`
-                                    : `${hostA.name} and ${hostB.name} are checking the liner notes…`}
-                        </div>
-                      ) : turns.length > 0 ? (
-                        <>
-                          {turns.map((turn, idx) => {
-                            const isTurnActive =
-                              phase === "playing-break" && idx === activeTurnIndex;
-                            const slot = resolveTurnSlot(turn, hosts);
-                            return (
-                              <motion.div
-                                key={`${idx}-${turn.host}`}
-                                ref={(el) => {
-                                  turnRefs.current[idx] = el;
-                                }}
-                                animate={{
-                                  opacity: isTurnActive
-                                    ? 1
-                                    : phase === "playing-break"
-                                      ? 0.45
-                                      : 0.9,
-                                }}
-                                transition={{ duration: 0.18 }}
-                                className="text-sm leading-relaxed"
-                              >
-                                <span
-                                  className={
-                                    slot === "A"
-                                      ? effectivePalette.isDarkAmbient
-                                        ? "text-xs font-semibold text-amber-300 mr-2"
-                                        : "text-xs font-semibold text-amber-700 mr-2"
-                                      : effectivePalette.isDarkAmbient
-                                        ? "text-xs font-semibold text-teal-300 mr-2"
-                                        : "text-xs font-semibold text-teal-700 mr-2"
-                                  }
-                                >
-                                  {turn.host}
-                                </span>
-                                <span className="text-[var(--ps-ink)]">
-                                  {turn.text}
-                                </span>
-                              </motion.div>
-                            );
-                          })}
-
-                          {breakSources.length > 0 && (
-                            <div className="pt-2.5 border-t border-[var(--ps-border)] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-muted)]">
-                              <span>Sources:</span>
-                              {breakSources.map((source) => (
-                                <a
-                                  key={source.url}
-                                  href={source.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="underline decoration-[var(--ps-accent)] underline-offset-2 hover:text-[var(--ps-ink)] rounded-sm"
-                                >
-                                  {source.title}
-                                </a>
-                              ))}
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
-                          {banterMode === "chill"
-                            ? "Chill mode is active — uninterrupted study music."
-                            : "Host notes and track commentary appear here between songs."}
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                ) : (
-                  <section
-                    aria-label="Focus audio mode"
-                    className="px-5 py-4 flex items-center justify-between gap-3"
-                  >
+                <section
+                  aria-label="Host transcript"
+                  className="p-5 sm:p-6 flex flex-col min-h-[180px]"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--ps-border)]">
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[var(--ps-ink)] flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                        <span>Uninterrupted Focus Audio</span>
-                      </p>
-                      <p className="text-[11px] text-[var(--ps-muted)] truncate mt-0.5">
-                        AI Co-Host Banter unlocks in Record Store · 140 coins
+                      <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
+                        Liner Notes
+                      </h2>
+                      <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                        {breakKind === "intro" && turns.length > 0
+                          ? `Show Intro · ${effectiveShowName}`
+                          : breakKind === "outro" && turns.length > 0
+                            ? `Show Outro · ${effectiveShowName}`
+                            : breakKind === "station-id" && turns.length > 0
+                              ? `Station ID · ${effectiveShowName}`
+                              : isDeepDive
+                                ? `Deep Dive · ${effectiveShowName}`
+                                : effectiveShowName}
                       </p>
                     </div>
                     <button
                       type="button"
                       disabled={isFocusLocked}
-                      onClick={handleOpenShop}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        if (isFocusLocked) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsHostModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                     >
-                      <ShoppingBag className="w-3 h-3" aria-hidden="true" />
-                      <span>Shop</span>
+                      <Users className="w-3 h-3 text-[var(--ps-muted)]" aria-hidden="true" />
+                      <span>Hosts</span>
                     </button>
-                  </section>
-                )}
+                  </div>
+
+                  <div className="mt-3.5 max-h-[210px] overflow-y-auto studio-scroll space-y-3 pr-1">
+                    {ttsNotice && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-2xl liquid-glass-subtle px-3 py-2 text-[var(--ps-muted)]">
+                        <span>{ttsNotice}</span>
+                        {isDesktopApp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void (
+                                window as Window & {
+                                  popStudioDesktop?: {
+                                    openConfigFolder?: () => Promise<string>;
+                                  };
+                                }
+                              ).popStudioDesktop?.openConfigFolder?.();
+                            }}
+                            className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                          >
+                            Open .env folder
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {phase === "loading-break" ? (
+                      <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
+                        {breakKind === "intro"
+                          ? pauseStage === "post"
+                            ? "Dropping the needle on the opening track…"
+                            : studioSettings.hostFormat === "solo"
+                              ? `Cueing the ${effectiveShowName} intro… ${hostA.name} is stepping up to the mic.`
+                              : `Cueing the ${effectiveShowName} intro… ${hostA.name} and ${hostB.name} are stepping up to the mic.`
+                          : breakKind === "outro"
+                            ? pauseStage === "post"
+                              ? `Lifting the tonearm and fading out ${effectiveShowName}…`
+                              : "Wrapping up tonight's session for the Show Outro…"
+                            : pauseStage === "pre"
+                              ? studioSettings.hostFormat === "solo"
+                                ? `Cueing ${hostA.name} to the mic…`
+                                : `Cueing ${hostA.name} and ${hostB.name} to the mic…`
+                              : pauseStage === "post"
+                                ? "Dropping the needle next…"
+                                : studioSettings.hostFormat === "solo"
+                                  ? `${hostA.name} is checking the liner notes…`
+                                  : `${hostA.name} and ${hostB.name} are checking the liner notes…`}
+                      </div>
+                    ) : turns.length > 0 ? (
+                      <>
+                        {turns.map((turn, idx) => {
+                          const isTurnActive =
+                            phase === "playing-break" && idx === activeTurnIndex;
+                          const slot = resolveTurnSlot(turn, hosts);
+                          return (
+                            <motion.div
+                              key={`${idx}-${turn.host}`}
+                              ref={(el) => {
+                                turnRefs.current[idx] = el;
+                              }}
+                              animate={{
+                                opacity: isTurnActive
+                                  ? 1
+                                  : phase === "playing-break"
+                                    ? 0.45
+                                    : 0.9,
+                              }}
+                              transition={{ duration: 0.18 }}
+                              className="text-sm leading-relaxed"
+                            >
+                              <span
+                                className={
+                                  slot === "A"
+                                    ? effectivePalette.isDarkAmbient
+                                      ? "text-xs font-semibold text-amber-300 mr-2"
+                                      : "text-xs font-semibold text-amber-700 mr-2"
+                                    : effectivePalette.isDarkAmbient
+                                      ? "text-xs font-semibold text-teal-300 mr-2"
+                                      : "text-xs font-semibold text-teal-700 mr-2"
+                                }
+                              >
+                                {turn.host}
+                              </span>
+                              <span className="text-[var(--ps-ink)]">
+                                {turn.text}
+                              </span>
+                            </motion.div>
+                          );
+                        })}
+
+                        {breakSources.length > 0 && (
+                          <div className="pt-2.5 border-t border-[var(--ps-border)] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-muted)]">
+                            <span>Sources:</span>
+                            {breakSources.map((source) => (
+                              <a
+                                key={source.url}
+                                href={source.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="underline decoration-[var(--ps-accent)] underline-offset-2 hover:text-[var(--ps-ink)] rounded-sm"
+                              >
+                                {source.title}
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
+                        {banterMode === "chill"
+                          ? "Chill mode is active — uninterrupted study music."
+                          : "Host notes and track commentary appear here between songs."}
+                      </div>
+                    )}
+                  </div>
+                </section>
 
                 {/* Hairline-Separated Up Next Queue */}
                 <section
@@ -10461,6 +10608,21 @@ export default function PopStudio() {
                           <span>List</span>
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        disabled={isFocusLocked}
+                        onClick={handleOpenChooseTracks}
+                        title={
+                          isFocusLocked
+                            ? "Choose Tracks unlocks after your study timer"
+                            : "Choose tracks or use Aurora Orb"
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                      >
+                        <Sparkles className="w-3 h-3 text-[var(--ps-accent)]" aria-hidden="true" />
+                        <span>Choose Tracks</span>
+                      </button>
 
                       <button
                         type="button"
@@ -10682,59 +10844,45 @@ export default function PopStudio() {
         >
           <div className="max-w-[1160px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              {banterUnlocked ? (
-                <>
-                  <span className="hidden md:inline text-xs font-medium text-[var(--ps-muted)] shrink-0">
-                    Banter
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="Host banter frequency"
-                    className="flex items-center p-0.5 rounded-full obsidian-dock overflow-x-auto"
-                  >
-                    {(
-                      [
-                        { value: "every", label: "Every song" },
-                        { value: "three", label: "Every 3" },
-                        { value: "chill", label: "Chill" },
-                      ] as const
-                    ).map((option) => {
-                      const selected = banterMode === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          disabled={isFocusLocked}
-                          onClick={() => {
-                            if (isFocusLocked) return;
-                            vinylSfx.playSoftSwitch();
-                            setBanterMode(option.value);
-                          }}
-                          className={
-                            selected
-                              ? "px-3 py-1 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                              : "px-3 py-1 rounded-full text-white/75 hover:text-white disabled:opacity-45 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-                          }
-                        >
-                          {option.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isFocusLocked}
-                  onClick={handleOpenShop}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                >
-                  <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>Focus Audio · Unlock Banter (140c)</span>
-                </button>
-              )}
+              <span className="hidden md:inline text-xs font-medium text-[var(--ps-muted)] shrink-0">
+                Banter
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Host banter frequency"
+                className="flex items-center p-0.5 rounded-full obsidian-dock overflow-x-auto"
+              >
+                {(
+                  [
+                    { value: "every", label: "Every song" },
+                    { value: "three", label: "Every 3" },
+                    { value: "chill", label: "Chill" },
+                  ] as const
+                ).map((option) => {
+                  const selected = banterMode === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={isFocusLocked}
+                      onClick={() => {
+                        if (isFocusLocked) return;
+                        vinylSfx.playSoftSwitch();
+                        setBanterMode(option.value);
+                      }}
+                      className={
+                        selected
+                          ? "px-3 py-1 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                          : "px-3 py-1 rounded-full text-white/75 hover:text-white disabled:opacity-45 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                      }
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -10742,47 +10890,33 @@ export default function PopStudio() {
                 <>
                   <button
                     type="button"
-                    aria-pressed={autoDjUnlocked && autoDjEnabled}
+                    aria-pressed={autoDjEnabled}
                     disabled={isFocusLocked}
                     aria-label={
-                      !autoDjUnlocked
-                        ? "Unlock Endless Auto-DJ in Record Store"
-                        : autoDjEnabled
-                          ? "Endless Auto-DJ enabled"
-                          : "Enable Endless Auto-DJ"
+                      autoDjEnabled
+                        ? "Endless Auto-DJ enabled"
+                        : "Enable Endless Auto-DJ"
                     }
                     title={
-                      !autoDjUnlocked
-                        ? "Unlock Endless Auto-DJ in Record Store (120 coins)"
-                        : isFocusLocked
-                          ? "Locked during Focus Lock"
-                          : "Endless Auto-DJ (queues similar songs automatically)"
+                      isFocusLocked
+                        ? "Locked during Focus Lock"
+                        : "Endless Auto-DJ (queues similar songs automatically)"
                     }
-                    onClick={() => {
-                      if (!autoDjUnlocked) {
-                        handleOpenShop();
-                        return;
-                      }
-                      toggleAutoDj();
-                    }}
+                    onClick={toggleAutoDj}
                     className={
-                      autoDjUnlocked && autoDjEnabled
+                      autoDjEnabled
                         ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
                         : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
                     }
                   >
-                    {autoDjUnlocked ? (
-                      <InfinityIcon
-                        className={
-                          isFetchingAutoDj
-                            ? "w-3.5 h-3.5 animate-pulse shrink-0"
-                            : "w-3.5 h-3.5 shrink-0"
-                        }
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    )}
+                    <InfinityIcon
+                      className={
+                        isFetchingAutoDj
+                          ? "w-3.5 h-3.5 animate-pulse shrink-0"
+                          : "w-3.5 h-3.5 shrink-0"
+                      }
+                      aria-hidden="true"
+                    />
                     <span className="hidden lg:inline">Auto-DJ</span>
                   </button>
 
@@ -10931,6 +11065,17 @@ export default function PopStudio() {
         profileCoins={studentProfile.coins}
         isUnlockingTier={Boolean(isUnlockingPressingId)}
         isFocusLocked={isFocusLocked}
+        lockedAlbumTitle={(() => {
+          const locked = getLockedInProgressAlbum(collectedAlbums);
+          if (
+            locked &&
+            (!currentTrackPressingAccess.matchedAlbum ||
+              !isSameAlbumIdentity(locked, currentTrackPressingAccess.matchedAlbum))
+          ) {
+            return locked.title;
+          }
+          return null;
+        })()}
         onClose={() => setIsPressingPickerOpen(false)}
         onSelectVariant={(variant) => {
           if (currentTrack) handleSelectPressing(currentTrack.id, variant);
@@ -10938,13 +11083,26 @@ export default function PopStudio() {
         onResetAuto={() => {
           if (currentTrack) handleResetPressing(currentTrack.id);
         }}
-        onUnlockTier={async (album, tier, variant) => {
-          await handleUnlockAlbumPressingTier(
-            album,
-            tier,
-            pressingVariantToSpec(variant),
-          );
-        }}
+        onUnlockTier={
+          (() => {
+            const locked = getLockedInProgressAlbum(collectedAlbums);
+            if (
+              locked &&
+              (!currentTrackPressingAccess.matchedAlbum ||
+                !isSameAlbumIdentity(locked, currentTrackPressingAccess.matchedAlbum))
+            ) {
+              return undefined;
+            }
+            return async (album, tier, variant, availableTiers) => {
+              await handleUnlockAlbumPressingTier(
+                album,
+                tier,
+                pressingVariantToSpec(variant),
+                availableTiers,
+              );
+            };
+          })()
+        }
         onOpenStoreForAlbum={() => {
           setIsPressingPickerOpen(false);
           handleOpenShop();
