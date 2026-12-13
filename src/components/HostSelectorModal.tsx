@@ -326,7 +326,7 @@ export default function HostSelectorModal({
                   Choose your radio hosts
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-[var(--ps-muted)]">
-                  Switch between Duo or Solo DJ mode, preview 12 unlimited free HD neural voices, and tune speed, pitch, and vibe.
+                  Switch between Duo or Solo DJ mode, audition 12 studio-grade Gemini voices, and tune speed, pitch, and vibe.
                 </p>
               </div>
 
@@ -579,9 +579,9 @@ export default function HostSelectorModal({
                         </select>
                         <p className="mt-1 text-[11px] text-[var(--ps-muted)]">
                           {getVoiceOption(host.voice).gender === "male"
-                            ? "Male HD voice"
-                            : "Female HD voice"}{" "}
-                          · {getVoiceOption(host.voice).description} · Free &amp; unlimited
+                            ? "Male studio voice"
+                            : "Female studio voice"}{" "}
+                          · {getVoiceOption(host.voice).description} · Gemini TTS
                         </p>
                       </div>
 

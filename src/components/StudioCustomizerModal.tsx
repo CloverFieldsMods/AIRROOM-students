@@ -828,8 +828,8 @@ export default function StudioCustomizerModal({
                           },
                           {
                             id: "balanced",
-                            label: "Dynamic Mix",
-                            desc: "Varies naturally between quick drops & long chats",
+                            label: "Adaptive Mix",
+                            desc: "Mixes quick focus hits, duo banter, deep stories & check-ins",
                           },
                           {
                             id: "deep",
@@ -870,6 +870,33 @@ export default function StudioCustomizerModal({
                         );
                       })}
                     </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl liquid-glass-subtle">
+                    <label
+                      htmlFor="study-checkins-toggle"
+                      className="flex-1 min-w-0 cursor-pointer"
+                    >
+                      <p className="text-xs font-semibold text-[var(--ps-ink)]">
+                        Study Course &amp; Timer Check-Ins
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-muted)] mt-0.5">
+                        Let hosts weave brief nods to your active class, exam countdown, and focus block milestones
+                      </p>
+                    </label>
+                    <input
+                      id="study-checkins-toggle"
+                      type="checkbox"
+                      checked={draft.studyCheckInsInBreaks !== false}
+                      onChange={(e) => {
+                        vinylSfx.playSoftSwitch();
+                        setDraft((prev) => ({
+                          ...prev,
+                          studyCheckInsInBreaks: e.target.checked,
+                        }));
+                      }}
+                      className="w-4 h-4 accent-[var(--ps-accent)] cursor-pointer shrink-0"
+                    />
                   </div>
 
                   <div>

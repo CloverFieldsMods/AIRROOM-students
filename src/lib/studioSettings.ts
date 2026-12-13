@@ -35,6 +35,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   youtubeFullSongs: true,
   localWeatherInBreaks: true,
   headphoneSafetyEnabled: true,
+  studyCheckInsInBreaks: true,
 };
 
 export const VINYL_COLOR_OPTIONS: Array<{
@@ -343,6 +344,10 @@ export function sanitizeStudioSettings(raw: unknown): StudioSettings {
       typeof input.headphoneSafetyEnabled === "boolean"
         ? input.headphoneSafetyEnabled
         : DEFAULT_STUDIO_SETTINGS.headphoneSafetyEnabled,
+    studyCheckInsInBreaks:
+      typeof input.studyCheckInsInBreaks === "boolean"
+        ? input.studyCheckInsInBreaks
+        : DEFAULT_STUDIO_SETTINGS.studyCheckInsInBreaks,
   };
 }
 

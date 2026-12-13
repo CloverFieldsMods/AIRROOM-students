@@ -2,7 +2,7 @@ import { resolveExportFetchUrl } from "./apiClient";
 import type { Track } from "../types";
 
 export const TARGET_MUSIC_RMS = 0.162; // ~ -15.8 dBFS weighted active RMS
-export const TARGET_VOICE_RMS = 0.195; // ~ -14.2 dBFS active speech RMS (matches music perceived loudness)
+export const TARGET_VOICE_RMS = 0.176; // ~ -15.1 dBFS active speech RMS (clean clarity over music without loudness jumps)
 export const YOUTUBE_NOMINAL_VOLUME = 0.72; // Leaves ~+2.85 dB upward headroom to boost quiet YouTube songs
 export const DESKTOP_WATCH_NOMINAL_VOLUME = 0.94; // Desktop watchWindow runs real-time Web Audio AGC targeting TARGET_MUSIC_RMS
 

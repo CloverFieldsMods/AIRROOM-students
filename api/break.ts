@@ -8,6 +8,7 @@ import type {
   BreakResponse,
   HostDuo,
   HostFormat,
+  StudyBreakContext,
   Track,
   TransitionBridgeContext,
 } from "../src/types.ts";
@@ -73,6 +74,7 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       bridgeContext?: unknown;
       listenerCount?: unknown;
       isPublicBooth?: unknown;
+      studyContext?: unknown;
     };
 
     const prev = body?.prev ?? null;
@@ -116,6 +118,41 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
         ? Math.max(0, Math.min(10000, Math.floor(body.listenerCount)))
         : undefined;
     const isPublicBooth = Boolean(body?.isPublicBooth);
+    const rawStudy =
+      body?.studyContext && typeof body.studyContext === "object"
+        ? (body.studyContext as Record<string, unknown>)
+        : null;
+    const studyContext: StudyBreakContext | null = rawStudy
+      ? {
+          ...(typeof rawStudy.courseTitle === "string" && rawStudy.courseTitle.trim()
+            ? { courseTitle: rawStudy.courseTitle.trim().slice(0, 64) }
+            : {}),
+          ...(typeof rawStudy.daysUntilExam === "number" && Number.isFinite(rawStudy.daysUntilExam)
+            ? { daysUntilExam: Math.max(0, Math.min(365, Math.round(rawStudy.daysUntilExam))) }
+            : {}),
+          ...(rawStudy.timerPhase === "idle" ||
+          rawStudy.timerPhase === "running" ||
+          rawStudy.timerPhase === "paused" ||
+          rawStudy.timerPhase === "completed"
+            ? { timerPhase: rawStudy.timerPhase }
+            : {}),
+          ...(typeof rawStudy.elapsedMinutes === "number" && Number.isFinite(rawStudy.elapsedMinutes)
+            ? { elapsedMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.elapsedMinutes))) }
+            : {}),
+          ...(typeof rawStudy.remainingMinutes === "number" && Number.isFinite(rawStudy.remainingMinutes)
+            ? { remainingMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.remainingMinutes))) }
+            : {}),
+          ...(typeof rawStudy.totalMinutes === "number" && Number.isFinite(rawStudy.totalMinutes)
+            ? { totalMinutes: Math.max(1, Math.min(240, Math.round(rawStudy.totalMinutes))) }
+            : {}),
+          ...(typeof rawStudy.completedBlocks === "number" && Number.isFinite(rawStudy.completedBlocks)
+            ? { completedBlocks: Math.max(0, Math.min(500, Math.floor(rawStudy.completedBlocks))) }
+            : {}),
+          ...(typeof rawStudy.currentStreak === "number" && Number.isFinite(rawStudy.currentStreak)
+            ? { currentStreak: Math.max(0, Math.min(5000, Math.floor(rawStudy.currentStreak))) }
+            : {}),
+        }
+      : null;
     const rawBridge =
       body?.bridgeContext && typeof body.bridgeContext === "object"
         ? (body.bridgeContext as Record<string, unknown>)
@@ -177,7 +214,10 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       ? `${bridgeContext.mode}:${bridgeContext.fromTrackId}->${bridgeContext.toTrackId}`
       : "";
     const audienceSig = listenerCount !== undefined ? `L${listenerCount}:${isPublicBooth ? "pub" : "priv"}` : "";
-    const cacheKey = `${nonce}|${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${deepDive ? "deep" : "std"}`;
+    const studySig = studyContext
+      ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${studyContext.completedBlocks ?? ""}`
+      : "";
+    const cacheKey = `${nonce}|${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
     const cached = breakCache.get(cacheKey);
     if (cached && cached.audio) {
       sendJson(res, 200, cached);
@@ -198,6 +238,7 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       stationFrequency,
       stationTagline,
       bridgeContext,
+      studyContext,
       listenerCount,
       isPublicBooth,
     });

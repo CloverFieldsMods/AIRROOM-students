@@ -2,9 +2,13 @@ import type { HostDuo, HostPersona, HostVoiceName } from "../types";
 
 export type HostVoiceGender = "male" | "female";
 
+export type GeminiPrebuiltVoice = "Charon" | "Zephyr" | "Puck" | "Kore" | "Fenrir";
+
 export interface HostVoiceOption {
   value: HostVoiceName;
   gender: HostVoiceGender;
+  geminiVoice: GeminiPrebuiltVoice;
+  voiceStyle: string;
   label: string;
   description: string;
   browserPitch: number;
@@ -18,6 +22,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Charon",
     gender: "male",
+    geminiVoice: "Charon",
+    voiceStyle:
+      "Warm American studio FM host, relaxed unhurried storytelling, natural conversational inflection, close-mic clarity",
     label: "Andrew · Warm Studio (Male · US)",
     description: "Relaxed FM storyteller tone",
     browserPitch: 0.88,
@@ -63,6 +70,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Zephyr",
     gender: "female",
+    geminiVoice: "Zephyr",
+    voiceStyle:
+      "Bright natural American radio co-host, breezy upbeat timing, warm smile in the voice, effortless conversational flow",
     label: "Ava · Bright & Natural (Female · US)",
     description: "Easygoing, upbeat studio banter",
     browserPitch: 1.07,
@@ -106,6 +116,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Puck",
     gender: "male",
+    geminiVoice: "Puck",
+    voiceStyle:
+      "Quick-witted energetic American DJ, playful crisp delivery, lively banter timing without sounding shouty",
     label: "Brian · Energetic & Playful (Male · US)",
     description: "Quick-witted, lively host energy",
     browserPitch: 0.98,
@@ -150,6 +163,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Kore",
     gender: "female",
+    geminiVoice: "Kore",
+    voiceStyle:
+      "Smooth expressive late-night FM co-host, velvet conversational tone, thoughtful pacing with genuine warmth",
     label: "Emma · Smooth & Expressive (Female · US)",
     description: "Velvet late-night radio warmth",
     browserPitch: 1.03,
@@ -196,6 +212,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Fenrir",
     gender: "male",
+    geminiVoice: "Fenrir",
+    voiceStyle:
+      "Rich grounded baritone music historian, dry deadpan wit, relaxed late-night studio authority",
     label: "Guy · Rich Baritone (Male · US)",
     description: "Grounded, vinyl-historian cadence",
     browserPitch: 0.83,
@@ -240,6 +259,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Aria",
     gender: "female",
+    geminiVoice: "Zephyr",
+    voiceStyle:
+      "Crisp witty pop-culture host, expressive sparkling inflection, agile comedic timing",
     label: "Aria · Crisp & Witty (Female · US)",
     description: "Dynamic, expressive studio spark",
     browserPitch: 1.06,
@@ -255,6 +277,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Jenny",
     gender: "female",
+    geminiVoice: "Kore",
+    voiceStyle:
+      "Warm candid American morning-show host, sunny conversational energy, natural approachable phrasing",
     label: "Jenny · Upbeat Morning Host (Female · US)",
     description: "Warm, sunny conversational flow",
     browserPitch: 1.08,
@@ -270,6 +295,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Steffan",
     gender: "male",
+    geminiVoice: "Charon",
+    voiceStyle:
+      "Smooth modern indie night-shift radio host, understated cool warmth, close-mic conversational rhythm",
     label: "Steffan · Indie Night Host (Male · US)",
     description: "Smooth, modern late-night delivery",
     browserPitch: 0.92,
@@ -285,6 +313,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Sonia",
     gender: "female",
+    geminiVoice: "Kore",
+    voiceStyle:
+      "Polished British London radio host with subtle UK accent, poised articulate wit, crisp studio warmth",
     label: "Sonia · Polished British FM (Female · UK)",
     description: "Crisp London booth sophistication",
     browserPitch: 1.04,
@@ -300,6 +331,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Ryan",
     gender: "male",
+    geminiVoice: "Puck",
+    voiceStyle:
+      "Charismatic British music-nerd host with natural UK accent, sharp dry humor, nimble conversational pacing",
     label: "Ryan · Charismatic British (Male · UK)",
     description: "Sharp UK music-nerd banter",
     browserPitch: 0.95,
@@ -315,6 +349,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "Natasha",
     gender: "female",
+    geminiVoice: "Zephyr",
+    voiceStyle:
+      "Sunny Australian coastal radio host with natural Australian accent, breezy candid storytelling, warm laugh",
     label: "Natasha · Sunny Australian (Female · AU)",
     description: "Breezy, candid coastal radio",
     browserPitch: 1.05,
@@ -330,6 +367,9 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
   {
     value: "William",
     gender: "male",
+    geminiVoice: "Fenrir",
+    voiceStyle:
+      "Laid-back Australian crate digger with relaxed Melbourne accent, friendly rhythm, warm easygoing banter",
     label: "William · Laid-back Aussie (Male · AU)",
     description: "Easygoing Melbourne crate digger",
     browserPitch: 0.9,
@@ -547,6 +587,35 @@ export function getVoiceOption(voice: HostVoiceName): HostVoiceOption {
     HOST_VOICE_OPTIONS.find((opt) => opt.value === voice) ??
     HOST_VOICE_OPTIONS[0]
   );
+}
+
+export function buildHostVoiceStyle(host: HostPersona): string {
+  const opt = getVoiceOption(host.voice);
+  const cues: string[] = [opt.voiceStyle];
+
+  const speed = host.speed ?? 1.0;
+  if (speed >= 1.08) {
+    cues.push("brisk lively pace");
+  } else if (speed <= 0.92) {
+    cues.push("calm unhurried pace");
+  }
+
+  const pitch = host.pitch ?? 1.0;
+  if (pitch >= 1.08) {
+    cues.push("slightly brighter tone");
+  } else if (pitch <= 0.92) {
+    cues.push("slightly deeper warm register");
+  }
+
+  const personaSnippet = host.persona
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 90);
+  if (personaSnippet) {
+    cues.push(personaSnippet);
+  }
+
+  return cues.join("; ").slice(0, 260);
 }
 
 const MALE_VOICE_NAMES = [

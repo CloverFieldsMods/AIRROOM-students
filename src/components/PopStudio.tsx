@@ -136,6 +136,7 @@ import {
   type StudyCompletionMeta,
 } from "../lib/studentProfile";
 import {
+  getDaysUntilExam,
   sanitizeCourseExamDate,
   sanitizeMilestoneStamps,
   sanitizeStudentCourses,
@@ -262,6 +263,7 @@ import type {
   SleeveMilestoneStamp,
   StudentProfile,
   StudioSettings,
+  StudyBreakContext,
   StudySessionRecord,
   StudyTimerPhase,
   Track,
@@ -343,7 +345,8 @@ const STARTER_CRATES: Array<{
   },
 ];
 
-const COMMENTARY_PAUSE_MS = 2000;
+const COMMENTARY_PAUSE_MS = 340;
+const INTRO_JINGLE_LEAD_MS = 950;
 const GUEST_MODE_STORAGE_KEY = "airroom-guest-mode-v1";
 
 function easeCosine(t: number): number {
@@ -934,6 +937,10 @@ export default function PopStudio() {
   studioViewRef.current = studioView;
   const studyTimerPhaseRef = useRef(studyTimerPhase);
   studyTimerPhaseRef.current = studyTimerPhase;
+  const studyMinutesRef = useRef(studyMinutes);
+  studyMinutesRef.current = studyMinutes;
+  const studyRemainingSecRef = useRef(studyRemainingSec);
+  studyRemainingSecRef.current = studyRemainingSec;
   const authUserRef = useRef<User | null>(authUser);
   const guestModeRef = useRef<boolean>(guestMode);
   const hasPickedStarterPlaylist = Boolean(
@@ -2420,7 +2427,44 @@ export default function PopStudio() {
       const audienceSig = isInLiveBooth
         ? `${effectiveIsPublicBooth ? "pub" : "live"}:${effectiveListenerCount ?? 1}`
         : "";
-      const cacheKey = `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${deepDive ? "deep" : "std"}`;
+      const activeStudyCourse = activeCourseRef.current;
+      const timerPhase = studyTimerPhaseRef.current;
+      const totalMins = clampStudyMinutes(studyMinutesRef.current);
+      const remainingMins = Math.max(0, Math.ceil(studyRemainingSecRef.current / 60));
+      const elapsedMins =
+        timerPhase === "completed"
+          ? totalMins
+          : timerPhase === "running" || timerPhase === "paused"
+            ? Math.max(0, totalMins - remainingMins)
+            : 0;
+      const profileSnap = studentProfileRef.current;
+      const includeStudyCheckIn = activeSettings.studyCheckInsInBreaks !== false;
+      const studyContext: StudyBreakContext | null = includeStudyCheckIn
+        ? {
+            ...(activeStudyCourse?.title ? { courseTitle: activeStudyCourse.title } : {}),
+            ...(activeStudyCourse?.examDateIso
+              ? (() => {
+                  const days = getDaysUntilExam(activeStudyCourse.examDateIso);
+                  return days !== null && days >= 0 ? { daysUntilExam: days } : {};
+                })()
+              : {}),
+            timerPhase,
+            elapsedMinutes: elapsedMins,
+            remainingMinutes: remainingMins,
+            totalMinutes: totalMins,
+            completedBlocks: profileSnap.completedSessions,
+            currentStreak: profileSnap.streakState?.currentStreak ?? 0,
+          }
+        : null;
+      const studySig = studyContext
+        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${
+            studyContext.timerPhase === "completed"
+              ? `done-${studyContext.completedBlocks ?? 0}`
+              : Math.floor((studyContext.elapsedMinutes ?? 0) / 10)
+          }`
+        : "";
+
+      const cacheKey = `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
       if (!skipCache) {
         const existing = breakCacheRef.current.get(cacheKey);
         if (existing) {
@@ -2471,6 +2515,7 @@ export default function PopStudio() {
                 }
               : null,
             clockContext: clockCtx,
+            studyContext,
             isStationId: kind === "station-id",
             listenerCount: effectiveListenerCount,
             isPublicBooth: effectiveIsPublicBooth,
@@ -3090,11 +3135,6 @@ export default function PopStudio() {
         studioSettingsRef.current.sfxSweepEnabled;
 
       if (useSweepIntoTrack) {
-        const preSweepWait = Math.max(0, COMMENTARY_PAUSE_MS - 460);
-        if (preSweepWait > 0) {
-          const okPre = await waitCommentaryPause("post", preSweepWait, sessionId);
-          if (!okPre || sessionIdRef.current !== sessionId) return;
-        }
         triggerBroadcastSfx("sweep", {
           duck: false,
           label:
@@ -3102,9 +3142,9 @@ export default function PopStudio() {
               ? "Station Sweep · ID Out"
               : "Station Sweep · Into Track",
         });
-        const okSweep = await waitCommentaryPause("post", 460, sessionId);
+        const okSweep = await waitCommentaryPause("post", 320, sessionId);
         if (!okSweep || sessionIdRef.current !== sessionId) return;
-        triggerSfxDuck(380, 0.48);
+        triggerSfxDuck(380, 0.56);
       } else {
         const ok = await waitCommentaryPause(
           "post",
@@ -3424,16 +3464,38 @@ export default function PopStudio() {
         (allowBanter && shouldPlayBanter(playableIndex, modeRef.current, list)) ||
         Boolean(matchedCallIn)
       ) {
-        ytMonitorRef.current?.stop();
+        const wasPlayingMusic =
+          phaseRef.current === "playing-track" && isPlayingRef.current;
+        const transitionStart = performance.now();
+        const audio = audioRef.current;
+        if (wasPlayingMusic && activeTrackEngineRef.current === "youtube" && ytMonitorRef.current) {
+          const startVol = ytLiveVolumeRef.current;
+          ytMonitorRef.current.setVolume(Math.max(0.01, startVol * 0.25));
+          window.setTimeout(() => {
+            if (phaseRef.current === "loading-break") {
+              ytMonitorRef.current?.stop();
+            }
+          }, 120);
+        } else {
+          ytMonitorRef.current?.stop();
+        }
         activeTrackEngineRef.current = "audio";
         setActiveTrackEngine("audio");
         activeYoutubeIdRef.current = null;
         setActiveYoutubeId(null);
 
-        const transitionStart = performance.now();
-        const audio = audioRef.current;
         if (audio) {
-          audio.pause();
+          if (wasPlayingMusic && !audio.paused && audio.volume > 0.02) {
+            const rampOutAudio = audio;
+            rampOutAudio.volume = Math.max(0.01, rampOutAudio.volume * 0.25);
+            window.setTimeout(() => {
+              if (phaseRef.current === "loading-break") {
+                rampOutAudio.pause();
+              }
+            }, 110);
+          } else {
+            audio.pause();
+          }
           // Prime HTMLAudioElement synchronously during user gesture so async break fetch won't lose autoplay permission
           if (!audio.getAttribute("src")) {
             try {
@@ -3551,9 +3613,11 @@ export default function PopStudio() {
         }
 
         if (breakData) {
-          // Ensure at least a 2-second breathing pause after intro jingle or previous track fade-out
+          // Allow the intro jingle to clear cleanly on show open; keep mid-show handoffs crisp.
+          const targetLeadMs =
+            isShowOpening && useIntroSfx ? INTRO_JINGLE_LEAD_MS : COMMENTARY_PAUSE_MS;
           const elapsedMs = performance.now() - transitionStart;
-          const remainingPrePause = Math.max(0, COMMENTARY_PAUSE_MS - elapsedMs);
+          const remainingPrePause = Math.max(0, targetLeadMs - elapsedMs);
           if (remainingPrePause > 0) {
             const ok = await waitCommentaryPause(
               "pre",
@@ -6119,6 +6183,13 @@ export default function PopStudio() {
         const host =
           typeof window !== "undefined" ? window.location.hostname : "this domain";
         msg = `Firebase Auth blocked "${host}" (auth/unauthorized-domain). Add this domain under Firebase Console → Authentication → Settings → Authorized domains, or continue in Local Guest Mode below.`;
+        if (!guestModeRef.current) {
+          handleContinueAsGuest();
+          setNotice(
+            `Google Sign-In blocked "${host}" — switched to Local Guest Mode so you can use AIRROOM right away.`,
+          );
+          return;
+        }
       } else if (code === "auth/popup-blocked") {
         msg =
           "Sign-in popup was blocked by your browser. Allow popups for this site or continue in Local Guest Mode below.";
@@ -6131,7 +6202,7 @@ export default function PopStudio() {
     } finally {
       setIsSigningIn(false);
     }
-  }, [isSigningIn]);
+  }, [handleContinueAsGuest, isSigningIn]);
 
   const handleStudentSignOut = useCallback(async () => {
     if (isFocusLockedRef.current) return;
@@ -9340,7 +9411,7 @@ export default function PopStudio() {
                 onClick={handleContinueAsGuest}
                 className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full liquid-glass-control text-[var(--ps-ink)] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
               >
-                <span>Guest Mode</span>
+                <span>Continue in Local Guest Mode</span>
               </button>
             </div>
           </motion.section>

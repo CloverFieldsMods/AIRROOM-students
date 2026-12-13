@@ -190,6 +190,18 @@ export interface StudioSettings {
   youtubeFullSongs: boolean;
   localWeatherInBreaks: boolean;
   headphoneSafetyEnabled: boolean;
+  studyCheckInsInBreaks?: boolean;
+}
+
+export interface StudyBreakContext {
+  courseTitle?: string | null;
+  daysUntilExam?: number | null;
+  timerPhase?: StudyTimerPhase;
+  elapsedMinutes?: number;
+  remainingMinutes?: number;
+  totalMinutes?: number;
+  completedBlocks?: number;
+  currentStreak?: number;
 }
 
 export interface CoopTimerState {

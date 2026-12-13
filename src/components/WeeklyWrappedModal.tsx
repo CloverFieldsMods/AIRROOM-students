@@ -423,7 +423,7 @@ export default function WeeklyWrappedModal({
                         })}
                       </div>
 
-                      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-paper-soft)]/70 p-3.5 text-xs">
+                      <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs">
                         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ps-accent)] font-semibold mb-1">
                           Exam Focus Note
                         </p>
@@ -513,7 +513,7 @@ export default function WeeklyWrappedModal({
                           </div>
                         </div>
 
-                        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-paper-soft)]/70 p-3.5 text-xs">
+                        <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs">
                           {isLoadingAi ? (
                             <div className="h-8 w-full rounded bg-[var(--ps-ink)]/10 animate-pulse" />
                           ) : (
@@ -579,7 +579,7 @@ export default function WeeklyWrappedModal({
                         </div>
                       </div>
 
-                      <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-paper-soft)]/70 p-4 text-xs">
+                      <div className="rounded-2xl liquid-glass-subtle p-4 text-xs">
                         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ps-accent)] font-semibold mb-1">
                           Soundtrack Reflection
                         </p>

@@ -111,7 +111,7 @@
         },
         "courseTitle": {
           "type": "string",
-          "maxLength": 64,
+          "maxLength": 80,
           "description": "Optional tagged course title/code."
         },
         "examDateIso": {
@@ -136,7 +136,7 @@
         },
         "coopRoomId": {
           "type": "string",
-          "maxLength": 16,
+          "maxLength": 24,
           "description": "Optional 6-char Co-Op study table code."
         },
         "coopPeerCount": {

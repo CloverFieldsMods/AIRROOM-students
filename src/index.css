@@ -78,6 +78,16 @@
   transition: background 400ms ease, border-color 400ms ease, box-shadow 400ms ease;
 }
 
+.liquid-glass-modal {
+  position: relative;
+  background: #FCFBF8;
+  border: 1px solid var(--ps-border);
+  box-shadow:
+    0 24px 48px -18px rgba(27, 30, 27, 0.24),
+    0 2px 6px rgba(27, 30, 27, 0.06);
+  transition: background 400ms ease, border-color 400ms ease, box-shadow 400ms ease;
+}
+
 .liquid-glass-bar {
   background: rgba(246, 243, 236, 0.92);
   backdrop-filter: blur(12px);
@@ -179,6 +189,14 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 20px 44px -16px rgba(0, 0, 0, 0.48);
+}
+
+[data-ambient="dark"] .liquid-glass-modal {
+  background: #181920;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 52px -16px rgba(0, 0, 0, 0.65);
 }
 
 [data-ambient="dark"] .liquid-glass-bar {

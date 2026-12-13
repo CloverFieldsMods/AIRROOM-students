@@ -44,6 +44,7 @@ import type {
   LiveRoomState,
   ShareSnapshotPayload,
   StudentTasteProfile,
+  StudyBreakContext,
   Track,
   TransitionBridgeContext,
   WeeklyWrappedSummary,
@@ -636,6 +637,41 @@ export async function createPopStudioServer(
           ? Math.max(0, Math.min(10_000, Math.floor(rawBody.listenerCount)))
           : undefined;
       const isPublicBooth = Boolean(rawBody?.isPublicBooth);
+      const rawStudy =
+        rawBody?.studyContext && typeof rawBody.studyContext === "object"
+          ? (rawBody.studyContext as Record<string, unknown>)
+          : null;
+      const studyContext: StudyBreakContext | null = rawStudy
+        ? {
+            ...(typeof rawStudy.courseTitle === "string" && rawStudy.courseTitle.trim()
+              ? { courseTitle: rawStudy.courseTitle.trim().slice(0, 64) }
+              : {}),
+            ...(typeof rawStudy.daysUntilExam === "number" && Number.isFinite(rawStudy.daysUntilExam)
+              ? { daysUntilExam: Math.max(0, Math.min(365, Math.round(rawStudy.daysUntilExam))) }
+              : {}),
+            ...(rawStudy.timerPhase === "idle" ||
+            rawStudy.timerPhase === "running" ||
+            rawStudy.timerPhase === "paused" ||
+            rawStudy.timerPhase === "completed"
+              ? { timerPhase: rawStudy.timerPhase }
+              : {}),
+            ...(typeof rawStudy.elapsedMinutes === "number" && Number.isFinite(rawStudy.elapsedMinutes)
+              ? { elapsedMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.elapsedMinutes))) }
+              : {}),
+            ...(typeof rawStudy.remainingMinutes === "number" && Number.isFinite(rawStudy.remainingMinutes)
+              ? { remainingMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.remainingMinutes))) }
+              : {}),
+            ...(typeof rawStudy.totalMinutes === "number" && Number.isFinite(rawStudy.totalMinutes)
+              ? { totalMinutes: Math.max(1, Math.min(240, Math.round(rawStudy.totalMinutes))) }
+              : {}),
+            ...(typeof rawStudy.completedBlocks === "number" && Number.isFinite(rawStudy.completedBlocks)
+              ? { completedBlocks: Math.max(0, Math.min(500, Math.floor(rawStudy.completedBlocks))) }
+              : {}),
+            ...(typeof rawStudy.currentStreak === "number" && Number.isFinite(rawStudy.currentStreak)
+              ? { currentStreak: Math.max(0, Math.min(5000, Math.floor(rawStudy.currentStreak))) }
+              : {}),
+          }
+        : null;
 
       const kind: BreakKind =
         body?.kind === "intro" ||
@@ -693,6 +729,7 @@ export async function createPopStudioServer(
           isStationId,
           listenerCount,
           isPublicBooth,
+          studyContext,
         });
         res.status(proxied.status).json(proxied.data);
         return;
@@ -708,7 +745,10 @@ export async function createPopStudioServer(
         typeof listenerCount === "number" || isPublicBooth
           ? `${isPublicBooth ? "pub" : "live"}:${listenerCount ?? 0}`
           : "";
-      const cacheKey = `${broadcastSeed ?? ""}|${nonce}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${deepDive ? "deep" : "std"}`;
+      const studySig = studyContext
+        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${studyContext.completedBlocks ?? 0}`
+        : "";
+      const cacheKey = `${broadcastSeed ?? ""}|${nonce}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
       const cached = breakCache.get(cacheKey);
       if (cached && cached.audio) {
         res.json(cached);
@@ -736,6 +776,7 @@ export async function createPopStudioServer(
         isStationId,
         listenerCount,
         isPublicBooth,
+        studyContext,
       });
 
       try {
@@ -798,11 +839,12 @@ export async function createPopStudioServer(
           ? body.stationName.trim().slice(0, 48)
           : "AIRROOM";
 
-      const sampleLine = `Hey, it's ${host.name} on ${station}. Drop a record and let's spin.`;
+      const sampleLine = `Hey, it's ${host.name} on ${station}. Drop a record and let's settle into a clean study flow.`;
       const result = await synthesizeBanterAudio(
         [{ host: host.name, slot: "A", text: sampleLine }],
         [host, host],
         true,
+        { isPreview: true },
       );
       res.json({
         audio: result.audio,

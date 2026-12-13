@@ -9,6 +9,7 @@ import type {
   HostDuo,
   HostFormat,
   HostPersona,
+  StudyBreakContext,
   Track,
   TransitionBridgeContext,
   WeeklyWrappedAiInsights,
@@ -93,12 +94,12 @@ async function fetchSmartTrackDossier(
         const albumHint = track.album ? ` (album: "${track.album}")` : "";
         const yearHint = track.year ? ` (${track.year})` : "";
         const researchPrompt = `Research "${track.title}" by ${track.artist}${albumHint}${yearHint} using Google Search.
-Return 4 concise, verified, genuinely interesting factual bullet points (1 crisp sentence each, plain facts, no fluff) covering ALL four angles when available:
-[PRODUCTION] Producers, co-writers, distinctive synths/instruments, studio trick, vocal technique, or sample credit.
-[NEWS_CHARTS] Chart peak, awards/certifications, viral milestone, or recent 2025/2026 tour/live/album update for ${track.artist}.
-[POP_CULTURE] Film/TV sync, iconic live moment, memorable meme, lyric lore, or fan story tied to this track.
-[BACKSTORY] Surprising inspiration, demo origin, or behind-the-scenes recording anecdote.
-Only include facts verified by search results. Prefix each line strictly with [PRODUCTION], [NEWS_CHARTS], [POP_CULTURE], or [BACKSTORY].`;
+Return 4 concise, verified, genuinely interesting factual bullet points (1 crisp sentence each, plain facts, zero fluff) covering ALL four angles when available:
+[PRODUCTION] Exact producer(s), mix engineer, iconic synth/guitar/drum machine, vocal layer, or sample/interpolation source.
+[NEWS_CHARTS] Unexpected chart trajectory, sleeper-hit turnaround, award milestone, or recent 2025/2026 tour/live/album update for ${track.artist}.
+[POP_CULTURE] Film/TV needle-drop, festival highlight, lyric lore, or sharp cultural footprint tied to this track.
+[BACKSTORY] Surprising songwriting origin, voice-memo demo, studio accident, or behind-the-scenes recording detail.
+Avoid obvious Wikipedia bio fluff ("is a song by..."). Only include facts verified by search results. Prefix each line strictly with [PRODUCTION], [NEWS_CHARTS], [POP_CULTURE], or [BACKSTORY].`;
 
         const res = await Promise.race([
           getAi().models.generateContent({
@@ -330,6 +331,7 @@ interface PromptContext {
   wildcardTheme?: string;
   listenerCount?: number;
   isPublicBooth?: boolean;
+  studyContext?: StudyBreakContext | null;
 }
 
 function buildPublicAttendanceClause(
@@ -347,6 +349,63 @@ function buildPublicAttendanceClause(
   return `Today we have ${listenerCount} ${noun} tuned into the live booth together right now.`;
 }
 
+function buildStudyPromptCue(
+  studyContext?: StudyBreakContext | null,
+  kind?: BreakKind,
+): string {
+  if (!studyContext) return "";
+  const parts: string[] = [];
+
+  if (studyContext.courseTitle) {
+    let coursePart = `Active study course: "${studyContext.courseTitle}"`;
+    if (typeof studyContext.daysUntilExam === "number") {
+      if (studyContext.daysUntilExam === 0) {
+        coursePart += " (exam/deadline is TODAY)";
+      } else if (studyContext.daysUntilExam === 1) {
+        coursePart += " (exam/deadline is TOMORROW)";
+      } else if (studyContext.daysUntilExam <= 10) {
+        coursePart += ` (${studyContext.daysUntilExam} days until exam)`;
+      }
+    }
+    parts.push(coursePart);
+  }
+
+  if (studyContext.timerPhase === "completed") {
+    const mins = studyContext.totalMinutes ? `${studyContext.totalMinutes}-minute ` : "";
+    const blocks =
+      typeof studyContext.completedBlocks === "number" && studyContext.completedBlocks > 0
+        ? ` (${studyContext.completedBlocks} completed today)`
+        : "";
+    parts.push(
+      `Study timer milestone: listener JUST completed a ${mins}focus block${blocks}—give a brief, warm breather nod before rolling the track`,
+    );
+  } else if (studyContext.timerPhase === "running") {
+    const elapsed = studyContext.elapsedMinutes ?? 0;
+    const remaining = studyContext.remainingMinutes ?? 0;
+    const total = studyContext.totalMinutes ?? 25;
+    if (remaining > 0 && remaining <= 5) {
+      parts.push(
+        `Study timer status: final stretch (${remaining} min left in this ${total}m block)`,
+      );
+    } else if (elapsed >= Math.max(8, Math.floor(total * 0.48)) && remaining > 5) {
+      parts.push(
+        `Study timer status: deep in the middle of a ${total}m sprint (${elapsed}m in, ${remaining}m to go)`,
+      );
+    } else if (kind === "intro" || elapsed <= 4) {
+      parts.push(`Study timer status: kicking off a fresh ${total}m focus block`);
+    }
+  } else if (studyContext.timerPhase === "paused") {
+    parts.push("Study timer status: paused for a quick breather or coffee refill");
+  }
+
+  if (typeof studyContext.currentStreak === "number" && studyContext.currentStreak >= 2) {
+    parts.push(`Study streak: ${studyContext.currentStreak} days running`);
+  }
+
+  if (parts.length === 0) return "";
+  return `\nListener Study Desk Context (weave at most ONE brief, natural peer-to-peer aside when it fits—never lecture or sound like a productivity coach):\n- ${parts.join("\n- ")}`;
+}
+
 type DialoguePacingTier = "short" | "medium" | "long";
 
 function countWordsSimple(text: string): number {
@@ -359,6 +418,8 @@ function resolveDialoguePacingTier(
   mode: "standard" | "intro" | "outro" | "deep",
   length: BanterLength,
   recentBreaks: string[],
+  studyContext?: StudyBreakContext | null,
+  trackIndex?: number,
 ): DialoguePacingTier {
   if (length === "short") return "short";
   if (length === "deep" || mode === "deep") return "long";
@@ -369,29 +430,43 @@ function resolveDialoguePacingTier(
 
   if (mode === "intro") {
     if (r < 0.25) return "short";
-    if (r < 0.65) return "medium";
+    if (r < 0.72) return "medium";
     return "long";
   }
 
   if (mode === "outro") {
-    return r < 0.4 ? "short" : "medium";
+    return r < 0.45 ? "short" : "medium";
   }
 
-  // Default "balanced" mix: deliberately alternate unpredictably between quick 1-2 line hits,
-  // mid-length chats, and longer story/banter breaks so pacing never feels uniform.
-  if (lastWordCount >= 68) {
-    if (r < 0.52) return "short";
-    if (r < 0.88) return "medium";
-    return "long";
+  // Milestone timer completion deserves a quick celebratory beat + music lore
+  if (studyContext?.timerPhase === "completed") {
+    return r < 0.65 ? "medium" : "long";
   }
-  if (lastWordCount > 0 && lastWordCount <= 38) {
-    if (r < 0.16) return "short";
-    if (r < 0.48) return "medium";
+
+  // Adaptive Mix ("balanced" = a bit of all):
+  // Mix focus-friendly quick hits during deep study sprints with crisp banter
+  // and occasional deeper story dives—never two long breaks back-to-back.
+  if (lastWordCount >= 66) {
+    return r < 0.62 ? "short" : "medium";
+  }
+  if (lastWordCount > 0 && lastWordCount <= 36) {
+    if (r < 0.24) return "short";
+    if (r < 0.66) return "medium";
     return "long";
   }
 
-  if (r < 0.34) return "short";
-  if (r < 0.66) return "medium";
+  const inActiveSprint = studyContext?.timerPhase === "running";
+  if (inActiveSprint) {
+    if (typeof trackIndex === "number" && trackIndex > 0 && trackIndex % 3 === 0 && r > 0.45) {
+      return "long";
+    }
+    if (r < 0.48) return "short";
+    if (r < 0.84) return "medium";
+    return "long";
+  }
+
+  if (r < 0.36) return "short";
+  if (r < 0.72) return "medium";
   return "long";
 }
 
@@ -406,25 +481,25 @@ function buildWordBudget(
 } {
   if (pacing === "short") {
     return {
-      turnsLabel: isSolo ? "1 to 2 brisk, punchy spoken lines" : "2 snappy alternating turns",
-      wordsLabel: "24 and 46 words total",
+      turnsLabel: isSolo ? "1 to 2 brisk, razor-sharp lines" : "2 snappy alternating turns",
+      wordsLabel: "22 and 40 words total",
       pacingDirective:
-        "PACING MODE — SHORT & PUNCHY: Keep this break super tight, razor-sharp, and quick (drop one killer specific insight, joke, or tease and launch right into the record).",
+        "PACING MODE — QUICK FOCUS HIT: Ultra-crisp, tight, and energizing. Drop one sharp liner-note detail, course nod, or witty reaction and launch straight into the music with zero fluff.",
     };
   }
   if (pacing === "long" || mode === "deep") {
     return {
-      turnsLabel: isSolo ? "4 to 5 vivid spoken lines" : "5 to 6 lively alternating turns",
-      wordsLabel: "95 and 142 words total",
+      turnsLabel: isSolo ? "4 vivid spoken lines" : "4 to 6 crisp alternating turns",
+      wordsLabel: "86 and 128 words total",
       pacingDirective:
-        "PACING MODE — EXPANSIVE STORY / DEEP CHAT: Stretch out naturally with a genuine mini-story, playful debate, or surprising behind-the-track anecdote before rolling the song.",
+        "PACING MODE — DEEP STORY & BANTER: Unpack a genuinely surprising studio/sample/artist story with crisp co-host ping-pong reactions before rolling the song—keep every line tight, never rambling.",
     };
   }
   return {
     turnsLabel: isSolo ? "2 to 3 natural spoken lines" : "3 to 4 dynamic alternating turns",
-    wordsLabel: mode === "intro" ? "50 and 78 words total" : "52 and 86 words total",
+    wordsLabel: mode === "intro" ? "46 and 74 words total" : "46 and 76 words total",
     pacingDirective:
-      "PACING MODE — MID-LENGTH BANTER: Keep a brisk, natural studio rhythm—enough room for one sharp exchange, real trivia hook, or teasing riff without dragging.",
+      "PACING MODE — CRISP CO-HOST EXCHANGE: Keep rhythmic momentum—one sharp trivia hook or study-desk observation traded cleanly between hosts with zero wasted throat-clearing.",
   };
 }
 
@@ -495,14 +570,16 @@ Audience & Liner-Note Framing (Ages 18–26 Studying Students):
 
 Craft, Intelligence & Anti-Repetition Rules:
 - ${pacingDirective}${leadGuard}${openerGuard}
-- Use the provided researched trivia naturally: weave real producers, samples, recent tour/chart buzz, pop culture callbacks, or track-to-track links into casual conversation—NEVER recite Wikipedia summaries or list facts robotically.
-- Zero repetitive formulas: NEVER reuse the same sentence cadence, joke pattern, or transition style across consecutive breaks. Vary how you enter each break (jump straight into an image, an observation, a playful disagreement, a lyric detail, a question, or a dry aside).
-- Sound 100% unscripted and alive: use contractions ("we're", "didn't", "that's", "you're"), crisp mid-thought pauses ("—", "..."), and varied turn lengths (mix snappy 3–6 word reactions with vivid longer observations) so delivery never sounds templated.
-- Personality contrast is everything: lean HARD into each host's specific persona, blind spots, teasing dynamic, and humor style. Let them lovingly roast each other, finish each other's jokes, push back playfully, or get unexpectedly nerdy.
-- STRICTLY BANNED clichés & overused AI radio phrases: never use "Coming up next", "Did you know", "Without further ado", "Sit back and relax", "Pure magic", "Timeless classic", "Speaking of...", "That never gets old", "Take it away", "Drop the needle", "Let's spin it", "Hits different", "Zero skips", "No skips", "Full confession", "Pleading the fifth", "Catching my breath", "Turn it up", "Monitors up", "Speak for yourself", or "Let is".
+- Use the provided researched trivia naturally: weave real producers, samples, chord/synth choices, recent tour/chart buzz, pop culture callbacks, or track-to-track links into casual conversation—NEVER recite Wikipedia summaries or list facts robotically.
+- Zero repetitive formulas: NEVER reuse the same sentence cadence, joke pattern, or transition style across consecutive breaks. Vary how you enter each break (jump straight into a detail, an observation, a playful disagreement, a lyric moment, a question, or a dry aside).
+- Crisp co-host back-and-forth: write tight, natural conversational ping-pong where turns actually react to the specific previous line—skip bloated preamble, keep most lines 1–2 crisp sentences, and avoid artificial announcer signposts.
+- Sound 100% unscripted and alive: use contractions ("we're", "didn't", "that's", "you're"), crisp mid-thought pauses ("—"), and varied turn lengths (mix 4–8 word sharp reactions with vivid music-lore observations).
+- Personality contrast is everything: lean HARD into each host's specific persona, blind spots, teasing dynamic, and humor style. Let them lovingly roast each other, finish each other's jokes, push back playfully, or geek out over a mix detail.
+- Study-aware, never preachy: if active course or study timer context is given, slip in at most one effortless peer-to-peer nod (like celebrating finishing a block or clocking an exam week) without lecturing or sounding like a generic study coach.
+- STRICTLY BANNED clichés & overused AI radio filler: NEVER use "Coming up next", "Did you know", "Without further ado", "Sit back and relax", "Pure magic", "Timeless classic", "Speaking of...", "Speaking of which", "That never gets old", "Take it away", "Drop the needle", "Let's spin it", "Hits different", "Zero skips", "No skips", "Full confession", "Pleading the fifth", "Catching my breath", "Turn it up", "Monitors up", "Speak for yourself", "Alright guys", "Lock in and vibe", or "Let is".
 - Dual text formatting:
   * "text": clean, crisp spoken dialogue for reading on screen and standard TTS. Use natural words like "Haha," or "Wait—" and NEVER include brackets [laughs], XML tags <laugh>, pipes |mhm|, asterisks, markdown, or emojis.
-  * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the very start of the opening welcome sentence). Example: {"host": "${hostA.name}", "text": "Haha, wait—you seriously didn't know that?", "speechText": "<laugh> Wait—you seriously didn't know that?"}.`;
+  * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the start of turn 1 of an intro). Example: {"host": "${hostA.name}", "text": "Wait—you seriously didn't know that?", "speechText": "|oh| Wait—you seriously didn't know that?"}.`;
 
   if (mode === "intro") {
     return `You are writing the live opening Show Intro and Liner Notes for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
@@ -588,8 +665,30 @@ function sanitizeSourceUrl(raw: unknown): string | null {
   }
 }
 
+const RADIO_CLICHE_PREFIX_REGEX =
+  /^(?:(?:coming up next|without further ado|sit back and relax|let's spin it|drop the needle|take it away|alright guys|so anyway|well, honestly|speaking of which|did you know that|did you know)[:,\-—!\s]+)+/i;
+
+const RADIO_CLICHE_PHRASE_REGEX =
+  /\b(?:without further ado|sit back and relax|pure magic|timeless classic|drop the needle|let's spin it|hits different|no skips|zero skips|pleading the fifth)\b[,!\s]*/gi;
+
+function scrubRadioClichesAndFiller(raw: string): string {
+  let cleaned = raw
+    .replace(RADIO_CLICHE_PREFIX_REGEX, "")
+    .replace(RADIO_CLICHE_PHRASE_REGEX, " ")
+    .replace(/\b(?:let is)\b/gi, "let's")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/^[,.\-—\s]+/, "")
+    .trim();
+
+  if (cleaned && /^[a-z]/.test(cleaned)) {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return cleaned || raw.trim();
+}
+
 function cleanDisplayDialogueText(raw: string): string {
-  return raw
+  const stripped = raw
     .replace(/<(?:laugh|chuckle|gasp|breath|sigh)>/gi, "")
     .replace(/\|([a-zA-Z-]{1,12})\|/g, "$1")
     .replace(/\[[^\]]*\]/g, "")
@@ -597,6 +696,7 @@ function cleanDisplayDialogueText(raw: string): string {
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;!?])/g, "$1")
     .trim();
+  return scrubRadioClichesAndFiller(stripped);
 }
 
 function cleanStudioSpeechText(raw: string, fallbackDisplay: string): string | undefined {
@@ -618,7 +718,10 @@ function cleanStudioSpeechText(raw: string, fallbackDisplay: string): string | u
         ? `|${token}|`
         : inner.trim();
     })
+    .replace(RADIO_CLICHE_PREFIX_REGEX, "")
+    .replace(RADIO_CLICHE_PHRASE_REGEX, " ")
     .replace(/\s+/g, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
     .trim();
 
   if (!cleaned || cleaned === fallbackDisplay) {
@@ -2159,6 +2262,7 @@ export interface BanterScriptOptions {
   bridgeContext?: TransitionBridgeContext | null;
   callInNote?: { callerName: string; transcript: string } | null;
   clockContext?: ClockWeatherContext | null;
+  studyContext?: StudyBreakContext | null;
   isStationId?: boolean;
   listenerCount?: number;
   isPublicBooth?: boolean;
@@ -2201,6 +2305,7 @@ export async function generateBanterScript(
     wildcardTheme,
     listenerCount,
     isPublicBooth,
+    studyContext: options.studyContext ?? null,
   };
 
   const recentLines = (options.recentBreaks ?? [])
@@ -2227,6 +2332,8 @@ export async function generateBanterScript(
     promptMode,
     banterLength,
     recentLines,
+    options.studyContext,
+    options.trackIndex,
   );
   const forbiddenOpeners = extractRecentOpeningStarters(recentLines);
   const lastLead = detectLastLeadSpeaker(recentLines, hostA, hostB);
@@ -2371,13 +2478,17 @@ export async function generateBanterScript(
       } nod if it fits smoothly.`
     : "";
 
+  const isStationId = resolvedKind === "station-id" || Boolean(options.isStationId);
+
+  const studyCueLine = isStationId
+    ? ""
+    : buildStudyPromptCue(options.studyContext, resolvedKind);
+
   const callInDirective = options.callInNote
     ? `\nLIVE LISTENER CALL-IN VOICE MEMO JUST AIRED: A listener named "${options.callInNote.callerName || "a caller"}" just left this voice memo on air right before you speak: "${
         options.callInNote.transcript || "(caller dropped a quick voice shoutout for the booth)"
       }". React directly and warmly to ${options.callInNote.callerName || "our caller"}'s voice note first with real humor or appreciation, THEN cue up "${next.title}" by ${next.artist}.`
     : "";
-
-  const isStationId = resolvedKind === "station-id" || Boolean(options.isStationId);
 
   // Smart research on most breaks (intro, standard breaks, deep dives, bridges);
   // keep Station IDs fast using any cached dossier nugget without blocking on network search.
@@ -2486,10 +2597,10 @@ export async function generateBanterScript(
     resolvedKind === "intro" || !prev
       ? `Opening the "${showLabel}" broadcast (${countLabel}) for 18–26 studying students.${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a vivid, smart, ultra-human opening Show Intro & Liner Notes with ${speakerLabel} welcoming listeners and launching straight into this opening record.`
+        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a vivid, smart, ultra-human opening Show Intro & Liner Notes with ${speakerLabel} welcoming listeners and launching straight into this opening record.`
       : `Station: "${showLabel}"${positionCue} (audience: 18–26 studying students).${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, character-rich radio break & Liner Notes between these two tracks with ${speakerLabel}—make sure its length and rhythm match the pacing directive and avoid repeating anything from earlier breaks.`;
+        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, character-rich radio break & Liner Notes between these two tracks with ${speakerLabel}—make sure its length and rhythm match the pacing directive and avoid repeating anything from earlier breaks.`;
 
   if (!process.env.GEMINI_API_KEY) {
     if (options.callInNote) {

@@ -1,12 +1,41 @@
 import { randomBytes } from "node:crypto";
+import { GoogleGenAI } from "@google/genai";
 import { EdgeTTS } from "node-edge-tts";
-import { getVoiceOption, sanitizeHostDuo } from "../src/lib/hosts.ts";
+import {
+  buildHostVoiceStyle,
+  getVoiceOption,
+  sanitizeHostDuo,
+  type GeminiPrebuiltVoice,
+} from "../src/lib/hosts.ts";
 import type { BanterTurn, HostDuo, HostPersona } from "../src/types.ts";
 
+const GEMINI_TTS_TIMEOUT_MS = 18_000;
 const EDGE_TTS_TIMEOUT_MS = 15_000;
 const EDGE_TTS_IDLE_CLOSE_MS = 120_000;
 const EDGE_TTS_MIN_GAP_MS = 35;
 const EDGE_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3";
+
+let cachedTtsAi: GoogleGenAI | null = null;
+let cachedTtsKey: string | undefined;
+let geminiTtsCooldownUntil = 0;
+
+function getTtsAi(): GoogleGenAI | null {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) return null;
+  if (!cachedTtsAi || cachedTtsKey !== key) {
+    cachedTtsKey = key;
+    cachedTtsAi = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
 
 export interface SynthesizedBanterAudio {
   audio: string | null;
@@ -101,6 +130,241 @@ function stripExpressiveSpeechMarkup(text: string): string {
     .trim();
 }
 
+/**
+ * Prepares a clean line for Gemini TTS: preserves supported vocal cues
+ * (<laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh|) while scrubbing unsupported
+ * markup, smart-quotes, or awkward dash punctuation.
+ */
+function prepareGeminiSpeechText(text: string, allowExpressiveCues: boolean): string {
+  let cleaned = text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/\*+/g, "")
+    .replace(/\s*—\s*/g, ", ")
+    .replace(/\s*\.\.\.\s*/g, ", ");
+
+  if (allowExpressiveCues) {
+    cleaned = cleaned
+      .replace(/<(chuckle|sigh)>/gi, (_m, tag: string) =>
+        tag.toLowerCase() === "chuckle" ? "<laugh>" : "<breath>",
+      )
+      .replace(/<(?!\/?(?:laugh|gasp|breath)\b)[^>]*>/gi, "")
+      .replace(/\|([^|]{1,16})\|/g, (_m, tok: string) => {
+        const lower = tok.trim().toLowerCase();
+        return lower === "yeah" || lower === "mhm" || lower === "oh"
+          ? `|${lower}|`
+          : tok.trim();
+      });
+  } else {
+    cleaned = stripExpressiveSpeechMarkup(cleaned);
+  }
+
+  return cleaned
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .trim();
+}
+
+function pickDistinctGeminiVoices(
+  hostA: HostPersona,
+  hostB: HostPersona,
+): [GeminiPrebuiltVoice, GeminiPrebuiltVoice] {
+  const optA = getVoiceOption(hostA.voice);
+  const optB = getVoiceOption(hostB.voice);
+  const voiceA = optA.geminiVoice;
+  let voiceB = optB.geminiVoice;
+
+  if (voiceB === voiceA) {
+    const malePool: GeminiPrebuiltVoice[] = ["Charon", "Puck", "Fenrir"];
+    const femalePool: GeminiPrebuiltVoice[] = ["Zephyr", "Kore"];
+    const preferredPool = optB.gender === "female" ? femalePool : malePool;
+    const alt = preferredPool.find((v) => v !== voiceA);
+    voiceB =
+      alt ??
+      (["Zephyr", "Charon", "Kore", "Puck", "Fenrir"] as GeminiPrebuiltVoice[]).find(
+        (v) => v !== voiceA,
+      ) ??
+      "Zephyr";
+  }
+
+  return [voiceA, voiceB];
+}
+
+function extractInlineAudioData(response: unknown): {
+  data: string;
+  mimeType: string;
+} | null {
+  const res = response as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          inlineData?: { data?: string; mimeType?: string };
+        }>;
+      };
+    }>;
+  };
+  const parts = res?.candidates?.[0]?.content?.parts ?? [];
+  for (const part of parts) {
+    const data = part?.inlineData?.data;
+    if (typeof data === "string" && data.length > 64) {
+      return {
+        data,
+        mimeType: part?.inlineData?.mimeType || "audio/wav",
+      };
+    }
+  }
+  return null;
+}
+
+async function synthesizeWithGeminiTts(
+  turns: BanterTurn[],
+  hostA: HostPersona,
+  hostB: HostPersona,
+  singleSpeaker: boolean,
+  isPreview = false,
+): Promise<{ audio: string; mimeType: string } | null> {
+  const ttsAi = getTtsAi();
+  if (!ttsAi || Date.now() < geminiTtsCooldownUntil) {
+    return null;
+  }
+
+  const validTurns = turns.filter((turn) => {
+    const clean = stripExpressiveSpeechMarkup(turn.speechText || turn.text);
+    return Boolean(clean && /[a-zA-Z0-9]/.test(clean));
+  });
+  if (validTurns.length === 0) return null;
+
+  const isMultiSpeaker = !singleSpeaker && validTurns.length > 1;
+  const hasExpressiveCues = validTurns.some((turn) =>
+    /<(?:laugh|gasp|breath)>|\|(?:yeah|mhm|oh)\|/i.test(turn.speechText || ""),
+  );
+
+  // Use gemini-3.8-flash-tts for multi-speaker dialogue & expressive cues;
+  // use gemini-3.8-flash-lite-tts for fast clean single-speaker previews & solo lines.
+  const model =
+    isMultiSpeaker || (hasExpressiveCues && !isPreview)
+      ? "gemini-3.8-flash-tts"
+      : "gemini-3.8-flash-lite-tts";
+
+  try {
+    if (isMultiSpeaker) {
+      const [voiceA, voiceB] = pickDistinctGeminiVoices(hostA, hostB);
+      const styleA = buildHostVoiceStyle(hostA);
+      const styleB = buildHostVoiceStyle(hostB);
+
+      const parts = validTurns.map((turn) => {
+        const persona = resolveTurnPersona(turn, hostA, hostB);
+        const isB = persona.name.toLowerCase() === hostB.name.toLowerCase();
+        const speakerName = isB ? hostB.name : hostA.name;
+        const rawLine = turn.speechText || turn.text;
+        const spokenLine = prepareGeminiSpeechText(rawLine, true);
+        return {
+          text: `${speakerName}: ${spokenLine}`,
+          speechMetadata: {
+            speaker: speakerName,
+            style: isB ? styleB : styleA,
+          },
+        };
+      });
+
+      const response = await Promise.race([
+        ttsAi.models.generateContent({
+          model,
+          contents: [{ role: "user", parts }],
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              multiSpeakerVoiceConfig: {
+                speakerVoiceConfigs: [
+                  {
+                    speaker: hostA.name,
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: voiceA },
+                    },
+                  },
+                  {
+                    speaker: hostB.name,
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: voiceB },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Gemini TTS timed out")), GEMINI_TTS_TIMEOUT_MS),
+        ),
+      ]);
+
+      const extracted = extractInlineAudioData(response);
+      if (!extracted) {
+        throw new Error("Gemini multi-speaker TTS returned no audio.");
+      }
+      return { audio: extracted.data, mimeType: extracted.mimeType };
+    }
+
+    const soloHost = resolveTurnPersona(validTurns[0], hostA, hostB);
+    const soloOpt = getVoiceOption(soloHost.voice);
+    const soloStyle = buildHostVoiceStyle(soloHost);
+    const allowCues = model === "gemini-3.8-flash-tts";
+    const mergedText = validTurns
+      .map((turn) =>
+        prepareGeminiSpeechText(turn.speechText || turn.text, allowCues),
+      )
+      .filter(Boolean)
+      .join(" ");
+
+    if (!mergedText) return null;
+
+    const response = await Promise.race([
+      ttsAi.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: mergedText,
+                speechMetadata: {
+                  style: soloStyle,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: soloOpt.geminiVoice },
+            },
+          },
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Gemini TTS timed out")), GEMINI_TTS_TIMEOUT_MS),
+      ),
+    ]);
+
+    const extracted = extractInlineAudioData(response);
+    if (!extracted) {
+      throw new Error("Gemini solo TTS returned no audio.");
+    }
+    return { audio: extracted.data, mimeType: extracted.mimeType };
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate/i.test(msg)) {
+      geminiTtsCooldownUntil = Date.now() + 3 * 60_000;
+    }
+    console.warn(`[tts] Gemini TTS (${model}) failed, falling back:`, msg);
+    throw err;
+  }
+}
+
 function buildVoiceInnerSsml(
   rawText: string,
   baseSpeed: number,
@@ -114,9 +378,9 @@ function buildVoiceInnerSsml(
 
 /**
  * Generates valid silent MPEG-2 Layer III 24kHz 96kbps mono frames (288 bytes = 24ms/frame).
- * Used for subtle co-host handoffs (5 frames = 120ms).
+ * Used only in Edge TTS backup fallback between turns.
  */
-function makeSilentMp3Gap24k96kMono(frameCount = 5): Buffer {
+function makeSilentMp3Gap24k96kMono(frameCount = 4): Buffer {
   const frameSize = 288;
   const gap = Buffer.alloc(frameSize * frameCount, 0);
   for (let i = 0; i < frameCount; i++) {
@@ -129,7 +393,7 @@ function makeSilentMp3Gap24k96kMono(frameCount = 5): Buffer {
   return gap;
 }
 
-const TURN_BREATH_GAP_MP3 = makeSilentMp3Gap24k96kMono(5);
+const TURN_BREATH_GAP_MP3 = makeSilentMp3Gap24k96kMono(4);
 
 type EdgeSocket = Awaited<ReturnType<EdgeTTS["_connectWebSocket"]>>;
 
@@ -353,7 +617,6 @@ async function synthesizeSingleEdgeSsml(
   } catch (err) {
     closePersistentSocket();
     const msg = err instanceof Error ? err.message : String(err);
-    // Do not hammer reconnects if Edge already rejected handshake with 429 or invalid SSML (1007)
     if (allowReconnectRetry && !isRateLimitError(err) && !msg.includes("1007")) {
       return synthesizeSingleEdgeSsml(ssml, false);
     }
@@ -409,7 +672,6 @@ async function runEdgeTtsTurns(items: EdgeTurnSpec[]): Promise<Buffer> {
               `[tts] Edge turn ${i + 1}/${items.length} (${candidate.voice}) failed:`,
               err instanceof Error ? err.message : String(err),
             );
-            // If Edge rate-limited handshakes, abort remaining candidate attempts instead of worsening 429
             if (isRateLimitError(err)) {
               break outer;
             }
@@ -460,7 +722,6 @@ async function synthesizeWithEdgeNeuralTts(
   const sameVoiceFallback = !singleSpeaker && primaryA.voice === primaryB.voice;
   const speedA = hostA.speed ?? 1.0;
   const pitchA = hostA.pitch ?? 1.0;
-  // Subtle complementary booth contrast in duo mode while keeping Hosts tab voice identity intact
   const offsetA = singleSpeaker ? 0 : sameVoiceFallback ? -6 : -2;
   const rateOffsetA = singleSpeaker ? 0 : -1;
 
@@ -595,12 +856,39 @@ export async function synthesizeBanterAudio(
   turns: BanterTurn[],
   rawHosts?: HostDuo,
   forceSingleSpeaker = false,
+  options?: { isPreview?: boolean },
 ): Promise<SynthesizedBanterAudio> {
   const [hostA, hostB] = sanitizeHostDuo(rawHosts);
   const singleSpeaker =
     forceSingleSpeaker || isSingleSpeakerBreak(turns, hostA, hostB);
+  let geminiQuotaHit = false;
 
-  // 1. Primary Unlimited Free HD Neural Voices (24kHz 96kbps MP3, pooled WebSocket, zero quota limits)
+  // 1. Primary Studio-Grade Gemini TTS (single-take multi-speaker WAV with Voice Design & backchanneling)
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      const geminiAudio = await synthesizeWithGeminiTts(
+        turns,
+        hostA,
+        hostB,
+        singleSpeaker,
+        Boolean(options?.isPreview),
+      );
+      if (geminiAudio) {
+        return {
+          audio: geminiAudio.audio,
+          mimeType: geminiAudio.mimeType,
+        };
+      }
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+        geminiQuotaHit = true;
+      }
+    }
+  }
+
+  // 2. Fallback Neural Voices (if Gemini TTS key unavailable or rate-limited)
   try {
     const neuralAudio = await synthesizeWithEdgeNeuralTts(
       turns,
@@ -611,12 +899,18 @@ export async function synthesizeBanterAudio(
     return {
       audio: neuralAudio,
       mimeType: "audio/mpeg",
+      ...(geminiQuotaHit
+        ? {
+            ttsQuotaExceeded: true,
+            ttsNotice: "Studio Gemini voice quota busy — playing neural backup voices.",
+          }
+        : {}),
     };
   } catch {
-    // Fall through to unlimited server-side backup voices
+    // Fall through to backup broadcast voices
   }
 
-  // 2. Server-side backup audio (ensures spoken hosts even if Edge Neural endpoint is temporarily unreachable)
+  // 3. Server-side backup audio
   try {
     const backupAudio = await synthesizeWithTranslateTts(
       turns,
@@ -627,15 +921,17 @@ export async function synthesizeBanterAudio(
     return {
       audio: backupAudio,
       mimeType: "audio/mpeg",
-      ttsNotice: "Neural voice service busy — playing backup broadcast voices.",
+      ttsNotice: "Studio voice service busy — playing backup broadcast voices.",
+      ...(geminiQuotaHit ? { ttsQuotaExceeded: true } : {}),
     };
   } catch {
     // Fall through cleanly to device/browser voices if offline
   }
 
-  // 3. Clean handoff to gender-matched browser/system voices or live captions
+  // 4. Clean handoff to browser/system voices or live captions
   return {
     audio: null,
     mimeType: null,
+    ...(geminiQuotaHit ? { ttsQuotaExceeded: true } : {}),
   };
 }

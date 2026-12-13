@@ -15,6 +15,7 @@ import type {
   RecordStoreOffer,
   ShareSnapshotPayload,
   StudentTasteProfile,
+  StudyBreakContext,
   Track,
   TransitionBridgeContext,
   WeeklyWrappedAiInsights,
@@ -387,6 +388,7 @@ function buildDirectDeviceBreak(
     bridgeContext?: TransitionBridgeContext | null;
     listenerCount?: number;
     isPublicBooth?: boolean;
+    studyContext?: StudyBreakContext | null;
   },
   wikiFact: { fact: string; source: BreakSource } | null,
 ): BreakResponse {
@@ -432,6 +434,17 @@ function buildDirectDeviceBreak(
           : ` Today we have ${params.listenerCount} listeners locked into the public booth studying together.`
         : ` Today we have ${params.listenerCount} listeners tuned into this booth right now.`
       : "";
+  const studySnippet = params.studyContext?.timerPhase === "completed"
+    ? ` Congrats on wrapping that ${params.studyContext.totalMinutes ?? 25}-minute block${params.studyContext.courseTitle ? ` for ${params.studyContext.courseTitle}` : ""}.`
+    : params.studyContext?.courseTitle
+      ? ` Keeping pace with ${params.studyContext.courseTitle}${
+          typeof params.studyContext.remainingMinutes === "number" &&
+          params.studyContext.timerPhase === "running" &&
+          params.studyContext.remainingMinutes > 0
+            ? ` (${params.studyContext.remainingMinutes} min left on the clock)`
+            : ""
+        }.`
+      : "";
 
   if (kind === "outro") {
     turns.push({
@@ -452,7 +465,7 @@ function buildDirectDeviceBreak(
     turns.push({
       host: hostA.name,
       slot: "A",
-      text: `Welcome to ${station} on ${freq}! I'm ${hostA.name}${solo ? "" : `, here with ${hostB.name}`}.${attendanceSnippet} Opening tonight's ${params.trackCount || "fresh"}-record study stack with ${t.artist}'s "${t.title}"${yearNote}.`,
+      text: `Welcome to ${station} on ${freq}! I'm ${hostA.name}${solo ? "" : `, here with ${hostB.name}`}.${attendanceSnippet}${studySnippet} Opening tonight's ${params.trackCount || "fresh"}-record study stack with ${t.artist}'s "${t.title}"${yearNote}.`,
     });
     if (!solo && pacing !== "short") {
       turns.push({
@@ -595,6 +608,7 @@ export async function generateBreakSmart(payload: {
   isStationId?: boolean;
   listenerCount?: number;
   isPublicBooth?: boolean;
+  studyContext?: StudyBreakContext | null;
 }): Promise<BreakResponse | null> {
   if (hasBackendApi()) {
     try {
