@@ -482,9 +482,167 @@ export function getNextLockedPressingTier(
   return null;
 }
 
+export function inferPressingPattern(item: {
+  patternType?: VinylPatternType | null;
+  pressingType?: VinylPressingType | null;
+  label?: string | null;
+  vinylColorLabel?: string | null;
+  editionLabel?: string | null;
+}): VinylPatternType | null {
+  if (item.patternType) return item.patternType;
+  if (item.pressingType === "liquid") return "liquid";
+  if (item.pressingType === "splatter") return "splatter";
+  const label = (item.label ?? item.vinylColorLabel ?? item.editionLabel ?? "").trim();
+  if (!label) return null;
+  if (/\b(liquid|blood[\s-]?fill|water[\s-]?fill|milkshake|oil[\s-]?fill)\b/i.test(label)) {
+    return "liquid";
+  }
+  if (/\b(splatter|confetti)\b/i.test(label)) return "splatter";
+  if (/\b(pinwheel|quad(?:rant)?|pie\s*slice)\b/i.test(label)) return "pinwheel";
+  if (/\b(half[-\s]*(?:and|&|\/)[-\s]*half|bi-?colou?r|tri-?colou?r|split|a-?side\s*\/?\s*b-?side)\b/i.test(label)) {
+    return "split";
+  }
+  if (/\b(colou?r[-\s]*in[-\s]*colou?r|moon\s*phase|eclipse)\b/i.test(label)) {
+    return "color-in-color";
+  }
+  if (/\b(swirl|cornetto|tie[-\s]*dye|spiral)\b/i.test(label)) return "swirl";
+  if (/\b(marbl(?:e|ed|ing)|galaxy|nebula|smoke\s*marble)\b/i.test(label)) return "marble";
+  return null;
+}
+
+export function getPressingRarityScore(item: {
+  tier?: VinylPressingTier;
+  pressingType?: VinylPressingType | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
+  isTranslucent?: boolean;
+  primaryHex?: string | null;
+  vinylColorHex?: string | null;
+  label?: string | null;
+  vinylColorLabel?: string | null;
+  editionLabel?: string | null;
+  vaultTag?: string | null;
+  pressingPhotoUrl?: string | null;
+  artUrl?: string | null;
+  source?: string | null;
+}): number {
+  const pattern = inferPressingPattern(item);
+  const label = (item.label ?? item.vinylColorLabel ?? item.editionLabel ?? "").trim();
+  const hex = (item.primaryHex ?? item.vinylColorHex ?? "").toUpperCase();
+
+  let base = 100; // Classic Black fallback
+  if (item.pressingType === "liquid" || pattern === "liquid" || item.tier === "liquid") {
+    base = 500;
+  } else if (item.pressingType === "splatter" || pattern === "splatter" || item.tier === "splatter") {
+    base = 460;
+  } else if (pattern === "pinwheel") {
+    base = 440;
+  } else if (pattern === "split") {
+    base = 430;
+  } else if (pattern === "swirl") {
+    base = 420;
+  } else if (pattern === "color-in-color") {
+    base = 410;
+  } else if (pattern === "marble") {
+    base = 400;
+  } else {
+    const isBlack =
+      !item.pressingType &&
+      (hex === "#16121F" ||
+        hex === "#181422" ||
+        /\b(classic black|180g black|standard black|black vinyl)\b/i.test(label));
+    if (isBlack) {
+      base = 100;
+    } else {
+      const translucentHex =
+        hex === "#CFE2F4" ||
+        hex === "#C9DDF2" ||
+        hex === "#DCE9F7" ||
+        hex === "#E5ECF6" ||
+        hex === "#9CE2CB" ||
+        hex === "#86EFAC";
+      const translucentText =
+        /\b(clear|transparent|translucent|crystal|frosted|coke bottle|milky|see[- ]?through|smoky|smoke|ice)\b/i.test(
+          label,
+        );
+      const isTrans =
+        item.isTranslucent === true ||
+        item.finish === "clear" ||
+        item.finish === "translucent" ||
+        item.finish === "smoke" ||
+        item.finish === "frosted" ||
+        item.finish === "milky" ||
+        translucentHex ||
+        translucentText ||
+        item.tier === "translucent";
+      if (isTrans) {
+        base =
+          item.finish === "clear"
+            ? 320
+            : item.finish === "smoke"
+              ? 316
+              : item.finish === "frosted"
+                ? 314
+                : item.finish === "milky"
+                  ? 312
+                  : 310;
+      } else {
+        base = item.finish === "metallic" ? 225 : 200;
+      }
+    }
+  }
+
+  let bonus = 0;
+  if (item.isTranslucent && base >= 400 && base < 500) bonus += 3;
+  if (item.vaultTag) bonus += 4;
+  if (item.pressingPhotoUrl) bonus += 2;
+  if (item.artUrl) bonus += 1;
+  if (item.source && item.source !== "standard" && item.source !== "auto") bonus += 1;
+  return base + bonus;
+}
+
+export function getPressingRarityShortLabel(item: {
+  tier?: VinylPressingTier;
+  pressingType?: VinylPressingType | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
+  isTranslucent?: boolean;
+  primaryHex?: string | null;
+  vinylColorHex?: string | null;
+  label?: string | null;
+  vinylColorLabel?: string | null;
+  editionLabel?: string | null;
+}): string {
+  const score = getPressingRarityScore(item);
+  if (score >= 500) return "Liquid";
+  if (score >= 460) return "Splatter";
+  if (score >= 400) {
+    const p = inferPressingPattern(item);
+    if (p === "pinwheel") return "Pinwheel";
+    if (p === "split") return "Split";
+    if (p === "swirl") return "Swirl";
+    if (p === "color-in-color") return "Color-in-Color";
+    if (p === "marble") return "Marble";
+    return "Pattern";
+  }
+  if (score >= 300) {
+    if (item.finish === "clear") return "Clear";
+    if (item.finish === "smoke") return "Smoke";
+    if (item.finish === "frosted") return "Frosted";
+    if (item.finish === "milky") return "Milky";
+    return "Translucent";
+  }
+  if (score >= 200) {
+    return item.finish === "metallic" ? "Metallic" : "Color";
+  }
+  return "180g Black";
+}
+
 export function classifyPressingTier(item: {
   tier?: VinylPressingTier;
   pressingType?: VinylPressingType | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
   isTranslucent?: boolean;
   primaryHex?: string | null;
   vinylColorHex?: string | null;
@@ -501,13 +659,15 @@ export function classifyPressingTier(item: {
   ) {
     return item.tier;
   }
-  if (item.pressingType === "liquid") return "liquid";
-  if (item.pressingType === "splatter") return "splatter";
+  const pattern = inferPressingPattern(item);
+  if (item.pressingType === "liquid" || pattern === "liquid") return "liquid";
+  if (item.pressingType === "splatter" || pattern === "splatter") return "splatter";
 
   const label = (item.label ?? item.vinylColorLabel ?? item.editionLabel ?? "").trim();
   const hex = (item.primaryHex ?? item.vinylColorHex ?? "").toUpperCase();
   if (
     !item.pressingType &&
+    (!pattern || pattern === "solid") &&
     (hex === "#16121F" ||
       hex === "#181422" ||
       /\b(classic black|180g black|standard black|black vinyl)\b/i.test(label))
@@ -520,12 +680,22 @@ export function classifyPressingTier(item: {
     hex === "#C9DDF2" ||
     hex === "#DCE9F7" ||
     hex === "#E5ECF6" ||
-    hex === "#9CE2CB";
+    hex === "#9CE2CB" ||
+    hex === "#86EFAC";
   const translucentText =
     /\b(clear|transparent|translucent|crystal|frosted|coke bottle|milky|see[- ]?through|smoky|smoke|ice)\b/i.test(
       label,
     );
-  if (item.isTranslucent === true || translucentHex || translucentText) {
+  if (
+    item.isTranslucent === true ||
+    item.finish === "clear" ||
+    item.finish === "translucent" ||
+    item.finish === "smoke" ||
+    item.finish === "frosted" ||
+    item.finish === "milky" ||
+    translucentHex ||
+    translucentText
+  ) {
     return "translucent";
   }
   return "color";
@@ -913,20 +1083,11 @@ export function buildFiveTierPressingVariants(
     });
   }
 
-  const isRichPattern = (p?: VinylPatternType | null) =>
-    p === "pinwheel" || p === "split" || p === "swirl" || p === "marble" || p === "color-in-color";
-
   for (const tier of PRESSING_TIER_ORDER) {
     if (byTier[tier].length > 1) {
-      byTier[tier].sort((a, b) => {
-        const pa = isRichPattern(a.patternType) ? 2 : 0;
-        const pb = isRichPattern(b.patternType) ? 2 : 0;
-        const va = a.vaultTag ? 2 : 0;
-        const vb = b.vaultTag ? 2 : 0;
-        const qa = pa + va + (a.pressingPhotoUrl ? 1 : 0);
-        const qb = pb + vb + (b.pressingPhotoUrl ? 1 : 0);
-        return qb - qa;
-      });
+      byTier[tier].sort(
+        (a, b) => getPressingRarityScore(b) - getPressingRarityScore(a),
+      );
     }
   }
 
@@ -936,7 +1097,7 @@ export function buildFiveTierPressingVariants(
     ...byTier.translucent,
     ...byTier.color,
     ...byTier.black,
-  ];
+  ].sort((a, b) => getPressingRarityScore(b) - getPressingRarityScore(a));
   return { byTier, all };
 }
 
@@ -992,28 +1153,30 @@ export function resolveTrackPressingAccess(
     track.album || track.title,
     track.art,
   );
-  const availableTiers = PRESSING_TIER_ORDER.filter(
-    (t) => fiveTierData.byTier[t].length > 0,
-  );
   const nextLockedTier = null;
   const unlockedVariants = fiveTierData.all.filter((v) =>
     unlockedSet.has(classifyPressingTier(v)),
   );
 
-  // Pick the highest unlocked tier that actually has a verified pressing
-  let highestTier: VinylPressingTier = "black";
-  for (const t of availableTiers) {
-    if (unlockedSet.has(t)) highestTier = t;
-  }
-
-  let activeDefault: PressingVariant | undefined;
-  if (matchedAlbum && classifyPressingTier(matchedAlbum.pressing) === highestTier) {
-    const discogsMatch = fiveTierData.byTier[highestTier].find(
-      (v) => v.source === "discogs" || v.source === "web-search" || v.source === "musicbrainz",
+  // Pick the highest-rarity unlocked variant:
+  // liquid > splatter & specialty patterns (pinwheel/split/swirl/color-in-color/marble) > translucent > color > black
+  const rarestUnlocked = unlockedVariants[0] ?? fiveTierData.byTier.black[0];
+  let activeDefault: PressingVariant | undefined = rarestUnlocked;
+  if (
+    matchedAlbum &&
+    rarestUnlocked &&
+    getPressingRarityScore(matchedAlbum.pressing) >=
+      getPressingRarityScore(rarestUnlocked)
+  ) {
+    const albumTier = classifyPressingTier(matchedAlbum.pressing);
+    const discogsMatch = fiveTierData.byTier[albumTier].find(
+      (v) =>
+        v.label.toLowerCase() === matchedAlbum.pressing.editionLabel.toLowerCase() ||
+        v.source === "discogs" ||
+        v.source === "web-search" ||
+        v.source === "musicbrainz",
     );
-    activeDefault = discogsMatch ?? fiveTierData.byTier[highestTier][0];
-  } else {
-    activeDefault = fiveTierData.byTier[highestTier][0] ?? fiveTierData.byTier.black[0];
+    activeDefault = discogsMatch ?? rarestUnlocked;
   }
 
   const effectiveDiscInfo: DiscArtMetadata = activeDefault

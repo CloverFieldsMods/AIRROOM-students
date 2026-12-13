@@ -346,6 +346,26 @@ export function subscribeToCloudStudentProfile(
   );
 }
 
+export async function fetchCloudStudentProfile(
+  user: User,
+): Promise<StudentProfile | null> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, "users", user.uid);
+  const fallbackName = (user.displayName || user.email?.split("@")[0] || "Student").slice(0, 80);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    return sanitizeProfileData(
+      snap.data() as Record<string, unknown>,
+      user.uid,
+      fallbackName,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function fetchCloudStudySessions(
   uid: string,
 ): Promise<StudySessionRecord[]> {

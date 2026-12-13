@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, Disc3, RotateCcw, Sparkles, X } from "lucide-react";
 import {
-  PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
   classifyPressingTier,
+  getPressingRarityScore,
+  getPressingRarityShortLabel,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
@@ -150,7 +152,7 @@ export default function PressingPickerModal({
     { id: "vaults", label: "Vaults", count: variants.filter((v) => Boolean(v.vaultTag && VAULT_KEYWORDS.test(v.vaultTag))).length },
   ];
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -160,7 +162,7 @@ export default function PressingPickerModal({
           exit={prefersReducedMotion ? undefined : { opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/45 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-black/55 backdrop-blur-md overflow-y-auto"
         >
           <motion.div
             role="dialog"
@@ -283,15 +285,21 @@ export default function PressingPickerModal({
                 </div>
               ) : (
                 <ul className="divide-y divide-[var(--ps-border)]">
-                  {filtered.map((variant) => {
+                  {[...filtered]
+                    .sort((a, b) => getPressingRarityScore(b) - getPressingRarityScore(a))
+                    .map((variant, idx) => {
                     const tier = classifyPressingTier(variant);
-                    const tierMeta = PRESSING_TIER_META[tier];
+                    const rarityShort = getPressingRarityShortLabel(variant);
                     const isUnlocked = unlockedSet.has(tier);
 
                     const isSelected = selectedVariant
-                      ? selectedVariant.id === variant.id
-                      : discInfo?.vinylColorLabel === variant.label &&
-                        discInfo?.pressingType === variant.pressingType;
+                      ? selectedVariant.id === variant.id ||
+                        (selectedVariant.label.toLowerCase() === variant.label.toLowerCase() &&
+                          selectedVariant.primaryHex.toLowerCase() === variant.primaryHex.toLowerCase())
+                      : discInfo?.vinylColorLabel
+                        ? discInfo.vinylColorLabel.toLowerCase() === variant.label.toLowerCase() &&
+                          (discInfo.pressingType ?? null) === (variant.pressingType ?? null)
+                        : idx === 0;
                     const swatchAppearance = resolveVinylAppearance(
                       "auto",
                       {
@@ -321,7 +329,7 @@ export default function PressingPickerModal({
                     const previewPhoto = variant.pressingPhotoUrl || variant.artUrl;
 
                     const metaParts = [
-                      tierMeta.label,
+                      rarityShort,
                       variant.vaultTag,
                       variant.format,
                       variant.source,
@@ -417,4 +425,9 @@ export default function PressingPickerModal({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

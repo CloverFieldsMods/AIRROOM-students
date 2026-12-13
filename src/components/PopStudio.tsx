@@ -116,6 +116,7 @@ import {
   ensureCloudStudentProfile,
   fetchCloudCollectedAlbums,
   fetchCloudSavedStations,
+  fetchCloudStudentProfile,
   fetchCloudStudySessions,
   grantCloudPromoCoins,
   loadGuestStudentProfile,
@@ -131,7 +132,6 @@ import {
   signInStudentWithGoogle,
   signOutStudent,
   stampCloudAlbumMilestone,
-  subscribeToCloudStudentProfile,
   syncStarterPlaylistAlbumsToCloud,
   unlockCloudAlbumPressingTier,
   updateCloudCollectedAlbum,
@@ -227,6 +227,7 @@ import StudyRewardModal, {
 } from "./StudyRewardModal";
 import StudyTimerPanel from "./StudyTimerPanel";
 import StudioCustomizerModal from "./StudioCustomizerModal";
+import VinylVariantStrip from "./VinylVariantStrip";
 import WeeklyWrappedModal from "./WeeklyWrappedModal";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
@@ -1329,16 +1330,11 @@ export default function PopStudio() {
 
   // Firebase Auth listener & Cloud Student Profile sync (Sign-in mandatory)
   useEffect(() => {
-    let profileUnsub: (() => void) | null = null;
     let activeSessionToken = 0;
 
     const authUnsub = onAuthStateChanged(auth, (user) => {
       activeSessionToken += 1;
       const myToken = activeSessionToken;
-      if (profileUnsub) {
-        profileUnsub();
-        profileUnsub = null;
-      }
 
       setAuthUser(user);
       setAuthReady(true);
@@ -1575,23 +1571,6 @@ export default function PopStudio() {
               setStudioView("shop");
             }
           }
-
-          profileUnsub = subscribeToCloudStudentProfile(user, (cloudProfile) => {
-            if (myToken !== activeSessionToken) return;
-            setStudentProfile((prev) => ({
-              ...cloudProfile,
-              hasPickedStarterPlaylist:
-                cloudProfile.hasPickedStarterPlaylist ||
-                prev.hasPickedStarterPlaylist,
-            }));
-            const nextClean = sanitizeSettingsForEntitlements(
-              cloudProfile.settings,
-              cloudProfile.unlockedItems,
-            );
-            setStudioSettings(nextClean);
-            studioSettingsRef.current = nextClean;
-            saveStudioSettings(nextClean);
-          });
         } catch (err) {
           setShopError(
             err instanceof Error ? err.message : "Could not load cloud profile.",
@@ -1606,10 +1585,53 @@ export default function PopStudio() {
 
     return () => {
       activeSessionToken += 1;
-      if (profileUnsub) profileUnsub();
       authUnsub();
     };
   }, []);
+
+  // Refresh cloud profile via one-time getDoc when returning to an active tab
+  const authUid = authUser?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !authUid || !authUser) return;
+    let cancelled = false;
+    let lastRefreshAt = Date.now();
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshAt < 30_000) return;
+      lastRefreshAt = Date.now();
+      void fetchCloudStudentProfile(authUser)
+        .then((cloudProfile) => {
+          if (cancelled || !cloudProfile) return;
+          setStudentProfile((prev) => ({
+            ...cloudProfile,
+            hasPickedStarterPlaylist:
+              cloudProfile.hasPickedStarterPlaylist ||
+              prev.hasPickedStarterPlaylist,
+          }));
+          const nextClean = sanitizeSettingsForEntitlements(
+            cloudProfile.settings,
+            cloudProfile.unlockedItems,
+          );
+          setStudioSettings(nextClean);
+          studioSettingsRef.current = nextClean;
+          saveStudioSettings(nextClean);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setShopError(
+              err instanceof Error ? err.message : "Could not refresh cloud profile.",
+            );
+          }
+        });
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [authReady, authUid, authUser]);
 
   // Animate header coin pill when balance increases
   useEffect(() => {
@@ -11133,12 +11155,12 @@ export default function PopStudio() {
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-[1140px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+              className="max-w-[1260px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-stretch"
             >
-              {/* Left Stage: Analog Hardware Listening Console */}
+              {/* Left Hero Stage: Turntable & Analog Hardware Console */}
               <section
                 aria-label="Now playing"
-                className="lg:col-span-7 liquid-glass-surface rounded-[28px] overflow-hidden flex flex-col justify-between"
+                className="lg:col-span-8 liquid-glass-surface rounded-[28px] overflow-hidden flex flex-col justify-between"
               >
                 {/* Console Top Bar */}
                 <div className="px-5 sm:px-7 py-3.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2.5">
@@ -11231,18 +11253,19 @@ export default function PopStudio() {
                       onClick={() => void toggleFullscreenShowcase()}
                       aria-label="Enter Full Screen mode (F)"
                       title="Full Screen Showcase Mode (F)"
-                      className="w-8 h-8 rounded-full liquid-glass-control inline-flex items-center justify-center text-[var(--ps-ink)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                     >
-                      <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Maximize2 className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
+                      <span className="hidden sm:inline">Showcase</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Hardware Deck Centerpiece */}
-                <div className="relative px-5 sm:px-8 pt-6 pb-4 flex-1 flex flex-col items-center justify-center overflow-hidden">
+                {/* Hardware Deck Centerpiece + Live Mini-Disc Pressing Strip */}
+                <div className="relative px-5 sm:px-8 pt-6 pb-4 flex-1 flex flex-col items-center justify-center overflow-hidden gap-3">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[88%] max-w-[520px] h-[240px] rounded-full opacity-35 transition-opacity duration-500"
+                    className="pointer-events-none absolute left-1/2 top-[42%] -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-[560px] h-[250px] rounded-full opacity-40 transition-opacity duration-500"
                     style={{
                       background: `radial-gradient(ellipse 68% 65% at 50% 50%, ${glowColor} 0%, transparent 72%)`,
                     }}
@@ -11300,8 +11323,36 @@ export default function PopStudio() {
                     onSeek={handleSeek}
                   />
 
-                  {/* Subtle Hardware Metadata Strip */}
-                  <div className="relative z-10 mt-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ps-muted)]">
+                  {/* Live Mini-Disc Pressing Strip (directly below platter in Vinyl mode) */}
+                  {studioSettings.deckMode === "vinyl" && (
+                    <div className="relative z-10 w-full">
+                      <VinylVariantStrip
+                        variant="booth"
+                        variants={currentTrackPressingAccess.fiveTierData.all}
+                        discInfo={currentDiscInfo}
+                        selectedVariant={
+                          currentTrack ? selectedPressings[currentTrack.id] ?? null : null
+                        }
+                        isLoadingDiscArt={isLoadingDiscArtTrackId === currentTrack?.id}
+                        isFocusLocked={isFocusLocked}
+                        accentHex={effectivePalette.accent}
+                        onSelectVariant={(variant) => {
+                          if (currentTrack) handleSelectPressing(currentTrack.id, variant);
+                        }}
+                        onResetAuto={() => {
+                          if (currentTrack) handleResetPressing(currentTrack.id);
+                        }}
+                        onOpenAllEditions={() => {
+                          if (isFocusLocked) return;
+                          vinylSfx.playSoftSwitch();
+                          setIsPressingPickerOpen(true);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Subtle Station / Format / Track Horizon Strip */}
+                  <div className="relative z-10 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ps-muted)]">
                     <button
                       type="button"
                       disabled={isFocusLocked || tunedRoomId !== null}
@@ -11310,7 +11361,7 @@ export default function PopStudio() {
                         vinylSfx.playSoftSwitch();
                         setIsHostModalOpen(true);
                       }}
-                      className="font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:hover:text-[var(--ps-muted)] disabled:cursor-default transition-colors truncate max-w-[200px]"
+                      className="font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:hover:text-[var(--ps-muted)] disabled:cursor-default transition-colors truncate max-w-[220px]"
                     >
                       {effectiveShowName} ·{" "}
                       {studioSettings.hostFormat === "solo"
@@ -11318,41 +11369,27 @@ export default function PopStudio() {
                         : `${hostA.name} & ${hostB.name}`}
                     </button>
 
-                    <span aria-hidden="true">·</span>
-
-                    {studioSettings.deckMode === "vinyl" ? (
-                      <button
-                        type="button"
-                        disabled={isFocusLocked}
-                        onClick={() => {
-                          if (isFocusLocked) return;
-                          vinylSfx.playSoftSwitch();
-                          setIsPressingPickerOpen(true);
-                        }}
-                        title="Browse and switch unlocked Discogs pressings"
-                        className="inline-flex items-center gap-1 font-medium text-[var(--ps-ink)] hover:text-[var(--ps-accent)] underline decoration-dotted underline-offset-4 disabled:no-underline disabled:opacity-75 transition-colors truncate max-w-[210px]"
-                      >
-                        <Disc3 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {currentDiscInfo?.vinylColorLabel || "Classic Black Vinyl"}
-                        </span>
-                      </button>
-                    ) : studioSettings.deckMode === "cassette" ? (
-                      <span className="inline-flex items-center gap-2 font-mono tabular-nums">
-                        <span>SIDE {currentCassetteSide}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            setIsJCardOpen(true);
-                          }}
-                          className="font-sans font-semibold text-[var(--ps-ink)] hover:text-[var(--ps-accent)] underline decoration-dotted underline-offset-4"
-                        >
-                          J-Card
-                        </button>
-                      </span>
-                    ) : (
-                      <span className="font-mono tabular-nums">CD-DA</span>
+                    {studioSettings.deckMode !== "vinyl" && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        {studioSettings.deckMode === "cassette" ? (
+                          <span className="inline-flex items-center gap-2 font-mono tabular-nums">
+                            <span>SIDE {currentCassetteSide}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                vinylSfx.playSoftSwitch();
+                                setIsJCardOpen(true);
+                              }}
+                              className="font-sans font-semibold text-[var(--ps-ink)] hover:text-[var(--ps-accent)] underline decoration-dotted underline-offset-4"
+                            >
+                              J-Card
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="font-mono tabular-nums">CD-DA</span>
+                        )}
+                      </>
                     )}
 
                     <span aria-hidden="true">·</span>
@@ -11658,10 +11695,10 @@ export default function PopStudio() {
                 </div>
               </section>
 
-              {/* Right Companion: Chronograph Focus Timer */}
+              {/* Right Companion Dock: Chronograph Focus Timer */}
               <aside
                 aria-label="Study timer"
-                className="lg:col-span-5 liquid-glass-surface rounded-[28px] flex flex-col justify-center overflow-hidden"
+                className="lg:col-span-4 liquid-glass-surface rounded-[28px] flex flex-col justify-between overflow-hidden"
               >
                 <StudyTimerPanel
                   phase={studyTimerPhase}
@@ -12290,6 +12327,9 @@ export default function PopStudio() {
         onChangeDeckMode={handleChangeDeckMode}
         vinylColorMode={effectiveVinylColorMode}
         discInfo={currentDiscInfo}
+        variants={currentTrackPressingAccess.fiveTierData.all}
+        selectedVariant={currentTrack ? selectedPressings[currentTrack.id] ?? null : null}
+        isLoadingDiscArt={isLoadingDiscArtTrackId === currentTrack?.id}
         currentTrack={currentTrack}
         tracks={tracks}
         currentIndex={currentIndex}
@@ -12334,6 +12374,12 @@ export default function PopStudio() {
           vinylSfx.playSoftSwitch();
           setIsPressingPickerOpen(true);
         }}
+        onSelectVariant={(variant) => {
+          if (currentTrack) handleSelectPressing(currentTrack.id, variant);
+        }}
+        onResetAuto={() => {
+          if (currentTrack) handleResetPressing(currentTrack.id);
+        }}
         onOpenJCard={() => {
           vinylSfx.playSoftSwitch();
           setIsJCardOpen(true);
@@ -12341,6 +12387,9 @@ export default function PopStudio() {
         onTogglePlayPause={() => void handleTogglePlayPause()}
         onSeek={handleSeek}
         onToggleMute={toggleMute}
+        onStepTrack={handleStepBoothTrack}
+        canStepPrev={tunedRoomId === null && currentIndex > 0}
+        canStepNext={tunedRoomId === null && currentIndex < tracks.length - 1}
       />
 
       <PreBoothTimerModal

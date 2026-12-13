@@ -136,7 +136,7 @@ export default function StudyTimerPanel({
   return (
     <section
       aria-label="Focus timer"
-      className="p-5 sm:p-7 flex flex-col justify-between gap-5 h-full"
+      className="p-5 sm:p-6 flex flex-col justify-between gap-4.5 h-full"
     >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
@@ -176,8 +176,8 @@ export default function StudyTimerPanel({
       {/* Chronograph Countdown & Controls */}
       {phase === "idle" && (
         <div className="space-y-4">
-          <div className="py-5 border-y border-[var(--ps-border)] text-center">
-            <div className="font-display text-5xl sm:text-[54px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
+          <div className="py-4.5 border-y border-[var(--ps-border)] text-center">
+            <div className="font-display text-4xl sm:text-[46px] xl:text-[52px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(totalSeconds)}
             </div>
             <div className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
@@ -208,8 +208,8 @@ export default function StudyTimerPanel({
                   }}
                   className={
                     active
-                      ? "py-2 px-1.5 rounded-xl bg-white text-[#1E221F] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
-                      : "py-2 px-1.5 rounded-xl text-white/75 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
+                      ? "py-2 px-1 rounded-xl bg-white text-[#1E221F] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
+                      : "py-2 px-1 rounded-xl text-white/75 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
                   }
                 >
                   {preset.label}
@@ -226,8 +226,8 @@ export default function StudyTimerPanel({
               }}
               className={
                 showCustomInput
-                  ? "py-2 px-1.5 rounded-xl bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap"
-                  : "py-2 px-1.5 rounded-xl text-white/75 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+                  ? "py-2 px-1 rounded-xl bg-white text-[#1E221F] text-[11px] sm:text-xs font-semibold shadow-sm whitespace-nowrap"
+                  : "py-2 px-1 rounded-xl text-white/75 hover:text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap"
               }
             >
               Custom
@@ -300,7 +300,7 @@ export default function StudyTimerPanel({
               </span>
             </div>
 
-            <div className="font-display text-5xl sm:text-[54px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
+            <div className="font-display text-4xl sm:text-[46px] xl:text-[52px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(remainingSeconds)}
             </div>
 

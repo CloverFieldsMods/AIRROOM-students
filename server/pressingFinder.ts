@@ -866,6 +866,91 @@ function isBlackOnlyPressing(text: string): boolean {
   return BLACK_PRESSING_PATTERN.test(text) && !detectSpecialPressing(text);
 }
 
+const PATTERN_RARITY_BONUS: Record<PatternType, number> = {
+  liquid: 5000,
+  splatter: 3000,
+  pinwheel: 2200,
+  split: 1900,
+  swirl: 1600,
+  "color-in-color": 1300,
+  marble: 1000,
+  solid: 0,
+};
+
+function getPressingRarityBand(item: {
+  pressingType?: PressingType | null;
+  patternType?: PatternType | null;
+  finish?: FinishType | null;
+  isTranslucent?: boolean;
+  primaryHex?: string | null;
+  label?: string | null;
+}): number {
+  if (item.pressingType === "liquid" || item.patternType === "liquid") return 5;
+  if (item.pressingType === "splatter" || item.patternType === "splatter") return 4;
+  if (
+    item.patternType === "pinwheel" ||
+    item.patternType === "split" ||
+    item.patternType === "swirl" ||
+    item.patternType === "color-in-color" ||
+    item.patternType === "marble"
+  ) {
+    return 4;
+  }
+  const hex = (item.primaryHex ?? "").toUpperCase();
+  const label = item.label ?? "";
+  const isBlack =
+    !item.pressingType &&
+    (hex === "#16121F" ||
+      hex === "#181422" ||
+      /\b(classic black|180g black|standard black|black vinyl)\b/i.test(label));
+  if (isBlack) return 1;
+  if (
+    item.isTranslucent === true ||
+    item.finish === "clear" ||
+    item.finish === "translucent" ||
+    item.finish === "smoke" ||
+    item.finish === "frosted" ||
+    item.finish === "milky"
+  ) {
+    return 3;
+  }
+  if (item.pressingType === "color" || (hex && hex !== "#16121F" && hex !== "#181422")) {
+    return 2;
+  }
+  return 1;
+}
+
+function getPressingSubScore(item: {
+  pressingType?: PressingType | null;
+  patternType?: PatternType | null;
+  finish?: FinishType | null;
+  isTranslucent?: boolean;
+  primaryHex?: string | null;
+  label?: string | null;
+  colors?: string[] | null;
+  splatterColors?: string[] | null;
+}): number {
+  const band = getPressingRarityBand(item);
+  const patternBonus = item.patternType ? PATTERN_RARITY_BONUS[item.patternType] ?? 0 : 0;
+  const finishBonus =
+    item.finish === "clear"
+      ? 240
+      : item.finish === "smoke"
+        ? 210
+        : item.finish === "frosted"
+          ? 180
+          : item.finish === "milky"
+            ? 150
+            : item.finish === "translucent" || item.isTranslucent
+              ? 120
+              : item.finish === "metallic"
+                ? 90
+                : 0;
+  const multiColorBonus =
+    Math.max(item.colors?.length ?? 0, item.splatterColors?.length ?? 0) * 35;
+  return band * 10000 + patternBonus + finishBonus + multiColorBonus;
+}
+
 function scorePressingCandidate(
   pressing: ParsedPressing | null,
   rawText: string,
@@ -874,18 +959,9 @@ function scorePressingCandidate(
 ): number {
   let score = 0;
   if (pressing) {
-    // Strictly enforce tier priority: liquid > splatter > color
-    score += PRESSING_TIER_PRIORITY[pressing.pressingType] * 10000;
+    // Strictly enforce rarity priority: liquid > splatter & patterns > translucent > solid color > black
+    score += getPressingSubScore(pressing);
     if (pressing.isSpecific) score += 120;
-    if (
-      pressing.patternType === "pinwheel" ||
-      pressing.patternType === "split" ||
-      pressing.patternType === "swirl" ||
-      pressing.patternType === "marble" ||
-      pressing.patternType === "color-in-color"
-    ) {
-      score += 240;
-    }
     if (
       pressing.pressingType === "color" &&
       pressing.patternType === "solid" &&
@@ -911,11 +987,6 @@ function scorePressingCandidate(
   if (/\bvinyl\b|\blp\b/i.test(rawText)) score += 15;
   if (hasArt) score += 16;
   return score;
-}
-
-function pressingTierOf(type: PressingType | null | undefined): number {
-  if (!type) return 0;
-  return PRESSING_TIER_PRIORITY[type] ?? 0;
 }
 
 function extractVaultTag(rawText: string): string | null {
@@ -1028,17 +1099,13 @@ function mergePressingVariants(
       }
     }
   }
-  const tierRank = (t: PressingType | null) => (t ? PRESSING_TIER_PRIORITY[t] ?? 0 : 0);
   return Array.from(map.values())
     .sort((a, b) => {
-      const td = tierRank(b.pressingType) - tierRank(a.pressingType);
-      if (td !== 0) return td;
+      const sd = getPressingSubScore(b) - getPressingSubScore(a);
+      if (sd !== 0) return sd;
       const va = a.vaultTag ? 1 : 0;
       const vb = b.vaultTag ? 1 : 0;
       if (vb !== va) return vb - va;
-      const pa = a.patternType && a.patternType !== "solid" ? 1 : 0;
-      const pb = b.patternType && b.patternType !== "solid" ? 1 : 0;
-      if (pb !== pa) return pb - pa;
       return (b.pressingPhotoUrl || b.artUrl ? 1 : 0) - (a.pressingPhotoUrl || a.artUrl ? 1 : 0);
     })
     .slice(0, 18);
@@ -1060,14 +1127,29 @@ function pickHigherPriorityResult(
   if (!a) return b;
   if (!b) return a;
   const mergedVariants = mergePressingVariants(a.variants, b.variants);
-  const tierA = pressingTierOf(a.pressingType);
-  const tierB = pressingTierOf(b.pressingType);
+  const rankA = getPressingSubScore({
+    pressingType: a.pressingType,
+    patternType: a.patternType,
+    finish: a.finish,
+    isTranslucent: a.isTranslucent,
+    primaryHex: a.vinylColorHex,
+    label: a.vinylColorLabel,
+    colors: a.colors,
+    splatterColors: a.splatterColors,
+  });
+  const rankB = getPressingSubScore({
+    pressingType: b.pressingType,
+    patternType: b.patternType,
+    finish: b.finish,
+    isTranslucent: b.isTranslucent,
+    primaryHex: b.vinylColorHex,
+    label: b.vinylColorLabel,
+    colors: b.colors,
+    splatterColors: b.splatterColors,
+  });
   const preferB =
-    tierB > tierA ||
-    (tierA === tierB &&
-      ((b.patternType && b.patternType !== "solid" ? 1 : 0) >
-        (a.patternType && a.patternType !== "solid" ? 1 : 0) ||
-        (!a.discArtUrl && Boolean(b.discArtUrl))));
+    rankB > rankA ||
+    (rankA === rankB && !a.discArtUrl && Boolean(b.discArtUrl));
 
   const primary = preferB ? b : a;
   const secondary = preferB ? a : b;
