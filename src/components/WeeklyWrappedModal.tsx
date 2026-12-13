@@ -34,7 +34,6 @@ interface WeeklyWrappedModalProps {
   prefersReducedMotion: boolean;
   onClose: () => void;
   onSwitchToLive?: () => void;
-  onPreviewSample?: () => void;
 }
 
 const SLIDE_COUNT = 5;
@@ -46,7 +45,6 @@ export default function WeeklyWrappedModal({
   prefersReducedMotion,
   onClose,
   onSwitchToLive,
-  onPreviewSample,
 }: WeeklyWrappedModalProps) {
   const [slideIndex, setSlideIndex] = useState(0);
   const [aiInsights, setAiInsights] = useState<WeeklyWrappedAiInsights | null>(
@@ -253,19 +251,6 @@ export default function WeeklyWrappedModal({
                   Finish a 5-minute study block to unlock your weekly recap.
                 </p>
               </div>
-              {onPreviewSample && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    vinylSfx.playSoftSwitch();
-                    onPreviewSample();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)]"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
-                  <span>Preview Sample (DBti-4055)</span>
-                </button>
-              )}
             </div>
           ) : (
             <>

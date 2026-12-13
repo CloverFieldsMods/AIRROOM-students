@@ -104,6 +104,25 @@ export type VinylPressingTier =
 
 export type VinylSplatterStyle = "starburst" | "streaks" | "speckled" | "multicolor";
 
+export type VinylPatternType =
+  | "solid"
+  | "marble"
+  | "swirl"
+  | "split"
+  | "pinwheel"
+  | "color-in-color"
+  | "splatter"
+  | "liquid";
+
+export type VinylFinishType =
+  | "opaque"
+  | "translucent"
+  | "clear"
+  | "smoke"
+  | "frosted"
+  | "milky"
+  | "metallic";
+
 export interface PressingVariant {
   id: string;
   label: string;
@@ -111,19 +130,27 @@ export interface PressingVariant {
   tier?: VinylPressingTier;
   primaryHex: string;
   secondaryHex: string | null;
+  colors?: string[] | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: VinylSplatterStyle | null;
   isTranslucent?: boolean;
   format: string;
   vaultTag: string | null;
   artUrl: string | null;
+  pressingPhotoUrl?: string | null;
   source: string;
 }
 
 export interface DiscArtMetadata {
   discArtUrl: string | null;
+  pressingPhotoUrl?: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
+  colors?: string[] | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: VinylSplatterStyle | null;
   isTranslucent?: boolean;
@@ -346,6 +373,9 @@ export interface MiniBroadcastState {
   discArtUrl: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
+  colors?: string[] | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: VinylSplatterStyle | null;
   isTranslucent?: boolean;
@@ -489,12 +519,16 @@ export interface DailyStoreState {
   purchasedOfferIds: string[];
   wildcardUsedDate: string | null;
   lockedWildcard?: LockedWildcardAlbum | null;
+  manualRefreshCount?: number;
 }
 
 export interface AlbumPressingSpec {
   pressingType: VinylPressingType | null;
   primaryHex: string;
   secondaryHex: string | null;
+  colors?: string[] | null;
+  patternType?: VinylPatternType | null;
+  finish?: VinylFinishType | null;
   splatterColors: string[] | null;
   splatterStyle: VinylSplatterStyle | null;
   isTranslucent: boolean;

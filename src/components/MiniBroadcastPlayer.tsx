@@ -9,11 +9,8 @@ import {
   Radio,
   X,
 } from "lucide-react";
-import {
-  buildSplatterVisuals,
-  hexToRgba,
-  resolveVinylAppearance,
-} from "../lib/vinylAppearance";
+import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import VinylDiscSurface from "./VinylDiscSurface";
 import type {
   MiniBroadcastAction,
   MiniBroadcastState,
@@ -110,6 +107,9 @@ export default function MiniBroadcastPlayer({
       {
         vinylColorHex: state.vinylColorHex,
         vinylSecondaryHex: state.vinylSecondaryHex,
+        colors: state.colors ?? null,
+        patternType: state.patternType ?? null,
+        finish: state.finish ?? null,
         splatterColors: state.splatterColors,
         splatterStyle: state.splatterStyle,
         isTranslucent: state.isTranslucent,
@@ -122,65 +122,6 @@ export default function MiniBroadcastPlayer({
       },
     );
   }, [state]);
-
-  const miniSplatterVisuals = useMemo(
-    () =>
-      resolvedMiniVinyl?.pressingKind === "splatter"
-        ? buildSplatterVisuals(
-            resolvedMiniVinyl.splatterColors,
-            resolvedMiniVinyl.splatterStyle,
-            resolvedMiniVinyl.seedKey,
-            true,
-          )
-        : null,
-    [resolvedMiniVinyl],
-  );
-
-  const vinylStyle = useMemo(() => {
-    if (!resolvedMiniVinyl || resolvedMiniVinyl.pressingKind === "black") {
-      return undefined;
-    }
-    return {
-      background: `
-        radial-gradient(
-          circle at center,
-          rgba(0,0,0,0.14) 36%,
-          rgba(255,255,255,0.18) 39%,
-          rgba(0,0,0,0.18) 41.5%,
-          transparent 42%,
-          transparent 56%,
-          rgba(0,0,0,0.14) 56.8%,
-          transparent 57.6%,
-          transparent 74%,
-          rgba(0,0,0,0.14) 74.8%,
-          transparent 75.6%,
-          transparent 93.5%,
-          rgba(0,0,0,0.2) 95.5%,
-          rgba(255,255,255,0.34) 98.5%,
-          rgba(0,0,0,0.22) 100%
-        ),
-        repeating-radial-gradient(
-          circle at center,
-          ${resolvedMiniVinyl.isLight ? "rgba(40,32,56,0.08)" : "rgba(255,255,255,0.09)"} 0px,
-          ${resolvedMiniVinyl.isLight ? "rgba(40,32,56,0.08)" : "rgba(255,255,255,0.09)"} 0.7px,
-          transparent 0.7px,
-          transparent 2.2px
-        ),
-        ${
-          resolvedMiniVinyl.isTranslucent
-            ? hexToRgba(
-                resolvedMiniVinyl.baseColor,
-                resolvedMiniVinyl.translucentAlpha,
-              )
-            : resolvedMiniVinyl.baseColor
-        }
-      `,
-      backdropFilter: resolvedMiniVinyl.isTranslucent ? "blur(1px)" : undefined,
-      boxShadow: resolvedMiniVinyl.isTranslucent
-        ? "inset 0 0 0 1px rgba(255,255,255,0.5), inset 0 0 8px rgba(255,255,255,0.22)"
-        : undefined,
-    } as React.CSSProperties;
-  }, [resolvedMiniVinyl]);
 
   if (!state) {
     return (
@@ -340,95 +281,62 @@ export default function MiniBroadcastPlayer({
                 aria-hidden="true"
                 className="absolute inset-0 rounded-full turntable-platter-rim opacity-90 border border-white/75 shadow-md"
               />
-              {resolvedMiniVinyl?.isTranslucent && (
+              {(resolvedMiniVinyl?.isTranslucent ||
+                resolvedMiniVinyl?.finish === "smoke" ||
+                resolvedMiniVinyl?.finish === "clear") && (
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-[4px] rounded-full overflow-hidden"
                   style={{
-                    background: `radial-gradient(circle at 40% 35%, ${state.palette.progressFrom} 0%, ${state.palette.accent} 60%, ${state.palette.accent2} 100%)`,
+                    background:
+                      "radial-gradient(circle at 38% 34%, #FCF7EC 0%, #F5ECDC 54%, #EAE0CC 90%)",
+                    boxShadow: "inset 0 0 8px rgba(120, 96, 62, 0.14)",
                   }}
                 >
-                  {cleanCoverArt && (
-                    <img
-                      src={cleanCoverArt}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover blur-[6px] scale-125 saturate-150 opacity-90"
-                    />
-                  )}
                   <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full" aria-hidden="true">
-                    <path d="M 26 24 L 27.3 27.7 L 31 29 L 27.3 30.3 L 26 34 L 24.7 30.3 L 21 29 L 24.7 27.7 Z" fill="#FFFFFF" opacity="0.82" />
-                    <path d="M 74 30 L 75.1 33.1 L 78.2 34.2 L 75.1 35.3 L 74 38.4 L 72.9 35.3 L 69.8 34.2 L 72.9 33.1 Z" fill="#FFF8DC" opacity="0.78" />
-                    <path d="M 68 70 L 69.2 73.3 L 72.5 74.5 L 69.2 75.7 L 68 79 L 66.8 75.7 L 63.5 74.5 L 66.8 73.3 Z" fill="#FFFFFF" opacity="0.8" />
-                    <circle cx="28" cy="72" r="1.6" fill="#FFFFFF" opacity="0.76" />
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="43"
+                      fill="none"
+                      stroke="rgba(162, 138, 102, 0.3)"
+                      strokeWidth="0.9"
+                      strokeDasharray="2.5 2.5"
+                    />
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="30"
+                      fill="none"
+                      stroke="rgba(162, 138, 102, 0.22)"
+                      strokeWidth="0.7"
+                    />
                   </svg>
                 </div>
               )}
-              <div
-                style={vinylStyle}
-                className={`relative w-[96px] h-[96px] rounded-full vinyl-disc-realistic vinyl-rotor overflow-hidden flex items-center justify-center ${
-                  state.isRecordSpinning ? "" : "is-paused"
-                }`}
-              >
-                {resolvedMiniVinyl?.pressingKind === "liquid" && (
-                  <>
-                    <div
-                      className={`pointer-events-none absolute inset-[3px] rounded-full overflow-hidden ${
-                        state.isRecordSpinning ? "liquid-vinyl-fluid" : "liquid-vinyl-fluid is-paused"
-                      }`}
-                    >
-                      <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
-                        <path
-                          d="M 10 54 C 18 28, 46 12, 70 22 C 88 30, 94 54, 82 74 C 70 92, 42 94, 24 82 C 12 74, 6 64, 10 54 Z"
-                          fill={resolvedMiniVinyl.secondaryColor || "#38BDF8"}
-                          opacity="0.72"
-                        />
-                        <circle cx="28" cy="34" r="3" fill="#FFFFFF" opacity="0.55" />
-                        <circle cx="72" cy="68" r="3.5" fill="#FFFFFF" opacity="0.45" />
-                      </svg>
-                    </div>
-                    <div className="pointer-events-none absolute inset-0 rounded-full vinyl-grooves-overlay" />
-                  </>
-                )}
-
-                {resolvedMiniVinyl?.pressingKind === "splatter" && miniSplatterVisuals && (
-                  <>
-                    <svg viewBox="0 0 200 200" className="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true">
-                      {miniSplatterVisuals.filaments.map((f) => (
-                        <path key={f.id} d={f.d} fill={f.color} opacity={f.opacity} />
-                      ))}
-                      {miniSplatterVisuals.blobs.map((b) => (
-                        <ellipse
-                          key={b.id}
-                          cx={b.cx}
-                          cy={b.cy}
-                          rx={b.rx}
-                          ry={b.ry}
-                          transform={`rotate(${b.rotate} ${b.cx} ${b.cy})`}
-                          fill={b.color}
-                          opacity={b.opacity}
-                        />
-                      ))}
-                    </svg>
-                    <div className="pointer-events-none absolute inset-0 rounded-full vinyl-grooves-overlay" />
-                  </>
-                )}
-
-                <div className="relative z-10 w-10 h-10 rounded-full border-2 border-white/85 overflow-hidden bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)] flex items-center justify-center">
-                  {cleanCoverArt ? (
-                    <img
-                      src={cleanCoverArt}
-                      alt={`${state.trackTitle} vinyl label`}
-                      referrerPolicy="no-referrer"
-                      onError={() => setArtFailed(true)}
-                      className="w-full h-full object-cover blur-[1.5px] scale-110 saturate-110"
-                    />
-                  ) : (
-                    <Disc3 className="w-4 h-4 text-white/80" aria-hidden="true" />
-                  )}
-                  <span className="absolute w-2 h-2 rounded-full bg-[#15121B] border border-white/85 shadow-inner" />
-                </div>
-              </div>
+              {resolvedMiniVinyl && (
+                <VinylDiscSurface
+                  appearance={resolvedMiniVinyl}
+                  isSpinning={state.isRecordSpinning}
+                  compact
+                  className="!w-[96px] !h-[96px]"
+                >
+                  <div className="relative z-10 w-10 h-10 rounded-full border-2 border-white/85 overflow-hidden bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)] flex items-center justify-center">
+                    {cleanCoverArt ? (
+                      <img
+                        src={cleanCoverArt}
+                        alt={`${state.trackTitle} vinyl label`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setArtFailed(true)}
+                        className="w-full h-full object-cover blur-[1.5px] scale-110 saturate-110"
+                      />
+                    ) : (
+                      <Disc3 className="w-4 h-4 text-white/80" aria-hidden="true" />
+                    )}
+                    <span className="absolute w-2 h-2 rounded-full bg-[#15121B] border border-white/85 shadow-inner" />
+                  </div>
+                </VinylDiscSurface>
+              )}
               <div className="pointer-events-none absolute inset-1 rounded-full vinyl-specular-overlay opacity-80" />
               {/* Miniature Pivoting Tonearm */}
               <div

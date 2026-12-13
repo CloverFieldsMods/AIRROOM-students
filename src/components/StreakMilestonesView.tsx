@@ -8,10 +8,8 @@ import {
   Gift,
   Library,
   Lock,
-  Sparkles,
   Trophy,
 } from "lucide-react";
-import { getShopItemById } from "../lib/studentShop";
 import {
   STREAK_MILESTONES,
   computeEffectiveStreak,
@@ -252,9 +250,6 @@ export default function StreakMilestonesView({
               profile.unlockedItems,
               collectedAlbums,
             );
-            const shopFeature = milestone.featureItemId
-              ? getShopItemById(milestone.featureItemId)
-              : undefined;
             const progressDays = Math.min(
               milestone.requiredDays,
               summary.bestAchievedStreak,
@@ -329,36 +324,9 @@ export default function StreakMilestonesView({
                         <span>Milestone Coin Vault</span>
                       </span>
                       <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
-                        +{milestone.coins} coins
+                        +{plan.albumConvertedToCoins ? plan.coinsToAward - (milestone.albumFallbackCoins ?? 60) : plan.coinsToAward} coins
                       </span>
                     </div>
-
-                    {/* Studio Feature Unlock */}
-                    {shopFeature && (
-                      <div className="pt-2.5 border-t border-[var(--ps-border)] flex items-start justify-between gap-3 text-xs">
-                        <div className="flex items-start gap-2 min-w-0">
-                          <Sparkles
-                            className="w-4 h-4 text-[var(--ps-accent)] mt-0.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <p className="font-semibold text-[var(--ps-ink)] truncate">
-                              {shopFeature.title}
-                            </p>
-                            {plan.featureConvertedToCoins && !claimed && (
-                              <p className="text-[11px] text-[var(--ps-muted)]">
-                                Owned · +{milestone.featureFallbackCoins ?? shopFeature.price}c
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        <span className="font-mono tabular-nums text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap shrink-0">
-                          {plan.featureConvertedToCoins && !claimed
-                            ? `+${milestone.featureFallbackCoins ?? shopFeature.price}c`
-                            : "Feature"}
-                        </span>
-                      </div>
-                    )}
 
                     {/* Collector Vinyl Album Reward */}
                     {milestone.albumReward && (
@@ -461,7 +429,7 @@ export default function StreakMilestonesView({
                           </span>
                         </span>
                         <span className="font-mono tabular-nums font-semibold">
-                          +{milestone.coins}c{shopFeature || milestone.albumReward ? "+" : ""}
+                          +{plan.coinsToAward}c{milestone.albumReward ? "+" : ""}
                         </span>
                       </div>
                     )}

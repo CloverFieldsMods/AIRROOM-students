@@ -15,7 +15,6 @@ import {
   RefreshCw,
   RotateCw,
   Search,
-  SlidersHorizontal,
   Sparkles,
   Square,
   User,
@@ -29,19 +28,17 @@ import {
 } from "../lib/apiClient";
 import {
   CLASSIC_BLACK_PRESSING,
+  MAX_DAILY_STORE_MANUAL_REFRESHES,
   PRESSING_TIER_META,
-  PRESSING_TIER_ORDER,
   SINGLE_TRACK_PRICE,
   calculateAlbumDiscount,
   classifyPressingTier,
   findMatchingCollectedAlbum,
   formatCountdownToMidnight,
   getLocalDateKey,
-  getNextLockedPressingTier,
   isSameAlbumIdentity,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
-  sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import {
   computeEffectiveStreak,
@@ -55,23 +52,18 @@ import type {
   PressingVariant,
   RecordStoreArtistResult,
   RecordStoreOffer,
-  ShopItem,
-  ShopItemId,
   StudentProfile,
-  StudioSettings,
   StudySessionRecord,
   Track,
   VinylPressingTier,
 } from "../types";
-import CoinShopView from "./CoinShopView";
 import StreakMilestonesView from "./StreakMilestonesView";
 import VinylSleeveVisual from "./VinylSleeveVisual";
 
-export type RecordStoreTab = "records" | "cosmetics" | "streaks";
+export type RecordStoreTab = "records" | "streaks";
 
 interface RecordStoreViewProps {
   profile: StudentProfile;
-  settings: StudioSettings;
   sessions: StudySessionRecord[];
   dailyOffers: RecordStoreOffer[];
   isLoadingDaily: boolean;
@@ -81,7 +73,6 @@ interface RecordStoreViewProps {
   isFocusLocked: boolean;
   isPurchasingAlbumId: string | null;
   isPurchasingTrackId: string | null;
-  isPurchasingCosmeticId: ShopItemId | null;
   isUnlockingPressingId?: string | null;
   claimingMilestoneId: string | null;
   requestedTab?: RecordStoreTab;
@@ -97,8 +88,6 @@ interface RecordStoreViewProps {
     pressingSpec: AlbumPressingSpec,
     availableTiers?: readonly VinylPressingTier[],
   ) => Promise<boolean>;
-  onPurchaseCosmetic: (item: ShopItem) => void;
-  onEquipCosmetic: (item: ShopItem) => void;
   onClaimMilestone: (milestoneId: string) => Promise<boolean>;
   onOpenShelf: () => void;
   onOpenBooth: () => void;
@@ -111,7 +100,6 @@ interface RecordStoreViewProps {
 
 export default function RecordStoreView({
   profile,
-  settings,
   sessions,
   dailyOffers,
   isLoadingDaily,
@@ -121,7 +109,6 @@ export default function RecordStoreView({
   isFocusLocked,
   isPurchasingAlbumId,
   isPurchasingTrackId,
-  isPurchasingCosmeticId,
   isUnlockingPressingId = null,
   claimingMilestoneId,
   requestedTab,
@@ -132,8 +119,6 @@ export default function RecordStoreView({
   onPurchaseAlbum,
   onPurchaseSingleTrack,
   onUnlockPressingTier,
-  onPurchaseCosmetic,
-  onEquipCosmetic,
   onClaimMilestone,
   onOpenShelf,
   onOpenBooth,
@@ -189,6 +174,20 @@ export default function RecordStoreView({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const todayKey = getLocalDateKey();
+  const manualRefreshCountToday =
+    profile.dailyStoreState?.dateKey === todayKey
+      ? Math.max(
+          0,
+          Math.min(
+            MAX_DAILY_STORE_MANUAL_REFRESHES,
+            Math.floor(profile.dailyStoreState?.manualRefreshCount ?? 0),
+          ),
+        )
+      : 0;
+  const remainingRefreshesToday = Math.max(
+    0,
+    MAX_DAILY_STORE_MANUAL_REFRESHES - manualRefreshCountToday,
+  );
   const wildcardUsedToday =
     profile.dailyStoreState?.wildcardUsedDate === todayKey;
   const lockedWildcard =
@@ -616,23 +615,6 @@ export default function RecordStoreView({
           <button
             type="button"
             role="tab"
-            aria-selected={storeTab === "cosmetics"}
-            onClick={() => {
-              vinylSfx.playSoftSwitch();
-              setStoreTab("cosmetics");
-            }}
-            className={
-              storeTab === "cosmetics"
-                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
-            }
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Studio Cosmetics</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={storeTab === "streaks"}
             onClick={() => {
               vinylSfx.playSoftSwitch();
@@ -726,22 +708,6 @@ export default function RecordStoreView({
           onOpenBooth={onOpenBooth}
           onOpenShelf={onOpenShelf}
         />
-      ) : storeTab === "cosmetics" ? (
-        <CoinShopView
-          profile={profile}
-          settings={settings}
-          sessions={sessions}
-          isSignedIn={isSignedIn}
-          isFocusLocked={isFocusLocked}
-          isPurchasingId={isPurchasingCosmeticId}
-          shopError={shopError}
-          prefersReducedMotion={prefersReducedMotion}
-          embedded
-          onPurchaseItem={onPurchaseCosmetic}
-          onEquipItem={onEquipCosmetic}
-          onOpenBooth={onOpenBooth}
-          onSignIn={onSignIn}
-        />
       ) : (
         <div className="space-y-6">
           {/* Personalization Bar */}
@@ -759,18 +725,29 @@ export default function RecordStoreView({
 
             <button
               type="button"
-              disabled={isLoadingDaily}
+              disabled={isLoadingDaily || remainingRefreshesToday <= 0}
               onClick={() => {
                 vinylSfx.playSoftSwitch();
                 onRefreshDaily();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-50 whitespace-nowrap shrink-0"
+              title={
+                remainingRefreshesToday <= 0
+                  ? "Daily refresh limit reached (2/2) · resets at midnight"
+                  : `${remainingRefreshesToday} manual store refresh${remainingRefreshesToday === 1 ? "" : "es"} remaining today`
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isLoadingDaily ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              <span>{isLoadingDaily ? "Curating…" : "Refresh Picks"}</span>
+              <span>
+                {isLoadingDaily
+                  ? "Curating…"
+                  : remainingRefreshesToday <= 0
+                    ? "Refreshed 2/2 today"
+                    : `Refresh Picks · ${remainingRefreshesToday} left`}
+              </span>
             </button>
           </div>
 
@@ -1592,68 +1569,12 @@ export default function RecordStoreView({
                             Standard 180g black pressing
                           </p>
                         )}
-                      {inspectedDiscount?.matchedAlbum && !inspectedOwned && (() => {
-                        const matchedAlbum = inspectedDiscount.matchedAlbum;
-                        const unlockedTiers = sortUnlockedPressingTiers(
-                          matchedAlbum.unlockedPressingTiers,
-                        );
+                      {(() => {
                         const selectedTier = classifyPressingTier(inspectedOffer.pressing);
-                        const availableTiers = PRESSING_TIER_ORDER.filter((t) =>
-                          inspectedVariants.some((v) => classifyPressingTier(v) === t),
-                        );
-                        const nextLockedTier = getNextLockedPressingTier(
-                          unlockedTiers,
-                          availableTiers.length > 0 ? availableTiers : PRESSING_TIER_ORDER,
-                        );
-                        const selectedTierUnlocked = unlockedTiers.includes(selectedTier);
                         const selectedTierMeta = PRESSING_TIER_META[selectedTier];
-                        const isUnlockingThis =
-                          isUnlockingPressingId === `${matchedAlbum.id}:${selectedTier}`;
-
-                        if (selectedTierUnlocked) {
-                          return (
-                            <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
-                              {selectedTierMeta.label} unlocked on your shelf.
-                            </p>
-                          );
-                        }
-                        if (selectedTier === nextLockedTier && onUnlockPressingTier) {
-                          const canAffordTier = profile.coins >= selectedTierMeta.price;
-                          return (
-                            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]">
-                              <span className="text-[11px] text-[var(--ps-muted)]">
-                                {selectedTierMeta.label}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={isFocusLocked || !canAffordTier || isUnlockingThis}
-                                onClick={() =>
-                                  void onUnlockPressingTier(
-                                    matchedAlbum,
-                                    selectedTier,
-                                    inspectedOffer.pressing,
-                                    availableTiers,
-                                  )
-                                }
-                                className="px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold font-mono tabular-nums disabled:opacity-40 whitespace-nowrap transition-colors"
-                              >
-                                {isUnlockingThis
-                                  ? "Unlocking…"
-                                  : canAffordTier
-                                    ? `Unlock ${selectedTierMeta.shortLabel} · ${selectedTierMeta.price}c`
-                                    : `Need ${selectedTierMeta.price - profile.coins}c`}
-                              </button>
-                            </div>
-                          );
-                        }
-                        const tierIdx = availableTiers.indexOf(selectedTier);
-                        const prevTier =
-                          tierIdx > 0
-                            ? availableTiers[tierIdx - 1]
-                            : nextLockedTier ?? "black";
                         return (
-                          <p className="text-[11px] text-[var(--ps-muted)]">
-                            Requires {PRESSING_TIER_META[prevTier].shortLabel}
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                            {selectedTierMeta.label} &amp; all verified Discogs pressings spin free in the Booth.
                           </p>
                         );
                       })()}

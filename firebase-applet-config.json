@@ -1,12 +1,12 @@
 {
-  "projectId": "cultivated-sensor-jlhpf",
-  "appId": "1:565704074020:web:ebaebbc9cd535eb7f089b1",
-  "apiKey": "AIzaSyCcCIQsVCN_H9JtVpQaRpvjIF0yFdv8CFE",
-  "authDomain": "cultivated-sensor-jlhpf.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-airroomstudents-36e0d5c0-57eb-4221-8657-223041640dbb",
-  "storageBucket": "cultivated-sensor-jlhpf.firebasestorage.app",
-  "messagingSenderId": "565704074020",
+  "projectId": "gen-lang-client-0676826380",
+  "appId": "1:335409074698:web:fefec5ff9f1f29269885f3",
+  "apiKey": "AIzaSyAneeXxQxAoJBLchv948N4HvrqrX34r6M8",
+  "authDomain": "gen-lang-client-0676826380.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-airroomstudents-4087626d-ac71-43d3-a1d6-e37c142d83fa",
+  "storageBucket": "gen-lang-client-0676826380.firebasestorage.app",
+  "messagingSenderId": "335409074698",
   "measurementId": "",
-  "oAuthClientId": "565704074020-5jnonrve0b698qlm7t08i84n9vfejthv.apps.googleusercontent.com",
+  "oAuthClientId": "335409074698-ajeotpj3lq5pmua4v75j91aijdvcjaaq.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

@@ -136,16 +136,17 @@ export default function StudyTimerPanel({
   return (
     <section
       aria-label="Focus timer"
-      className="p-6 sm:p-8 flex flex-col justify-between gap-5 h-full"
+      className="p-5 sm:p-7 flex flex-col justify-between gap-5 h-full"
     >
+      {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <Timer className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-          <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)] whitespace-nowrap">
+          <h2 className="font-display text-sm font-semibold tracking-tight text-[var(--ps-ink)] whitespace-nowrap">
             Focus Timer
           </h2>
           {coopPeerCount >= 1 && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
               <Users className="w-3 h-3" aria-hidden="true" />
               <span>+{coopBonus}c Co-Op</span>
             </span>
@@ -162,7 +163,7 @@ export default function StudyTimerPanel({
         </div>
       </div>
 
-      {/* Course & Exam Selector */}
+      {/* Course Tag Selector */}
       <CourseTagPicker
         courses={courses}
         selectedCourseId={selectedCourseId}
@@ -172,13 +173,14 @@ export default function StudyTimerPanel({
         onDeleteCourse={onDeleteCourse}
       />
 
+      {/* Chronograph Countdown & Controls */}
       {phase === "idle" && (
         <div className="space-y-4">
-          <div className="rounded-2xl liquid-glass-subtle py-5 px-4 text-center">
-            <div className="font-display text-5xl font-semibold tracking-tight font-mono tabular-nums text-[var(--ps-ink)]">
+          <div className="py-5 border-y border-[var(--ps-border)] text-center">
+            <div className="font-display text-5xl sm:text-[54px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(totalSeconds)}
             </div>
-            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
                 {activeCourse ? activeCourse.title : "Focus Lock · 2c/min"}
@@ -189,7 +191,7 @@ export default function StudyTimerPanel({
           <div
             role="radiogroup"
             aria-label="Study session duration presets"
-            className="grid grid-cols-5 gap-1.5 p-1 rounded-2xl obsidian-dock"
+            className="grid grid-cols-5 gap-1 p-1 rounded-2xl obsidian-dock"
           >
             {STUDY_TIMER_PRESETS.map((preset) => {
               const active = !showCustomInput && selectedMinutes === preset.minutes;
@@ -206,8 +208,8 @@ export default function StudyTimerPanel({
                   }}
                   className={
                     active
-                      ? "py-1.5 px-2 rounded-xl bg-white text-[#1E221F] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
-                      : "py-1.5 px-2 rounded-xl text-white/80 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
+                      ? "py-2 px-1.5 rounded-xl bg-white text-[#1E221F] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
+                      : "py-2 px-1.5 rounded-xl text-white/75 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
                   }
                 >
                   {preset.label}
@@ -224,8 +226,8 @@ export default function StudyTimerPanel({
               }}
               className={
                 showCustomInput
-                  ? "py-1.5 px-2 rounded-xl bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap"
-                  : "py-1.5 px-2 rounded-xl text-white/80 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+                  ? "py-2 px-1.5 rounded-xl bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap"
+                  : "py-2 px-1.5 rounded-xl text-white/75 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
               }
             >
               Custom
@@ -233,7 +235,7 @@ export default function StudyTimerPanel({
           </div>
 
           {showCustomInput && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl liquid-glass-subtle px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 py-1.5">
               <label
                 htmlFor="custom-study-minutes"
                 className="text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
@@ -255,7 +257,7 @@ export default function StudyTimerPanel({
                     }
                   }}
                   onBlur={handleCustomCommit}
-                  className="w-20 rounded-xl liquid-glass-control px-2.5 py-1 text-right text-xs font-mono tabular-nums text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                  className="w-20 rounded-xl liquid-glass-control px-2.5 py-1.5 text-right text-xs font-mono tabular-nums text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                 />
                 <span className="text-xs text-[var(--ps-muted)]">min</span>
               </div>
@@ -263,7 +265,7 @@ export default function StudyTimerPanel({
           )}
 
           {isSyncedToHost ? (
-            <div className="rounded-2xl liquid-glass-subtle px-4 py-3 text-center text-xs font-medium text-[var(--ps-muted)]">
+            <div className="py-3 text-center text-xs font-medium text-[var(--ps-muted)]">
               Synced to table host timer
             </div>
           ) : (
@@ -284,7 +286,7 @@ export default function StudyTimerPanel({
 
       {(phase === "running" || phase === "paused") && (
         <div className="space-y-4">
-          <div className="rounded-2xl liquid-glass-subtle py-5 px-4 text-center space-y-2.5">
+          <div className="py-5 border-y border-[var(--ps-border)] text-center space-y-3">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
@@ -298,20 +300,23 @@ export default function StudyTimerPanel({
               </span>
             </div>
 
-            <div className="font-display text-5xl font-semibold tracking-tight font-mono tabular-nums text-[var(--ps-ink)]">
+            <div className="font-display text-5xl sm:text-[54px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(remainingSeconds)}
             </div>
 
-            <div className="w-full h-1.5 rounded-full bg-[var(--ps-border)] overflow-hidden">
-              <div
-                className="h-full bg-[var(--ps-accent)] transition-[width] duration-300"
-                style={{ width: `${elapsedPercent}%` }}
-              />
-            </div>
+            <div className="space-y-1.5 pt-1">
+              <div className="w-full h-1.5 rounded-full bg-[var(--ps-border)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--ps-accent)] transition-[width] duration-300"
+                  style={{ width: `${elapsedPercent}%` }}
+                />
+              </div>
 
-            <p className="text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
-              {Math.round(elapsedPercent)}% · +{rewardPreview}c
-            </p>
+              <div className="flex items-center justify-between text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
+                <span>{Math.round(elapsedPercent)}% complete</span>
+                <span>+{rewardPreview}c on finish</span>
+              </div>
+            </div>
           </div>
 
           {!isSyncedToHost && (
@@ -375,16 +380,16 @@ export default function StudyTimerPanel({
 
       {phase === "completed" && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+          <div className="py-5 border-y border-[var(--ps-border)] text-center space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Session Complete</span>
             </div>
-            <p className="text-sm font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
+            <p className="font-display text-2xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
               +{lastEarnedCoins} coins · {selectedMinutes}m
             </p>
             <p className="text-[11px] text-[var(--ps-muted)]">
-              {isSignedIn ? "Synced" : "Saved locally"}
+              {isSignedIn ? "Synced to account" : "Saved locally"}
             </p>
           </div>
 
@@ -411,7 +416,7 @@ export default function StudyTimerPanel({
 
       {/* Streak & Summary Footer */}
       <div className="space-y-3">
-        <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ps-ink)]">
               <Flame

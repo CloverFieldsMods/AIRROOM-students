@@ -30,6 +30,7 @@ import {
   Moon,
   PanelRightOpen,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
   Radio,
@@ -40,6 +41,8 @@ import {
   Share2,
   ShoppingBag,
   Shuffle,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Timer,
@@ -93,12 +96,14 @@ import {
   isTrackOwnedInAlbum,
   loadCachedDailyStore,
   loadGuestCollectedAlbums,
+  MAX_DAILY_STORE_MANUAL_REFRESHES,
   MAX_PINNED_SHELF_ALBUMS,
   mergeTracksIntoTasteProfile,
   normalizeAlbumLookupKey,
   pressingVariantToSpec,
   reorderShelfAlbums,
   resolveTrackPressingAccess,
+  sanitizeDailyStoreState,
   saveCachedDailyStore,
   saveGuestCollectedAlbums,
   sortUnlockedPressingTiers,
@@ -117,8 +122,8 @@ import {
   loadGuestStudySessions,
   markCloudStarterPlaylistPicked,
   purchaseCloudAlbum,
-  purchaseCloudShopItem,
   purchaseCloudSingleTrack,
+  recordCloudDailyStoreRefresh,
   recordCloudStudyCompletion,
   saveCloudStation,
   saveGuestStudentProfile,
@@ -143,13 +148,10 @@ import {
 } from "../lib/courses";
 import { aggregateWeeklyWrappedSummary } from "../lib/wrapped";
 import {
-  buildAutoEquipSettingsForItem,
   calculateCoopBonusCoins,
   calculateStudyCoins,
   clampStudyMinutes,
-  getShopItemById,
   isDeckUnlocked,
-  isFeatureUnlocked,
   sanitizeSettingsForEntitlements,
 } from "../lib/studentShop";
 import {
@@ -240,6 +242,7 @@ import type {
   CollectedAlbum,
   CoopParticipant,
   CoopTimerState,
+  DailyStoreState,
   DiscArtMetadata,
   HostDuo,
   HostFormat,
@@ -258,7 +261,6 @@ import type {
   PublicRoomSummary,
   RecordedMixSegment,
   SavedStation,
-  ShopItem,
   ShopItemId,
   SleeveMilestoneStamp,
   StudentProfile,
@@ -596,7 +598,6 @@ export default function PopStudio() {
   const [studySessions, setStudySessions] = useState<StudySessionRecord[]>(() =>
     loadGuestStudySessions(),
   );
-  const [isPurchasingId, setIsPurchasingId] = useState<ShopItemId | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
   const [collectedAlbums, setCollectedAlbums] = useState<CollectedAlbum[]>(() =>
     loadGuestCollectedAlbums(),
@@ -623,6 +624,8 @@ export default function PopStudio() {
     useState<RecordStoreTab>("records");
   const [storeRequestedTabNonce, setStoreRequestedTabNonce] = useState(0);
   const recordStoreLoadedDateRef = useRef<string | null>(null);
+  const dailyOffersRef = useRef<RecordStoreOffer[]>(dailyOffers);
+  dailyOffersRef.current = dailyOffers;
   const tasteProfileRef = useRef<StudentTasteProfile>(
     studentProfile.tasteProfile,
   );
@@ -681,7 +684,7 @@ export default function PopStudio() {
     loadSavedStations().slice(0, FREE_CUSTOM_PLAYLIST_LIMIT),
   );
   const [shareCopied, setShareCopied] = useState(false);
-  const [autoDjEnabled, setAutoDjEnabled] = useState(false);
+  const [autoDjEnabled, setAutoDjEnabled] = useState(true);
   const [isFetchingAutoDj, setIsFetchingAutoDj] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState<0 | 15 | 30 | 60>(0);
@@ -702,6 +705,9 @@ export default function PopStudio() {
   const [discInfoByTrackId, setDiscInfoByTrackId] = useState<
     Record<string, DiscArtInfo>
   >({});
+  const discInfoByTrackIdRef = useRef<Record<string, DiscArtInfo>>(discInfoByTrackId);
+  discInfoByTrackIdRef.current = discInfoByTrackId;
+  const [isLoadingDiscArtTrackId, setIsLoadingDiscArtTrackId] = useState<string | null>(null);
   const [selectedPressings, setSelectedPressings] = useState<
     Record<string, PressingVariant>
   >({});
@@ -1448,7 +1454,7 @@ export default function PopStudio() {
         setStudioSettings(cleanDefault);
         studioSettingsRef.current = cleanDefault;
         setBanterMode("every");
-        setAutoDjEnabled(false);
+        setAutoDjEnabled(true);
         setIsLoadingCollectedAlbums(false);
         setStudioView("input");
         return;
@@ -5038,6 +5044,31 @@ export default function PopStudio() {
     setCurrentTime(nextTime);
   }, []);
 
+  const handleStepBoothTrack = useCallback(
+    (delta: -1 | 1) => {
+      if (
+        isFocusLockedRef.current ||
+        tunedRoomIdRef.current !== null ||
+        phaseRef.current === "loading-break"
+      ) {
+        return;
+      }
+      const list = tracksRef.current;
+      if (list.length <= 1) return;
+      const useYoutube = studioSettingsRef.current.youtubeFullSongs;
+      let cursor = indexRef.current + delta;
+      while (cursor >= 0 && cursor < list.length) {
+        if (canPlayTrack(list[cursor], useYoutube)) {
+          vinylSfx.playSoftSwitch();
+          void startPlaybackAt(cursor, false, list[indexRef.current] ?? null);
+          return;
+        }
+        cursor += delta;
+      }
+    },
+    [startPlaybackAt],
+  );
+
   const lineCount = useMemo(() => {
     return songText
       .split(/\r?\n/)
@@ -5070,7 +5101,6 @@ export default function PopStudio() {
   }, [schedulePrefetchUpcomingBreak]);
 
   const toggleAutoDj = useCallback(() => {
-    if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
     setAutoDjEnabled((prev) => {
       const next = !prev;
@@ -6238,6 +6268,13 @@ export default function PopStudio() {
     const ownedIds = collectedAlbumsRef.current
       .filter((a) => a.isFullAlbum)
       .map((a) => a.collectionId);
+    const currentProfile = studentProfileRef.current;
+    const todayState = sanitizeDailyStoreState(
+      currentProfile.dailyStoreState,
+      todayKey,
+    );
+    const usedRefreshes = todayState.manualRefreshCount ?? 0;
+
     if (!forceRefresh) {
       if (recordStoreLoadedDateRef.current === todayKey) {
         return;
@@ -6248,7 +6285,19 @@ export default function PopStudio() {
         recordStoreLoadedDateRef.current = todayKey;
         return;
       }
+    } else if (usedRefreshes >= MAX_DAILY_STORE_MANUAL_REFRESHES) {
+      const limitMsg = `Daily refresh limit reached (${MAX_DAILY_STORE_MANUAL_REFRESHES}/${MAX_DAILY_STORE_MANUAL_REFRESHES} manual refreshes today). New picks arrive at midnight.`;
+      setDailyStoreError(limitMsg);
+      setNotice(limitMsg);
+      return;
     }
+
+    const nextRefreshCount = forceRefresh ? usedRefreshes + 1 : usedRefreshes;
+    const excludeCollectionIds = forceRefresh
+      ? dailyOffersRef.current
+          .map((offer) => offer.collectionId)
+          .filter(Boolean)
+      : undefined;
 
     setIsLoadingDailyStore(true);
     setDailyStoreError(null);
@@ -6257,10 +6306,41 @@ export default function PopStudio() {
         dateKey: todayKey,
         tasteProfile: tasteProfileRef.current,
         ownedCollectionIds: ownedIds,
+        forceRefresh,
+        refreshCount: nextRefreshCount,
+        excludeCollectionIds,
       });
       setDailyOffers(res.offers);
       saveCachedDailyStore(res.dateKey, res.offers);
       recordStoreLoadedDateRef.current = res.dateKey;
+
+      if (forceRefresh) {
+        const nextDailyState: DailyStoreState = {
+          ...todayState,
+          dateKey: res.dateKey,
+          manualRefreshCount: nextRefreshCount,
+        };
+        const latestProfile = studentProfileRef.current;
+        const updatedLocalProfile: StudentProfile = {
+          ...latestProfile,
+          dailyStoreState: nextDailyState,
+        };
+        setStudentProfile(updatedLocalProfile);
+
+        const activeUser = authUserRef.current;
+        if (activeUser) {
+          void recordCloudDailyStoreRefresh(
+            activeUser.uid,
+            latestProfile,
+            nextRefreshCount,
+            res.dateKey,
+          ).catch((err) => {
+            console.warn("Could not persist daily store refresh count:", err);
+          });
+        } else {
+          saveGuestStudentProfile(updatedLocalProfile);
+        }
+      }
     } catch (err) {
       setDailyStoreError(
         err instanceof Error
@@ -6542,9 +6622,7 @@ export default function PopStudio() {
               : readyOffer.isWildcardSlot
                 ? "wildcard"
                 : "daily-pick",
-            isPinned: existingPartial
-              ? existingPartial.isPinned
-              : pinnedCount < MAX_PINNED_SHELF_ALBUMS,
+            isPinned: existingPartial ? existingPartial.isPinned : false,
             shelfOrder: existingPartial
               ? existingPartial.shelfOrder
               : collectedAlbumsRef.current.length,
@@ -6555,25 +6633,30 @@ export default function PopStudio() {
             studentProfile.tasteProfile,
             cleanTracks,
           );
+          const cleanTodayState = sanitizeDailyStoreState(
+            studentProfile.dailyStoreState,
+            todayKey,
+          );
           const updatedProfile: StudentProfile = {
             ...studentProfile,
             coins: studentProfile.coins - price,
             tasteProfile: nextTaste,
             dailyStoreState: {
+              ...cleanTodayState,
               dateKey: todayKey,
-              purchasedOfferIds: studentProfile.dailyStoreState.purchasedOfferIds.includes(
+              purchasedOfferIds: cleanTodayState.purchasedOfferIds.includes(
                 readyOffer.offerId,
               )
-                ? studentProfile.dailyStoreState.purchasedOfferIds
-                : [...studentProfile.dailyStoreState.purchasedOfferIds, readyOffer.offerId].slice(
+                ? cleanTodayState.purchasedOfferIds
+                : [...cleanTodayState.purchasedOfferIds, readyOffer.offerId].slice(
                     -12,
                   ),
               wildcardUsedDate: readyOffer.isWildcardSlot
                 ? todayKey
-                : studentProfile.dailyStoreState.wildcardUsedDate,
+                : cleanTodayState.wildcardUsedDate,
               lockedWildcard: readyOffer.isWildcardSlot
                 ? buildLockedWildcardFromOffer(mergedOffer)
-                : studentProfile.dailyStoreState.lockedWildcard ?? null,
+                : cleanTodayState.lockedWildcard ?? null,
             },
           };
           setStudentProfile(updatedProfile);
@@ -6740,23 +6823,28 @@ export default function PopStudio() {
             studentProfile.tasteProfile,
             [boughtTrack],
           );
+          const cleanTodayState = sanitizeDailyStoreState(
+            studentProfile.dailyStoreState,
+            todayKey,
+          );
           const updatedProfile: StudentProfile = {
             ...studentProfile,
             coins: studentProfile.coins - SINGLE_TRACK_PRICE,
             tasteProfile: nextTaste,
             dailyStoreState: {
+              ...cleanTodayState,
               dateKey: todayKey,
-              purchasedOfferIds: studentProfile.dailyStoreState.purchasedOfferIds,
+              purchasedOfferIds: cleanTodayState.purchasedOfferIds,
               wildcardUsedDate: offer.isWildcardSlot
                 ? todayKey
-                : studentProfile.dailyStoreState.wildcardUsedDate,
+                : cleanTodayState.wildcardUsedDate,
               lockedWildcard: offer.isWildcardSlot
-                ? studentProfile.dailyStoreState.lockedWildcard ??
+                ? cleanTodayState.lockedWildcard ??
                   buildLockedWildcardFromOffer({
                     ...offer,
                     trackCount: nextTotal,
                   })
-                : studentProfile.dailyStoreState.lockedWildcard ?? null,
+                : cleanTodayState.lockedWildcard ?? null,
             },
           };
           setStudentProfile(updatedProfile);
@@ -6793,16 +6881,7 @@ export default function PopStudio() {
 
   const handleSelectAlbumPressing = useCallback(
     (album: CollectedAlbum, pressingSpec: AlbumPressingSpec) => {
-      const unlocked = album.isFullAlbum
-        ? [...PRESSING_TIER_ORDER]
-        : sortUnlockedPressingTiers(album.unlockedPressingTiers);
       const targetTier = classifyPressingTier(pressingSpec);
-      if (!unlocked.includes(targetTier)) {
-        setNotice(
-          `Unlock ${PRESSING_TIER_META[targetTier].label} or buy the full album first.`,
-        );
-        return;
-      }
 
       vinylSfx.playSoftSwitch();
       setCollectedAlbums((prev) => {
@@ -7294,71 +7373,6 @@ export default function PopStudio() {
     ],
   );
 
-  const handlePurchaseShopItem = useCallback(
-    async (item: ShopItem) => {
-      if (isFocusLockedRef.current) return;
-      if (unlockedItemsRef.current.includes(item.id)) return;
-      if (studentProfile.coins < item.price) {
-        setShopError(
-          `Need ${item.price - studentProfile.coins} more coins to unlock ${item.title}.`,
-        );
-        return;
-      }
-
-      setShopError(null);
-      setIsPurchasingId(item.id);
-      const nextUnlocked: ShopItemId[] = [...unlockedItemsRef.current, item.id];
-      const nextSettings = sanitizeSettingsForEntitlements(
-        buildAutoEquipSettingsForItem(studioSettingsRef.current, item.id),
-        nextUnlocked,
-      );
-
-      try {
-        const activeUser = authUserRef.current;
-        if (activeUser) {
-          const updatedProfile = await purchaseCloudShopItem(
-            activeUser.uid,
-            item.id,
-            studentProfile,
-            nextSettings,
-          );
-          setStudentProfile(updatedProfile);
-        } else {
-          const updatedGuest: StudentProfile = {
-            ...studentProfile,
-            coins: studentProfile.coins - item.price,
-            unlockedItems: nextUnlocked,
-            settings: nextSettings,
-          };
-          setStudentProfile(updatedGuest);
-          saveGuestStudentProfile(updatedGuest);
-        }
-
-        setStudioSettings(nextSettings);
-        studioSettingsRef.current = nextSettings;
-        saveStudioSettings(nextSettings);
-        if (item.id === "ai-banter") {
-          setBanterMode("every");
-        }
-        if (item.id === "ai-autodj") {
-          setAutoDjEnabled(true);
-          autoDjEnabledRef.current = true;
-        }
-        if (sfxEnabledRef.current) {
-          vinylSfx.playRadioChime({ force: true });
-        }
-        setNotice(`Unlocked & equipped ${item.title}!`);
-      } catch (err) {
-        setShopError(
-          err instanceof Error ? err.message : "Could not complete purchase.",
-        );
-      } finally {
-        setIsPurchasingId(null);
-      }
-    },
-    [studentProfile],
-  );
-
   const handleClaimStreakMilestone = useCallback(
     async (milestoneId: string): Promise<boolean> => {
       if (isFocusLockedRef.current) return false;
@@ -7451,7 +7465,6 @@ export default function PopStudio() {
 
         let coinsAwarded = plan.coinsToAward;
         let awardedAlbumTitle: string | null = null;
-        let unlockedFeatureTitle: string | null = null;
 
         if (activeUser) {
           const res = await claimCloudStreakMilestone({
@@ -7465,11 +7478,6 @@ export default function PopStudio() {
             pinnedCount,
           });
           coinsAwarded = res.coinsAdded;
-          if (res.unlockedFeatureId) {
-            unlockedFeatureTitle =
-              getShopItemById(res.unlockedFeatureId)?.title ??
-              res.unlockedFeatureId;
-          }
           if (res.collectedAlbum) {
             awardedAlbumTitle = res.collectedAlbum.title;
             const claimedAlbum = res.collectedAlbum;
@@ -7495,20 +7503,8 @@ export default function PopStudio() {
             return false;
           }
 
-          const nextUnlocked =
-            plan.unlockFeatureId &&
-            !studentProfile.unlockedItems.includes(plan.unlockFeatureId)
-              ? [...studentProfile.unlockedItems, plan.unlockFeatureId]
-              : studentProfile.unlockedItems;
-          const nextSettings = plan.unlockFeatureId
-            ? sanitizeSettingsForEntitlements(
-                buildAutoEquipSettingsForItem(
-                  studioSettingsRef.current,
-                  plan.unlockFeatureId,
-                ),
-                nextUnlocked,
-              )
-            : studioSettingsRef.current;
+          const nextUnlocked = studentProfile.unlockedItems;
+          const nextSettings = studioSettingsRef.current;
 
           let nextTaste = studentProfile.tasteProfile;
           if (plan.grantsAlbum && bonusOffer && bonusOffer.tracks.length > 0) {
@@ -7541,7 +7537,7 @@ export default function PopStudio() {
                 : "streak-milestone",
               isPinned: existingPartialAlbum
                 ? existingPartialAlbum.isPinned
-                : pinnedCount < MAX_PINNED_SHELF_ALBUMS,
+                : false,
               shelfOrder: existingPartialAlbum
                 ? existingPartialAlbum.shelfOrder
                 : collectedAlbumsRef.current.length,
@@ -7561,11 +7557,6 @@ export default function PopStudio() {
               saveGuestCollectedAlbums(next);
               return next;
             });
-          }
-
-          if (plan.unlockFeatureId) {
-            unlockedFeatureTitle =
-              getShopItemById(plan.unlockFeatureId)?.title ?? plan.unlockFeatureId;
           }
 
           const updatedGuest: StudentProfile = {
@@ -7594,9 +7585,6 @@ export default function PopStudio() {
         }
 
         const rewardParts = [`+${coinsAwarded} coins`];
-        if (unlockedFeatureTitle) {
-          rewardParts.push(`unlocked ${unlockedFeatureTitle}`);
-        }
         if (awardedAlbumTitle) {
           rewardParts.push(`added "${awardedAlbumTitle}" to your Shelf`);
         }
@@ -7614,44 +7602,6 @@ export default function PopStudio() {
       }
     },
     [studentProfile],
-  );
-
-  const handleEquipShopItem = useCallback(
-    (item: ShopItem) => {
-      if (isFocusLockedRef.current) return;
-      vinylSfx.playSoftSwitch();
-      if (item.id === "ai-banter") {
-        setBanterMode("every");
-        setNotice("AI Co-Host Banter enabled for your next session.");
-        return;
-      }
-      if (item.id === "ai-orb") {
-        handleOpenChooseTracks();
-        return;
-      }
-      if (item.id === "ai-voices") {
-        setIsHostModalOpen(true);
-        return;
-      }
-      if (item.id === "ai-autodj") {
-        setAutoDjEnabled(true);
-        autoDjEnabledRef.current = true;
-        setNotice("Endless Auto-DJ turned on.");
-        return;
-      }
-      if (item.id === "vinyl-special" && tracksRef.current.length > 0) {
-        setStudioView("booth");
-        setIsPressingPickerOpen(true);
-        return;
-      }
-      const nextSettings = sanitizeSettingsForEntitlements(
-        buildAutoEquipSettingsForItem(studioSettingsRef.current, item.id),
-        unlockedItemsRef.current,
-      );
-      handleApplyStudioSettings(nextSettings);
-      setNotice(`Equipped ${item.title}.`);
-    },
-    [handleApplyStudioSettings],
   );
 
   const handleLoadSavedStation = useCallback(
@@ -8680,47 +8630,94 @@ export default function PopStudio() {
     };
   }, [studioView, currentTrack?.id, currentTrack?.art, failedArtIds, tracks, currentIndex]);
 
-  // Background Discogs / Cover Art Archive lookup for real disc artwork & colored vinyl pressings
+  // Two-wave Discogs / Vaults / MusicBrainz / Web Search pressing lookup
   useEffect(() => {
     if (studioView !== "booth" || !currentTrack) return;
-    if (discInfoByTrackId[currentTrack.id]) return;
+    if (discInfoByTrackIdRef.current[currentTrack.id]) return;
 
-    const lookupKey = `${currentTrack.id}::${currentTrack.artist}::${currentTrack.title}::${currentTrack.album || ""}`;
+    const trackId = currentTrack.id;
+    const lookupKey = `${trackId}::${currentTrack.artist}::${currentTrack.title}::${currentTrack.album || ""}`;
     const lastAttemptAt = attemptedDiscArtRef.current.get(lookupKey) ?? 0;
     if (Date.now() - lastAttemptAt < 45_000) return;
     attemptedDiscArtRef.current.set(lookupKey, Date.now());
 
+    const isUsefulDiscInfo = (raw: unknown): raw is DiscArtInfo => {
+      if (!raw || typeof raw !== "object") return false;
+      const info = raw as DiscArtInfo;
+      return Boolean(
+        info.source ||
+          info.discArtUrl ||
+          info.vinylColorHex ||
+          info.pressingType ||
+          (Array.isArray(info.variants) && info.variants.length > 0),
+      );
+    };
+
     let cancelled = false;
-    void lookupDiscArtSmart({
-      artist: currentTrack.artist,
-      title: currentTrack.title,
-      album: currentTrack.album || "",
-    })
-      .then((raw) => {
-        if (cancelled || !raw || typeof raw !== "object") return;
-        const info = raw as DiscArtInfo;
-        const hasUsefulData = Boolean(
-          info.source ||
-            info.discArtUrl ||
-            info.vinylColorHex ||
-            info.pressingType ||
-            (Array.isArray(info.variants) && info.variants.length > 0),
-        );
-        if (hasUsefulData) {
+    setIsLoadingDiscArtTrackId(trackId);
+
+    void (async () => {
+      try {
+        const fastRaw = await lookupDiscArtSmart({
+          artist: currentTrack.artist,
+          title: currentTrack.title,
+          album: currentTrack.album || "",
+          fast: true,
+        });
+        if (cancelled) return;
+
+        let fastInfo: DiscArtInfo | null = null;
+        if (isUsefulDiscInfo(fastRaw)) {
+          fastInfo = fastRaw;
           setDiscInfoByTrackId((prev) => ({
             ...prev,
-            [currentTrack.id]: info,
+            [trackId]: fastRaw,
           }));
         }
-      })
-      .catch(() => {
-        // Keep standard album cover fallback
-      });
+
+        const hasRichVariant = Boolean(
+          fastInfo?.variants?.some(
+            (v) =>
+              v.pressingType === "liquid" ||
+              v.pressingType === "splatter" ||
+              Boolean(v.patternType && v.patternType !== "solid") ||
+              Boolean(v.vaultTag),
+          ),
+        );
+
+        if (!hasRichVariant) {
+          const deepRaw = await lookupDiscArtSmart({
+            artist: currentTrack.artist,
+            title: currentTrack.title,
+            album: currentTrack.album || "",
+            fast: false,
+          });
+          if (!cancelled && isUsefulDiscInfo(deepRaw)) {
+            setDiscInfoByTrackId((prev) => ({
+              ...prev,
+              [trackId]: deepRaw,
+            }));
+          }
+        }
+      } catch {
+        // Keep Classic Black 180g fallback
+      } finally {
+        if (!cancelled) {
+          setIsLoadingDiscArtTrackId((prev) => (prev === trackId ? null : prev));
+        }
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [studioView, currentTrack, discInfoByTrackId]);
+  }, [
+    studioView,
+    currentTrack?.id,
+    currentTrack?.artist,
+    currentTrack?.title,
+    currentTrack?.album,
+  ]);
 
   // Sync resolved studio / album theme tokens onto CSS custom properties & data-ambient attribute
   useEffect(() => {
@@ -8764,43 +8761,37 @@ export default function PopStudio() {
         raw as DiscArtMetadata | undefined,
       );
       const baseEffective = access.effectiveDiscInfo;
-      const selected = selectedPressings[track.id];
-      const selectedTier = selected ? classifyPressingTier(selected) : null;
-      const canUseSelected =
-        Boolean(selected) &&
-        selectedTier !== null &&
-        access.unlockedTiers.includes(selectedTier);
+      const unlockedSet = new Set<VinylPressingTier>(access.unlockedTiers);
 
-      if (canUseSelected && selected) {
+      const selected = selectedPressings[track.id];
+      const matchingTierVariant = selected
+        ? access.fiveTierData.all.find(
+            (v) =>
+              unlockedSet.has(classifyPressingTier(v)) &&
+              (v.id === selected.id ||
+                v.label.toLowerCase() === selected.label.toLowerCase()),
+          )
+        : undefined;
+
+      if (matchingTierVariant) {
         out[track.id] = {
-          discArtUrl: selected.artUrl ?? baseEffective?.discArtUrl ?? null,
-          vinylColorHex: selected.primaryHex,
-          vinylSecondaryHex: selected.secondaryHex,
-          splatterColors: selected.splatterColors ?? null,
-          splatterStyle: selected.splatterStyle ?? null,
-          isTranslucent: selected.isTranslucent,
-          vinylColorLabel: selected.label,
-          pressingType: selected.pressingType,
-          pressingFormat: selected.format,
-          source: baseEffective?.source ?? "discogs",
-          variants: baseEffective?.variants,
-        };
-      } else if (
-        access.matchedAlbum &&
-        access.unlockedTiers.includes(classifyPressingTier(access.matchedAlbum.pressing)) &&
-        access.matchedAlbum.pressing.editionLabel !== CLASSIC_BLACK_PRESSING.editionLabel
-      ) {
-        const stored = access.matchedAlbum.pressing;
-        out[track.id] = {
-          discArtUrl: baseEffective?.discArtUrl ?? null,
-          vinylColorHex: stored.primaryHex,
-          vinylSecondaryHex: stored.secondaryHex,
-          splatterColors: stored.splatterColors ?? null,
-          splatterStyle: stored.splatterStyle ?? null,
-          isTranslucent: stored.isTranslucent,
-          vinylColorLabel: stored.editionLabel,
-          pressingType: stored.pressingType,
-          pressingFormat: baseEffective?.pressingFormat ?? "Vinyl LP",
+          discArtUrl:
+            matchingTierVariant.artUrl ?? baseEffective?.discArtUrl ?? null,
+          pressingPhotoUrl:
+            matchingTierVariant.pressingPhotoUrl ??
+            baseEffective?.pressingPhotoUrl ??
+            null,
+          vinylColorHex: matchingTierVariant.primaryHex,
+          vinylSecondaryHex: matchingTierVariant.secondaryHex,
+          colors: matchingTierVariant.colors ?? null,
+          patternType: matchingTierVariant.patternType ?? null,
+          finish: matchingTierVariant.finish ?? null,
+          splatterColors: matchingTierVariant.splatterColors ?? null,
+          splatterStyle: matchingTierVariant.splatterStyle ?? null,
+          isTranslucent: matchingTierVariant.isTranslucent,
+          vinylColorLabel: matchingTierVariant.label,
+          pressingType: matchingTierVariant.pressingType,
+          pressingFormat: matchingTierVariant.format,
           source: baseEffective?.source ?? "discogs",
           variants: baseEffective?.variants,
         };
@@ -8826,9 +8817,8 @@ export default function PopStudio() {
     [currentTrack, collectedAlbums, discInfoByTrackId],
   );
 
-  const effectiveVinylColorMode = currentTrackPressingAccess.isFullAlbum
-    ? studioSettings.vinylColorMode
-    : "auto";
+  // Strictly play the track's actual best available unlocked Discogs pressing in priority order
+  const effectiveVinylColorMode = "auto";
 
   const currentDiscInfo = currentTrack
     ? resolvedDiscInfoByTrackId[currentTrack.id] ?? null
@@ -8868,6 +8858,9 @@ export default function PopStudio() {
       discArtUrl: currentDiscInfo?.discArtUrl ?? null,
       vinylColorHex: currentDiscInfo?.vinylColorHex ?? null,
       vinylSecondaryHex: currentDiscInfo?.vinylSecondaryHex ?? null,
+      colors: currentDiscInfo?.colors ?? null,
+      patternType: currentDiscInfo?.patternType ?? null,
+      finish: currentDiscInfo?.finish ?? null,
       splatterColors: currentDiscInfo?.splatterColors ?? null,
       splatterStyle: currentDiscInfo?.splatterStyle ?? null,
       isTranslucent: currentDiscInfo?.isTranslucent,
@@ -8911,6 +8904,9 @@ export default function PopStudio() {
     currentDiscInfo?.discArtUrl,
     currentDiscInfo?.vinylColorHex,
     currentDiscInfo?.vinylSecondaryHex,
+    currentDiscInfo?.colors,
+    currentDiscInfo?.patternType,
+    currentDiscInfo?.finish,
     currentDiscInfo?.splatterColors,
     currentDiscInfo?.splatterStyle,
     currentDiscInfo?.isTranslucent,
@@ -9588,7 +9584,7 @@ export default function PopStudio() {
           {/* Center: Icon-Compact Hover-Expand Capsule */}
           <nav
             aria-label="Workspace navigation"
-            className="hidden md:flex items-center gap-0.5 p-1 rounded-full obsidian-dock shrink-0"
+            className="hidden md:flex items-center gap-2 p-1.5 rounded-full obsidian-dock shrink-0"
           >
             {!hasPickedStarterPlaylist && (
               <button
@@ -9775,7 +9771,7 @@ export default function PopStudio() {
           </nav>
 
           {/* Right: Coins, Account, & Compact Mobile Nav */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <motion.button
               type="button"
               disabled={isFocusLocked}
@@ -10100,6 +10096,7 @@ export default function PopStudio() {
           {studioView === "shelf" ? (
             <RecordShelfView
               albums={collectedAlbums}
+              prefetchedDiscInfoByTrackId={discInfoByTrackId as Record<string, DiscArtMetadata>}
               isFocusLocked={isFocusLocked}
               isLoadingAlbums={isLoadingCollectedAlbums}
               prefersReducedMotion={prefersReducedMotion}
@@ -10118,7 +10115,6 @@ export default function PopStudio() {
           ) : studioView === "shop" ? (
             <RecordStoreView
               profile={studentProfile}
-              settings={studioSettings}
               sessions={studySessions}
               dailyOffers={dailyOffers}
               isLoadingDaily={isLoadingDailyStore}
@@ -10128,7 +10124,6 @@ export default function PopStudio() {
               isFocusLocked={isFocusLocked}
               isPurchasingAlbumId={isPurchasingAlbumId}
               isPurchasingTrackId={isPurchasingTrackId}
-              isPurchasingCosmeticId={isPurchasingId}
               isUnlockingPressingId={isUnlockingPressingId}
               claimingMilestoneId={claimingMilestoneId}
               requestedTab={storeRequestedTab}
@@ -10139,8 +10134,6 @@ export default function PopStudio() {
               onPurchaseAlbum={handlePurchaseAlbum}
               onPurchaseSingleTrack={handlePurchaseSingleTrack}
               onUnlockPressingTier={handleUnlockAlbumPressingTier}
-              onPurchaseCosmetic={(item) => void handlePurchaseShopItem(item)}
-              onEquipCosmetic={handleEquipShopItem}
               onClaimMilestone={handleClaimStreakMilestone}
               onRedeemPromoCode={handleRedeemStoreCode}
               onPreviewSampleWrapped={() => {
@@ -11140,14 +11133,121 @@ export default function PopStudio() {
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-[1040px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+              className="max-w-[1140px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
             >
-              {/* Left Center Stage: Hardware Deck & Transport */}
+              {/* Left Stage: Analog Hardware Listening Console */}
               <section
                 aria-label="Now playing"
-                className="lg:col-span-7 liquid-glass-surface rounded-[28px] p-5 sm:p-8 flex flex-col items-center justify-evenly gap-3 text-center overflow-hidden"
+                className="lg:col-span-7 liquid-glass-surface rounded-[28px] overflow-hidden flex flex-col justify-between"
               >
-                <div className="w-full flex flex-col items-center">
+                {/* Console Top Bar */}
+                <div className="px-5 sm:px-7 py-3.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2.5">
+                  <div
+                    role="radiogroup"
+                    aria-label="Player deck look"
+                    className="inline-flex items-center p-1 rounded-full obsidian-dock overflow-x-auto max-w-full"
+                  >
+                    {(
+                      [
+                        { id: "vinyl", label: "Vinyl", Icon: Disc3 },
+                        { id: "cassette", label: "Cassette", Icon: CassetteTape },
+                        { id: "cd", label: "CD", Icon: Disc },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = studioSettings.deckMode === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={isFocusLocked}
+                          title={
+                            isFocusLocked
+                              ? "Deck switching is locked during study timer"
+                              : label
+                          }
+                          onClick={() => {
+                            if (isFocusLocked) return;
+                            handleChangeDeckMode(id);
+                          }}
+                          className={
+                            active
+                              ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-[#111318] shadow-sm text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-70"
+                              : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-45 disabled:cursor-not-allowed"
+                          }
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isFocusLocked}
+                      onClick={() => {
+                        if (isFocusLocked) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsCustomizerOpen(true);
+                      }}
+                      title={
+                        isFocusLocked
+                          ? "Studio customization is locked during focus timer"
+                          : "Customize studio appearance & audio"
+                      }
+                      aria-label="Customize studio"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
+                      <span className="hidden sm:inline">Studio</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDetach()}
+                      aria-pressed={detachMode !== "none"}
+                      title={
+                        detachMode !== "none"
+                          ? "Re-attach mini player back into AIRROOM"
+                          : "Pop out floating mini deck"
+                      }
+                      className={
+                        detachMode !== "none"
+                          ? "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                          : "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      }
+                    >
+                      <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="hidden sm:inline">
+                        {detachMode !== "none" ? "Detached" : "Detach"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void toggleFullscreenShowcase()}
+                      aria-label="Enter Full Screen mode (F)"
+                      title="Full Screen Showcase Mode (F)"
+                      className="w-8 h-8 rounded-full liquid-glass-control inline-flex items-center justify-center text-[var(--ps-ink)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Hardware Deck Centerpiece */}
+                <div className="relative px-5 sm:px-8 pt-6 pb-4 flex-1 flex flex-col items-center justify-center overflow-hidden">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[88%] max-w-[520px] h-[240px] rounded-full opacity-35 transition-opacity duration-500"
+                    style={{
+                      background: `radial-gradient(ellipse 68% 65% at 50% 50%, ${glowColor} 0%, transparent 72%)`,
+                    }}
+                  />
+
                   <PlayerDeckStage
                     deckMode={studioSettings.deckMode}
                     onChangeDeckMode={handleChangeDeckMode}
@@ -11186,7 +11286,7 @@ export default function PopStudio() {
                     isFlippingTape={isFlippingTape}
                     unlockedItems={unlockedItems}
                     isFocusLocked={isFocusLocked}
-                    onLockedDeckClick={() => handleOpenShop()}
+                    hideTopControls
                     onOpenPressingPicker={() => {
                       if (isFocusLocked) return;
                       vinylSfx.playSoftSwitch();
@@ -11198,56 +11298,138 @@ export default function PopStudio() {
                     }}
                     onTogglePlayPause={() => void handleTogglePlayPause()}
                     onSeek={handleSeek}
-                    isDetached={detachMode !== "none"}
-                    onToggleDetach={() => void handleToggleDetach()}
-                    onEnterFullscreen={() => void toggleFullscreenShowcase()}
                   />
+
+                  {/* Subtle Hardware Metadata Strip */}
+                  <div className="relative z-10 mt-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ps-muted)]">
+                    <button
+                      type="button"
+                      disabled={isFocusLocked || tunedRoomId !== null}
+                      onClick={() => {
+                        if (isFocusLocked || tunedRoomId !== null) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsHostModalOpen(true);
+                      }}
+                      className="font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:hover:text-[var(--ps-muted)] disabled:cursor-default transition-colors truncate max-w-[200px]"
+                    >
+                      {effectiveShowName} ·{" "}
+                      {studioSettings.hostFormat === "solo"
+                        ? hostA.name
+                        : `${hostA.name} & ${hostB.name}`}
+                    </button>
+
+                    <span aria-hidden="true">·</span>
+
+                    {studioSettings.deckMode === "vinyl" ? (
+                      <button
+                        type="button"
+                        disabled={isFocusLocked}
+                        onClick={() => {
+                          if (isFocusLocked) return;
+                          vinylSfx.playSoftSwitch();
+                          setIsPressingPickerOpen(true);
+                        }}
+                        title="Browse and switch unlocked Discogs pressings"
+                        className="inline-flex items-center gap-1 font-medium text-[var(--ps-ink)] hover:text-[var(--ps-accent)] underline decoration-dotted underline-offset-4 disabled:no-underline disabled:opacity-75 transition-colors truncate max-w-[210px]"
+                      >
+                        <Disc3 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {currentDiscInfo?.vinylColorLabel || "Classic Black Vinyl"}
+                        </span>
+                      </button>
+                    ) : studioSettings.deckMode === "cassette" ? (
+                      <span className="inline-flex items-center gap-2 font-mono tabular-nums">
+                        <span>SIDE {currentCassetteSide}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            vinylSfx.playSoftSwitch();
+                            setIsJCardOpen(true);
+                          }}
+                          className="font-sans font-semibold text-[var(--ps-ink)] hover:text-[var(--ps-accent)] underline decoration-dotted underline-offset-4"
+                        >
+                          J-Card
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="font-mono tabular-nums">CD-DA</span>
+                    )}
+
+                    <span aria-hidden="true">·</span>
+
+                    <span className="font-mono tabular-nums">
+                      {String(currentIndex + 1).padStart(2, "0")}/
+                      {String(Math.max(1, tracks.length)).padStart(2, "0")}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Track Info, Scrubber & Centered Transport */}
-                <div className="w-full max-w-[440px] mt-1">
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={`meta-${currentTrack?.id ?? "none"}`}
-                      initial={
-                        prefersReducedMotion ? false : { opacity: 0, y: 5 }
-                      }
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, y: -5 }
-                      }
-                      transition={{ duration: 0.2, ease: "easeOut" }}
-                    >
-                      <h1 className="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
-                        {currentTrack?.title ?? effectiveShowName}
-                      </h1>
-
-                      {subtitleParts && (
-                        <p className="mt-1 text-sm text-[var(--ps-muted)] truncate">
-                          {subtitleParts}
-                        </p>
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-
-                  {/* Active Host Speaker Indicator (Shown only during live speech) */}
-                  {activeHostSlot !== null && (
-                    <div
-                      className="mt-2.5 flex items-center justify-center gap-2 text-xs font-semibold text-[var(--ps-ink)]"
-                      aria-label="Speaking host"
-                    >
-                      <span>{activeHostName}</span>
-                      <VoiceBars
-                        colorClass={
-                          activeHostSlot === "A" ? "bg-amber-600" : "bg-[var(--ps-accent)]"
-                        }
-                        reducedMotion={prefersReducedMotion}
-                      />
+                {/* Track Info, Precision Scrubber & Console Transport */}
+                <div className="px-5 sm:px-7 py-5 border-t border-[var(--ps-border)] space-y-4">
+                  {/* Track Title & Active Host / Up Next */}
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-left">
+                    <div className="min-w-0 flex-1">
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={`meta-${currentTrack?.id ?? "none"}`}
+                          initial={
+                            prefersReducedMotion ? false : { opacity: 0, y: 4 }
+                          }
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={
+                            prefersReducedMotion ? undefined : { opacity: 0, y: -4 }
+                          }
+                          transition={{ duration: 0.18, ease: "easeOut" }}
+                        >
+                          <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ps-ink)] leading-snug truncate">
+                            {currentTrack?.title ?? effectiveShowName}
+                          </h1>
+                          {subtitleParts && (
+                            <p className="mt-0.5 text-xs sm:text-sm text-[var(--ps-muted)] truncate">
+                              {subtitleParts}
+                            </p>
+                          )}
+                        </motion.div>
+                      </AnimatePresence>
                     </div>
-                  )}
 
-                  {/* Scrubber */}
-                  <div className="mt-4 w-full">
+                    <div className="shrink-0 flex items-center gap-2">
+                      {activeHostSlot !== null ? (
+                        <div
+                          className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--ps-ink)]"
+                          aria-label="Speaking host"
+                        >
+                          <span>{activeHostName}</span>
+                          <VoiceBars
+                            colorClass={
+                              activeHostSlot === "A"
+                                ? "bg-amber-600"
+                                : "bg-[var(--ps-accent)]"
+                            }
+                            reducedMotion={prefersReducedMotion}
+                          />
+                        </div>
+                      ) : showCompleted && phase === "idle" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleLaunchRadioFromCrate()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Replay</span>
+                        </button>
+                      ) : (
+                        tracks[currentIndex + 1] && (
+                          <span className="text-[11px] text-[var(--ps-muted)] truncate max-w-[200px]">
+                            Next: {tracks[currentIndex + 1].title}
+                          </span>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Groove Scrubber */}
+                  <div>
                     <div className="group relative h-5 flex items-center">
                       <div className="w-full h-1.5 group-hover:h-2 transition-all rounded-full bg-[var(--ps-border)] overflow-hidden">
                         <div
@@ -11275,33 +11457,103 @@ export default function PopStudio() {
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--ps-muted)] mt-0.5">
-                      <span>{formatTime(currentTime)}</span>
-                      <span>{formatTime(duration)}</span>
+                    <div className="mt-0.5 flex items-center justify-between gap-3 text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
+                      <span className="shrink-0">{formatTime(currentTime)}</span>
+                      <AnimatePresence mode="wait">
+                        <motion.span
+                          key={notice ?? statusLine}
+                          initial={
+                            prefersReducedMotion ? false : { opacity: 0, y: 2 }
+                          }
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={
+                            prefersReducedMotion ? undefined : { opacity: 0, y: -2 }
+                          }
+                          transition={{ duration: 0.14 }}
+                          aria-live="polite"
+                          className="font-sans text-[11px] font-medium text-[var(--ps-muted)] truncate text-center"
+                        >
+                          {isFetchingAutoDj
+                            ? "Loading next tracks…"
+                            : notice ?? statusLine}
+                        </motion.span>
+                      </AnimatePresence>
+                      <span className="shrink-0">{formatTime(duration)}</span>
                     </div>
                   </div>
 
-                  {/* Centered Transport Controls + Extras Trigger */}
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={fadeEnabled}
-                      aria-label={fadeEnabled ? "Fade on" : "Fade off"}
-                      onClick={() => {
-                        vinylSfx.playSoftSwitch();
-                        setFadeEnabled((prev) => !prev);
-                      }}
-                      className={
-                        fadeEnabled
-                          ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                          : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      }
-                    >
-                      <AudioLines className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span className="hidden sm:inline">Fade</span>
-                    </button>
+                  {/* Tactile Transport Row */}
+                  <div className="flex flex-wrap sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={fadeEnabled}
+                        aria-label={fadeEnabled ? "Fade on" : "Fade off"}
+                        title="Smooth crossfade between songs"
+                        onClick={() => {
+                          vinylSfx.playSoftSwitch();
+                          setFadeEnabled((prev) => !prev);
+                        }}
+                        className={
+                          fadeEnabled
+                            ? "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            : "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        }
+                      >
+                        <AudioLines className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="hidden md:inline">Fade</span>
+                      </button>
 
-                    <div className="flex items-center justify-center">
+                      <button
+                        type="button"
+                        aria-pressed={loopEnabled}
+                        aria-label={loopEnabled ? "Loop crate on" : "Loop crate off"}
+                        title="Loop crate"
+                        onClick={toggleLoop}
+                        className={
+                          loopEnabled
+                            ? "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            : "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        }
+                      >
+                        <Repeat className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="hidden md:inline">Loop</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={autoDjEnabled}
+                        aria-label={autoDjEnabled ? "Auto-DJ on" : "Auto-DJ off"}
+                        title="Auto-DJ endless crate"
+                        onClick={toggleAutoDj}
+                        className={
+                          autoDjEnabled
+                            ? "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            : "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        }
+                      >
+                        <InfinityIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="hidden md:inline">Auto</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          isFocusLocked ||
+                          tunedRoomId !== null ||
+                          phase === "loading-break" ||
+                          currentIndex <= 0
+                        }
+                        onClick={() => handleStepBoothTrack(-1)}
+                        aria-label="Previous track"
+                        title="Previous track"
+                        className="w-9 h-9 rounded-full liquid-glass-control inline-flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      >
+                        <SkipBack className="w-4 h-4" aria-hidden="true" />
+                      </button>
+
                       <motion.button
                         type="button"
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.93 }}
@@ -11313,20 +11565,36 @@ export default function PopStudio() {
                             : "Play playback (Space)"
                         }
                         title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-                        className="w-14 h-14 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2 shrink-0"
                       >
                         {isPlaying ? (
-                          <Pause className="w-6 h-6 fill-current" aria-hidden="true" />
+                          <Pause className="w-5 h-5 sm:w-6 sm:h-6 fill-current" aria-hidden="true" />
                         ) : (
                           <Play
-                            className="w-6 h-6 fill-current translate-x-0.5"
+                            className="w-5 h-5 sm:w-6 sm:h-6 fill-current translate-x-0.5"
                             aria-hidden="true"
                           />
                         )}
                       </motion.button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          isFocusLocked ||
+                          tunedRoomId !== null ||
+                          phase === "loading-break" ||
+                          currentIndex >= tracks.length - 1
+                        }
+                        onClick={() => handleStepBoothTrack(1)}
+                        aria-label="Next track"
+                        title="Next track"
+                        className="w-9 h-9 rounded-full liquid-glass-control inline-flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      >
+                        <SkipForward className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center justify-end gap-1.5 shrink-0">
                       <button
                         type="button"
                         aria-pressed={isMuted}
@@ -11335,30 +11603,30 @@ export default function PopStudio() {
                         onClick={toggleMute}
                         className={
                           isMuted
-                            ? "inline-flex items-center justify-center p-2 rounded-full bg-red-500/15 text-xs font-semibold text-red-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                            : "inline-flex items-center justify-center p-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            ? "w-9 h-9 rounded-full inline-flex items-center justify-center bg-red-500/15 text-red-600 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            : "w-9 h-9 rounded-full inline-flex items-center justify-center liquid-glass-control text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                         }
                       >
                         {isMuted ? (
-                          <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                          <VolumeX className="w-4 h-4" aria-hidden="true" />
                         ) : (
-                          <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <Volume2 className="w-4 h-4" aria-hidden="true" />
                         )}
                       </button>
 
                       <button
                         type="button"
                         aria-expanded={isBoothExtrasOpen}
-                        aria-label="Booth Extras"
+                        aria-label="Notes & Booth Drawer"
                         onClick={() => {
                           vinylSfx.playSoftSwitch();
                           setIsBoothExtrasOpen(true);
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                       >
-                        <PanelRightOpen className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
-                        <span>Extras</span>
-                        {(sleepMinutes > 0 || autoDjEnabled) && (
+                        <PanelRightOpen className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
+                        <span>Notes</span>
+                        {sleepMinutes > 0 && (
                           <span
                             aria-hidden="true"
                             className="w-1.5 h-1.5 rounded-full bg-[var(--ps-accent)]"
@@ -11368,41 +11636,8 @@ export default function PopStudio() {
                     </div>
                   </div>
 
-                  {/* Minimal Status / Completion Replay */}
-                  <div className="mt-3 min-h-[20px] flex flex-wrap items-center justify-center gap-2.5">
-                    <AnimatePresence mode="wait">
-                      <motion.p
-                        key={notice ?? statusLine}
-                        initial={
-                          prefersReducedMotion ? false : { opacity: 0, y: 3 }
-                        }
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={
-                          prefersReducedMotion ? undefined : { opacity: 0, y: -3 }
-                        }
-                        transition={{ duration: 0.16 }}
-                        aria-live="polite"
-                        className="text-xs font-medium text-[var(--ps-muted)]"
-                      >
-                        {isFetchingAutoDj
-                          ? "Loading next tracks…"
-                          : notice ?? statusLine}
-                      </motion.p>
-                    </AnimatePresence>
-                    {showCompleted && phase === "idle" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchRadioFromCrate()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors"
-                      >
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        <span>Replay</span>
-                      </button>
-                    )}
-                  </div>
-
                   {/* Compact Audio Spectrum Meter */}
-                  <div className="mt-3">
+                  <div className="pt-1">
                     <RetroEqualizerCanvas
                       audioElement={audioRef.current}
                       phase={phase}
@@ -11423,7 +11658,7 @@ export default function PopStudio() {
                 </div>
               </section>
 
-              {/* Right Center Stage: Focused Study Timer */}
+              {/* Right Companion: Chronograph Focus Timer */}
               <aside
                 aria-label="Study timer"
                 className="lg:col-span-5 liquid-glass-surface rounded-[28px] flex flex-col justify-center overflow-hidden"
@@ -11550,12 +11785,11 @@ export default function PopStudio() {
                     <button
                       type="button"
                       aria-pressed={autoDjEnabled}
-                      disabled={isFocusLocked}
                       onClick={toggleAutoDj}
                       className={
                         autoDjEnabled
-                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45"
-                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45"
+                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold"
+                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
                       }
                     >
                       <InfinityIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -11993,6 +12227,7 @@ export default function PopStudio() {
         track={currentTrack}
         discInfo={currentDiscInfo as DiscArtMetadata | null}
         selectedVariant={currentTrack ? selectedPressings[currentTrack.id] ?? null : null}
+        isLoadingDiscArt={isLoadingDiscArtTrackId === currentTrack?.id}
         allVariantsOverride={currentTrackPressingAccess.fiveTierData.all}
         unlockedTiers={currentTrackPressingAccess.unlockedTiers}
         isFullAlbum={currentTrackPressingAccess.isFullAlbum}
@@ -12141,7 +12376,6 @@ export default function PopStudio() {
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         onClose={() => setIsWrappedOpen(false)}
         onSwitchToLive={() => setWrappedSampleMode(false)}
-        onPreviewSample={() => setWrappedSampleMode(true)}
       />
         </>
       )}

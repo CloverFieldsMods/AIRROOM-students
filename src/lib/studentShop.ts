@@ -1,4 +1,4 @@
-import { DEFAULT_STUDIO_SETTINGS, sanitizeStudioSettings } from "./studioSettings";
+import { sanitizeStudioSettings } from "./studioSettings";
 import type {
   EqualizerStyle,
   PlayerDeckMode,
@@ -174,79 +174,51 @@ export function sanitizeUnlockedItems(raw: unknown): ShopItemId[] {
 }
 
 export function isFeatureUnlocked(
-  unlockedItems: readonly ShopItemId[],
-  itemId: ShopItemId,
+  _unlockedItems: readonly ShopItemId[],
+  _itemId: ShopItemId,
 ): boolean {
-  if (LEGACY_FREE_ITEM_IDS.has(itemId)) return true;
-  return unlockedItems.includes(itemId);
+  return true;
 }
 
 export function isDeckUnlocked(
   deck: PlayerDeckMode,
-  unlockedItems: readonly ShopItemId[],
+  _unlockedItems: readonly ShopItemId[],
 ): boolean {
-  if (deck === "vinyl") return true;
-  if (deck === "cassette") return isFeatureUnlocked(unlockedItems, "deck-cassette");
-  if (deck === "cd") return isFeatureUnlocked(unlockedItems, "deck-cd");
-  return false;
+  return deck === "vinyl" || deck === "cassette" || deck === "cd";
 }
 
 export function isVinylColorUnlocked(
-  color: VinylColorMode,
-  unlockedItems: readonly ShopItemId[],
+  _color: VinylColorMode,
+  _unlockedItems: readonly ShopItemId[],
 ): boolean {
-  if (color === "auto" || color === "black" || color === "album") return true;
-  if (color === "liquid" || color === "splatter") {
-    return isFeatureUnlocked(unlockedItems, "vinyl-special");
-  }
-  return isFeatureUnlocked(unlockedItems, "vinyl-colors");
+  return true;
 }
 
 export function isThemeUnlocked(
   theme: StudioThemePreset,
-  unlockedItems: readonly ShopItemId[],
+  _unlockedItems: readonly ShopItemId[],
 ): boolean {
-  if (theme === "auto" || theme === "pastel-glass") return true;
-  if (theme === "midnight-booth") {
-    return isFeatureUnlocked(unlockedItems, "theme-midnight");
-  }
-  if (theme === "warm-analog" || theme === "mint-studio") {
-    return isFeatureUnlocked(unlockedItems, "theme-daylight");
-  }
-  return false;
+  return (
+    theme === "auto" ||
+    theme === "pastel-glass" ||
+    theme === "midnight-booth" ||
+    theme === "warm-analog" ||
+    theme === "mint-studio"
+  );
 }
 
 export function isEqStyleUnlocked(
-  eq: EqualizerStyle,
-  unlockedItems: readonly ShopItemId[],
+  _eq: EqualizerStyle,
+  _unlockedItems: readonly ShopItemId[],
 ): boolean {
-  if (eq === "bars") return true;
-  return isFeatureUnlocked(unlockedItems, "visual-eq");
+  return true;
 }
 
 export function sanitizeSettingsForEntitlements(
   settings: StudioSettings,
-  unlockedItems: readonly ShopItemId[],
+  _unlockedItems: readonly ShopItemId[],
 ): StudioSettings {
-  const clean = sanitizeStudioSettings(settings);
-  return {
-    ...clean,
-    deckMode: isDeckUnlocked(clean.deckMode, unlockedItems)
-      ? clean.deckMode
-      : DEFAULT_STUDIO_SETTINGS.deckMode,
-    vinylColorMode: isVinylColorUnlocked(clean.vinylColorMode, unlockedItems)
-      ? clean.vinylColorMode
-      : DEFAULT_STUDIO_SETTINGS.vinylColorMode,
-    themePreset: isThemeUnlocked(clean.themePreset, unlockedItems)
-      ? clean.themePreset
-      : DEFAULT_STUDIO_SETTINGS.themePreset,
-    customAccent: isFeatureUnlocked(unlockedItems, "visual-accents")
-      ? clean.customAccent
-      : null,
-    eqStyle: isEqStyleUnlocked(clean.eqStyle, unlockedItems)
-      ? clean.eqStyle
-      : DEFAULT_STUDIO_SETTINGS.eqStyle,
-  };
+  return sanitizeStudioSettings(settings);
 }
 
 export function buildAutoEquipSettingsForItem(

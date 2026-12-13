@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Disc3, Lock, RotateCcw, Sparkles, X } from "lucide-react";
+import { Check, Disc3, RotateCcw, Sparkles, X } from "lucide-react";
 import {
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
   classifyPressingTier,
-  sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
-import { buildSplatterVisuals, hexToRgba, RAINBOW_SPLATTER_HEXES } from "../lib/vinylAppearance";
+import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import VinylDiscSurface from "./VinylDiscSurface";
 import type {
   DiscArtMetadata,
   PressingVariant,
@@ -35,12 +35,20 @@ type PressingFilter =
   | "all"
   | "black"
   | "color"
+  | "patterns"
   | "translucent"
   | "splatter"
   | "liquid"
   | "vaults";
 
-const VAULT_KEYWORDS = /bad world|blood records/i;
+const VAULT_KEYWORDS =
+  /bad world|blood records|rough trade|urban outfitters|target|walmart|newbury|turntable lab|assai|hmv|artist webstore|indie exclusive/i;
+
+function isPatternedVariant(v: PressingVariant): boolean {
+  return Boolean(
+    v.patternType && !["solid", "splatter", "liquid"].includes(v.patternType),
+  );
+}
 
 export default function PressingPickerModal({
   open,
@@ -75,11 +83,9 @@ export default function PressingPickerModal({
   }, [open, onClose]);
 
   const effectiveUnlockedTiers = useMemo<VinylPressingTier[]>(() => {
-    if (isFullAlbum) return [...PRESSING_TIER_ORDER];
-    if (unlockedTiers && unlockedTiers.length > 0) {
-      return sortUnlockedPressingTiers(unlockedTiers);
-    }
-    return ["black"];
+    void isFullAlbum;
+    void unlockedTiers;
+    return [...PRESSING_TIER_ORDER];
   }, [isFullAlbum, unlockedTiers]);
 
   const variants = useMemo<PressingVariant[]>(() => {
@@ -96,12 +102,16 @@ export default function PressingPickerModal({
           pressingType: discInfo.pressingType ?? null,
           primaryHex: discInfo.vinylColorHex || "#16121F",
           secondaryHex: discInfo.vinylSecondaryHex ?? null,
+          colors: discInfo.colors ?? null,
+          patternType: discInfo.patternType ?? null,
+          finish: discInfo.finish ?? null,
           splatterColors: discInfo.splatterColors ?? null,
           splatterStyle: discInfo.splatterStyle ?? null,
           isTranslucent: discInfo.isTranslucent,
           format: discInfo.pressingFormat || "Vinyl LP",
           vaultTag: null,
           artUrl: discInfo.discArtUrl ?? null,
+          pressingPhotoUrl: discInfo.pressingPhotoUrl ?? null,
           source: discInfo.source || "auto",
         },
       ];
@@ -120,6 +130,7 @@ export default function PressingPickerModal({
       if (filter === "all") return true;
       if (filter === "black") return tier === "black";
       if (filter === "color") return tier === "color";
+      if (filter === "patterns") return isPatternedVariant(v);
       if (filter === "translucent") return tier === "translucent";
       if (filter === "splatter") return tier === "splatter";
       if (filter === "liquid") return tier === "liquid";
@@ -132,6 +143,7 @@ export default function PressingPickerModal({
     { id: "all", label: "All", count: variants.length },
     { id: "black", label: "Black", count: variants.filter((v) => classifyPressingTier(v) === "black").length },
     { id: "color", label: "Color", count: variants.filter((v) => classifyPressingTier(v) === "color").length },
+    { id: "patterns", label: "Patterns", count: variants.filter(isPatternedVariant).length },
     { id: "translucent", label: "Translucent", count: variants.filter((v) => classifyPressingTier(v) === "translucent").length },
     { id: "splatter", label: "Splatter", count: variants.filter((v) => classifyPressingTier(v) === "splatter").length },
     { id: "liquid", label: "Liquid", count: variants.filter((v) => classifyPressingTier(v) === "liquid").length },
@@ -205,14 +217,12 @@ export default function PressingPickerModal({
               </div>
             </div>
 
-            {/* Progression Status Strip */}
+            {/* Status Strip */}
             <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ps-muted)]">
-                {isFullAlbum
-                  ? "Full album owned — all verified Discogs & vault pressings unlocked & playable."
-                  : "Vinyl editions and pressing tiers are collected exclusively in the Record Store."}
+                All verified Discogs &amp; vault pressings are unlocked and ready to spin.
               </span>
-              {!isFullAlbum && onOpenStoreForAlbum && (
+              {onOpenStoreForAlbum && (
                 <button
                   type="button"
                   onClick={() => {
@@ -282,27 +292,33 @@ export default function PressingPickerModal({
                       ? selectedVariant.id === variant.id
                       : discInfo?.vinylColorLabel === variant.label &&
                         discInfo?.pressingType === variant.pressingType;
-                    const swatchPalette =
-                      variant.splatterColors && variant.splatterColors.length > 0
-                        ? variant.splatterColors
-                        : variant.secondaryHex === "rainbow"
-                          ? RAINBOW_SPLATTER_HEXES
-                          : [variant.secondaryHex || "#EC4899"];
-                    const swatchSplatter =
-                      variant.pressingType === "splatter"
-                        ? buildSplatterVisuals(
-                            swatchPalette,
-                            variant.splatterStyle ?? "streaks",
-                            variant.label.length * 97 + variant.primaryHex.length * 31,
-                            true,
-                          )
-                        : null;
-                    const swatchBg =
-                      variant.pressingType === "liquid"
-                        ? `radial-gradient(circle at 35% 35%, rgba(255,255,255,0.65) 0%, ${hexToRgba(variant.secondaryHex || "#38BDF8", 0.72)} 78%)`
-                        : variant.isTranslucent
-                          ? `radial-gradient(circle at 38% 36%, rgba(255,255,255,0.45) 0%, ${hexToRgba(variant.primaryHex, 0.74)} 78%)`
-                          : variant.primaryHex;
+                    const swatchAppearance = resolveVinylAppearance(
+                      "auto",
+                      {
+                        vinylColorHex: variant.primaryHex,
+                        vinylSecondaryHex: variant.secondaryHex,
+                        colors: variant.colors ?? null,
+                        patternType: variant.patternType ?? null,
+                        finish: variant.finish ?? null,
+                        splatterColors: variant.splatterColors ?? null,
+                        splatterStyle: variant.splatterStyle ?? null,
+                        isTranslucent: variant.isTranslucent,
+                        vinylColorLabel: variant.label,
+                        pressingType: variant.pressingType,
+                        pressingFormat: variant.format,
+                        pressingPhotoUrl: variant.pressingPhotoUrl ?? null,
+                      },
+                      {
+                        eqMid: variant.primaryHex,
+                        progressFrom: variant.primaryHex,
+                        accent: variant.primaryHex,
+                      },
+                    );
+                    const showSwatchSlipmat =
+                      swatchAppearance.isTranslucent ||
+                      swatchAppearance.finish === "smoke" ||
+                      swatchAppearance.finish === "clear";
+                    const previewPhoto = variant.pressingPhotoUrl || variant.artUrl;
 
                     const metaParts = [
                       tierMeta.label,
@@ -323,43 +339,33 @@ export default function PressingPickerModal({
                           }`}
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
-                            <div
-                              className="relative w-11 h-11 rounded-full shrink-0 border border-white/75 shadow-sm overflow-hidden flex items-center justify-center"
-                              style={{ background: swatchBg }}
-                            >
-                              {swatchSplatter && (
-                                <svg
-                                  viewBox="0 0 200 200"
-                                  className="pointer-events-none absolute inset-0 w-full h-full"
+                            <div className="relative w-11 h-11 rounded-full shrink-0 border border-white/75 shadow-sm overflow-hidden flex items-center justify-center">
+                              {showSwatchSlipmat && (
+                                <div
                                   aria-hidden="true"
-                                >
-                                  {swatchSplatter.filaments.map((f) => (
-                                    <path key={f.id} d={f.d} fill={f.color} opacity={f.opacity} />
-                                  ))}
-                                  {swatchSplatter.blobs.map((b) => (
-                                    <ellipse
-                                      key={b.id}
-                                      cx={b.cx}
-                                      cy={b.cy}
-                                      rx={b.rx}
-                                      ry={b.ry}
-                                      transform={`rotate(${b.rotate} ${b.cx} ${b.cy})`}
-                                      fill={b.color}
-                                      opacity={b.opacity}
-                                    />
-                                  ))}
-                                </svg>
+                                  className="pointer-events-none absolute inset-0 rounded-full"
+                                  style={{
+                                    background:
+                                      "radial-gradient(circle at 38% 34%, #FCF7EC 0%, #F5ECDC 54%, #EAE0CC 90%)",
+                                  }}
+                                />
                               )}
-                              <span
-                                aria-hidden="true"
-                                className="relative z-10 w-3 h-3 rounded-full bg-white/90 border border-black/20 shadow-xs"
-                              />
+                              <VinylDiscSurface
+                                appearance={swatchAppearance}
+                                compact
+                                className="relative w-full h-full"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="relative z-10 w-3 h-3 rounded-full bg-white/90 border border-black/20 shadow-xs"
+                                />
+                              </VinylDiscSurface>
                             </div>
 
-                            {variant.artUrl && (
+                            {previewPhoto && (
                               <img
-                                src={variant.artUrl}
-                                alt={`${variant.label} sleeve`}
+                                src={previewPhoto}
+                                alt={`${variant.label} pressing`}
                                 referrerPolicy="no-referrer"
                                 className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[var(--ps-border)]"
                               />
@@ -380,30 +386,23 @@ export default function PressingPickerModal({
                           </div>
 
                           <div className="shrink-0">
-                            {isUnlocked ? (
-                              isSelected ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold whitespace-nowrap">
-                                  <Check className="w-3 h-3" aria-hidden="true" />
-                                  Active
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    vinylSfx.playSoftSwitch();
-                                    onSelectVariant(variant);
-                                    onClose();
-                                  }}
-                                  className="px-3 py-1 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
-                                >
-                                  Apply
-                                </button>
-                              )
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--ps-muted)] whitespace-nowrap">
-                                <Lock className="w-3 h-3" aria-hidden="true" />
-                                <span>In Store</span>
+                            {isSelected ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold whitespace-nowrap">
+                                <Check className="w-3 h-3" aria-hidden="true" />
+                                Active
                               </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  vinylSfx.playSoftSwitch();
+                                  onSelectVariant(variant);
+                                  onClose();
+                                }}
+                                className="px-3 py-1 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                              >
+                                Apply
+                              </button>
                             )}
                           </div>
                         </div>

@@ -111,7 +111,8 @@ service cloud.firestore {
           'dateKey',
           'purchasedOfferIds',
           'wildcardUsedDate',
-          'lockedWildcard'
+          'lockedWildcard',
+          'manualRefreshCount'
         ])
         && store.dateKey is string
         && store.dateKey.size() == 10
@@ -123,7 +124,11 @@ service cloud.firestore {
         ))
         && (!('lockedWildcard' in store)
           || store.lockedWildcard == null
-          || isValidLockedWildcard(store.lockedWildcard));
+          || isValidLockedWildcard(store.lockedWildcard))
+        && (!('manualRefreshCount' in store)
+          || (store.manualRefreshCount is int
+            && store.manualRefreshCount >= 0
+            && store.manualRefreshCount <= 2));
     }
 
     // Validation Blueprint: StudentProfile
@@ -511,6 +516,10 @@ service cloud.firestore {
           // Action 9: Manage student course & exam tags
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['courses', 'updatedAt'])
+          )
+          // Action 10: Persist daily Record Store manual refresh counter (0..2 per day)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['dailyStoreState', 'updatedAt'])
           )
         );
 

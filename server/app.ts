@@ -864,6 +864,7 @@ export async function createPopStudioServer(
         typeof req.query?.artist === "string" ? req.query.artist : "";
       const title = typeof req.query?.title === "string" ? req.query.title : "";
       const album = typeof req.query?.album === "string" ? req.query.album : "";
+      const fast = req.query?.fast === "1" || req.query?.fast === "true";
 
       const remoteOrigin = getSafeRemoteApiBase();
       if (
@@ -872,7 +873,12 @@ export async function createPopStudioServer(
         !process.env.DISCOGS_TOKEN
       ) {
         try {
-          const qs = new URLSearchParams({ artist, title, album });
+          const qs = new URLSearchParams({
+            artist,
+            title,
+            album,
+            ...(fast ? { fast: "1" } : {}),
+          });
           const remoteRes = await fetch(
             `${remoteOrigin}/api/disc-art?${qs.toString()}`,
           );
@@ -899,7 +905,7 @@ export async function createPopStudioServer(
         }
       }
 
-      const data = await lookupDiscArtMetadata({ artist, title, album });
+      const data = await lookupDiscArtMetadata({ artist, title, album, fast });
       const hasData = Boolean(
         data.source ||
           data.discArtUrl ||
@@ -1046,6 +1052,9 @@ export async function createPopStudioServer(
         dateKey?: unknown;
         tasteProfile?: Partial<StudentTasteProfile>;
         ownedCollectionIds?: unknown;
+        forceRefresh?: unknown;
+        refreshCount?: unknown;
+        excludeCollectionIds?: unknown;
       };
       const dateKey =
         typeof body.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dateKey)
@@ -1069,10 +1078,19 @@ export async function createPopStudioServer(
       };
 
       const ownedCollectionIds = cleanStrings(body.ownedCollectionIds, 200);
+      const excludeCollectionIds = cleanStrings(body.excludeCollectionIds, 30);
+      const forceRefresh = body.forceRefresh === true;
+      const refreshCount =
+        typeof body.refreshCount === "number" && Number.isFinite(body.refreshCount)
+          ? Math.max(0, Math.min(2, Math.floor(body.refreshCount)))
+          : 0;
       const offers = await generateDailyRecordStore({
         dateKey,
         tasteProfile,
         ownedCollectionIds,
+        forceRefresh,
+        refreshCount,
+        excludeCollectionIds,
       });
       res.json({ dateKey, offers });
     } catch (error) {

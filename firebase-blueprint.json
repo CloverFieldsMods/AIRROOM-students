@@ -42,7 +42,7 @@
         },
         "dailyStoreState": {
           "type": "object",
-          "description": "Current daily Record Store dateKey, purchasedOfferIds, wildcardUsedDate, and lockedWildcard snapshot."
+          "description": "Current daily Record Store dateKey, purchasedOfferIds, wildcardUsedDate, lockedWildcard snapshot, and manualRefreshCount (0..2)."
         },
         "streakState": {
           "type": "object",

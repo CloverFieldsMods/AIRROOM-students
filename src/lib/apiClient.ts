@@ -956,10 +956,16 @@ export async function lookupDiscArtSmart(params: {
   artist: string;
   title: string;
   album: string;
+  fast?: boolean;
 }): Promise<unknown | null> {
   if (!hasBackendApi()) return null;
   try {
-    const qs = new URLSearchParams(params);
+    const qs = new URLSearchParams({
+      artist: params.artist,
+      title: params.title,
+      album: params.album,
+      ...(params.fast ? { fast: "1" } : {}),
+    });
     const res = await fetch(apiUrl(`/api/disc-art?${qs.toString()}`));
     if (!res.ok) return null;
     return await res.json();
@@ -993,6 +999,9 @@ export async function fetchDailyRecordStoreSmart(payload: {
   dateKey: string;
   tasteProfile: StudentTasteProfile;
   ownedCollectionIds: string[];
+  forceRefresh?: boolean;
+  refreshCount?: number;
+  excludeCollectionIds?: string[];
 }): Promise<{ dateKey: string; offers: RecordStoreOffer[] }> {
   const res = await fetch(apiUrl("/api/record-store/daily"), {
     method: "POST",

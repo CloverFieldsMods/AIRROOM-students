@@ -32,11 +32,13 @@ import {
   createDefaultDailyStoreState,
   getLocalDateKey,
   isTrackOwnedInAlbum,
+  loadLocalDailyRefreshCount,
   mergeTracksIntoTasteProfile,
   sanitizeAlbumPressing,
   sanitizeCollectedAlbum,
   sanitizeDailyStoreState,
   sanitizeTasteProfile,
+  saveLocalDailyRefreshCount,
   sortUnlockedPressingTiers,
 } from "./recordStore";
 import { sanitizeHostDuo } from "./hosts";
@@ -132,6 +134,16 @@ function sanitizeProfileData(
       ? raw.displayName.trim().slice(0, 80)
       : fallbackName.slice(0, 80);
 
+  const baseDaily = sanitizeDailyStoreState(raw?.dailyStoreState);
+  const localRefreshCount = loadLocalDailyRefreshCount(
+    fallbackUid,
+    baseDaily.dateKey,
+  );
+  const mergedDaily =
+    localRefreshCount > (baseDaily.manualRefreshCount ?? 0)
+      ? { ...baseDaily, manualRefreshCount: localRefreshCount }
+      : baseDaily;
+
   return {
     uid: fallbackUid,
     displayName,
@@ -144,7 +156,7 @@ function sanitizeProfileData(
       unlockedItems,
     ),
     tasteProfile: sanitizeTasteProfile(raw?.tasteProfile),
-    dailyStoreState: sanitizeDailyStoreState(raw?.dailyStoreState),
+    dailyStoreState: mergedDaily,
     streakState: sanitizeStreakState(raw?.streakState),
     hasPickedStarterPlaylist: Boolean(raw?.hasPickedStarterPlaylist),
     courses: sanitizeStudentCourses(raw?.courses),
@@ -263,6 +275,12 @@ export async function ensureCloudStudentProfile(user: User): Promise<StudentProf
   const defaultStreak = createDefaultStreakState();
 
   try {
+    const firestoreDefaultDaily = {
+      dateKey: defaultDaily.dateKey,
+      purchasedOfferIds: defaultDaily.purchasedOfferIds,
+      wildcardUsedDate: defaultDaily.wildcardUsedDate,
+      lockedWildcard: defaultDaily.lockedWildcard ?? null,
+    };
     await setDoc(
       ref,
       stripUndefinedForFirestore({
@@ -274,7 +292,7 @@ export async function ensureCloudStudentProfile(user: User): Promise<StudentProf
         unlockedItems: [],
         settings: cleanSettings,
         tasteProfile: defaultTaste,
-        dailyStoreState: defaultDaily,
+        dailyStoreState: firestoreDefaultDaily,
         streakState: defaultStreak,
         courses: [],
         hasPickedStarterPlaylist: false,
@@ -526,7 +544,6 @@ export async function claimCloudStreakMilestone(params: {
     milestoneId,
     bonusOffer,
     existingPartialAlbum,
-    pinnedCount,
   } = params;
 
   const milestone = getMilestoneById(milestoneId);
@@ -594,9 +611,7 @@ export async function claimCloudStreakMilestone(params: {
         ? bonusOffer.art.slice(0, 512)
         : existingPartialAlbum?.art?.slice(0, 512) || "";
       const unlockedPressingTiers = [...PRESSING_TIER_ORDER];
-      const shouldAutoPin = existingPartialAlbum
-        ? existingPartialAlbum.isPinned
-        : pinnedCount < 4;
+      const shouldAutoPin = existingPartialAlbum ? existingPartialAlbum.isPinned : false;
       const shelfOrder = existingPartialAlbum
         ? existingPartialAlbum.shelfOrder
         : Math.max(0, Math.floor(collectedAlbums.length));
@@ -993,7 +1008,7 @@ export async function purchaseCloudAlbum(
   currentProfile: StudentProfile,
   offer: RecordStoreOffer,
   currentAlbumCount: number,
-  pinnedCount: number,
+  _pinnedCount: number,
   existingPartialAlbum?: CollectedAlbum | null,
 ): Promise<{ updatedProfile: StudentProfile; collectedAlbum: CollectedAlbum }> {
   const spendCoins = Math.max(5, Math.min(50, Math.round(offer.price)));
@@ -1022,6 +1037,7 @@ export async function purchaseCloudAlbum(
     lockedWildcard: offer.isWildcardSlot
       ? buildLockedWildcardFromOffer(offer)
       : currentDaily.lockedWildcard ?? null,
+    manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
   };
 
   const { profile: nextTasteProfile } = mergeTracksIntoTasteProfile(
@@ -1030,7 +1046,7 @@ export async function purchaseCloudAlbum(
   );
   const cleanPressing = sanitizeAlbumPressing(offer.pressing);
   const nextCoins = currentProfile.coins - spendCoins;
-  const shouldAutoPin = existingPartialAlbum ? existingPartialAlbum.isPinned : pinnedCount < 4;
+  const shouldAutoPin = existingPartialAlbum ? existingPartialAlbum.isPinned : false;
   const shelfOrder = existingPartialAlbum
     ? existingPartialAlbum.shelfOrder
     : Math.max(0, Math.floor(currentAlbumCount));
@@ -1044,11 +1060,17 @@ export async function purchaseCloudAlbum(
 
   try {
     const batch = writeBatch(db);
+    const firestoreDailyState = {
+      dateKey: nextDailyState.dateKey,
+      purchasedOfferIds: nextDailyState.purchasedOfferIds,
+      wildcardUsedDate: nextDailyState.wildcardUsedDate,
+      lockedWildcard: nextDailyState.lockedWildcard ?? null,
+    };
     batch.update(
       doc(db, "users", uid),
       stripUndefinedForFirestore({
         coins: nextCoins,
-        dailyStoreState: nextDailyState,
+        dailyStoreState: firestoreDailyState,
         tasteProfile: nextTasteProfile,
         updatedAt: serverTimestamp(),
       }),
@@ -1191,6 +1213,7 @@ export async function purchaseCloudSingleTrack(
           trackCount: albumMeta.totalAlbumTracks,
         })
       : currentDaily.lockedWildcard ?? null,
+    manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
   };
   const { profile: nextTasteProfile } = mergeTracksIntoTasteProfile(
     currentProfile.tasteProfile,
@@ -1229,11 +1252,17 @@ export async function purchaseCloudSingleTrack(
 
   try {
     const batch = writeBatch(db);
+    const firestoreDailyState = {
+      dateKey: nextDailyState.dateKey,
+      purchasedOfferIds: nextDailyState.purchasedOfferIds,
+      wildcardUsedDate: nextDailyState.wildcardUsedDate,
+      lockedWildcard: nextDailyState.lockedWildcard ?? null,
+    };
     batch.update(
       doc(db, "users", uid),
       stripUndefinedForFirestore({
         coins: nextCoins,
-        dailyStoreState: nextDailyState,
+        dailyStoreState: firestoreDailyState,
         tasteProfile: nextTasteProfile,
         updatedAt: serverTimestamp(),
       }),
@@ -1354,11 +1383,17 @@ export async function unlockCloudAlbumPressingTier(
 
   try {
     const batch = writeBatch(db);
+    const firestoreDailyState = {
+      dateKey: currentDaily.dateKey,
+      purchasedOfferIds: currentDaily.purchasedOfferIds,
+      wildcardUsedDate: currentDaily.wildcardUsedDate,
+      lockedWildcard: currentDaily.lockedWildcard ?? null,
+    };
     batch.update(
       doc(db, "users", uid),
       stripUndefinedForFirestore({
         coins: nextCoins,
-        dailyStoreState: currentDaily,
+        dailyStoreState: firestoreDailyState,
         tasteProfile: currentProfile.tasteProfile,
         updatedAt: serverTimestamp(),
       }),
@@ -1386,6 +1421,38 @@ export async function unlockCloudAlbumPressingTier(
         unlockedPressingTiers: nextUnlockedTiers,
         pricePaid: nextPricePaid,
       },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordCloudDailyStoreRefresh(
+  uid: string,
+  currentProfile: StudentProfile,
+  nextRefreshCount: number,
+  dateKey = getLocalDateKey(),
+): Promise<StudentProfile> {
+  const currentDaily = sanitizeDailyStoreState(currentProfile.dailyStoreState, dateKey);
+  const clampedCount = Math.max(0, Math.min(2, Math.floor(nextRefreshCount)));
+  saveLocalDailyRefreshCount(uid, dateKey, clampedCount);
+  const nextDailyState = {
+    ...currentDaily,
+    dateKey,
+    manualRefreshCount: clampedCount,
+  };
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        dailyStoreState: nextDailyState,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    return {
+      ...currentProfile,
+      dailyStoreState: nextDailyState,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

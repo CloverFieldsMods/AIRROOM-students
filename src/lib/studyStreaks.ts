@@ -18,7 +18,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-1",
     requiredDays: 1,
     title: "First Spin",
-    subtitle: "Complete your first focus session of any duration to light the turntable.",
+    subtitle: "Complete your first focus session of any duration to start your coin stash.",
     badgeLabel: "Day 1",
     coins: 30,
     featureItemId: "visual-eq",
@@ -56,7 +56,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-5",
     requiredDays: 5,
     title: "Deep Cuts",
-    subtitle: "Five straight days earns a colored vinyl pressing upgrade for your deck.",
+    subtitle: "Five straight days earns a bonus coin crate payout for your shelf.",
     badgeLabel: "Day 5",
     coins: 75,
     featureItemId: "vinyl-colors",
@@ -66,7 +66,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-7",
     requiredDays: 7,
     title: "One-Week Gold Pressing",
-    subtitle: "A full week of daily focus unlocks daylight booth lighting and a classic electronic LP.",
+    subtitle: "A full week of daily focus earns bonus study coins and a classic electronic LP.",
     badgeLabel: "Day 7",
     coins: 100,
     featureItemId: "theme-daylight",
@@ -99,7 +99,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-14",
     requiredDays: 14,
     title: "Two-Week Crate Collector",
-    subtitle: "Two full weeks unlocks the analog Cassette Tape Deck and a coin vault boost.",
+    subtitle: "Two full weeks of daily study unlocks a major coin vault boost.",
     badgeLabel: "Day 14",
     coins: 150,
     featureItemId: "deck-cassette",
@@ -109,7 +109,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-21",
     requiredDays: 21,
     title: "21-Day Resident DJ",
-    subtitle: "Three weeks builds a real habit — unlock Midnight Dark Mode and an iconic studio album.",
+    subtitle: "Three weeks builds a real habit — claim a 300-coin bonus and an iconic studio album.",
     badgeLabel: "Day 21",
     coins: 200,
     featureItemId: "theme-midnight",
@@ -139,7 +139,7 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     id: "streak-day-30",
     requiredDays: 30,
     title: "30-Day Platinum Studio",
-    subtitle: "Mastery tier: unlock the CD Transport Deck, 250 coins, and an all-time jazz study classic.",
+    subtitle: "Mastery tier: claim 400 study coins and an all-time jazz study classic.",
     badgeLabel: "Day 30",
     coins: 250,
     featureItemId: "deck-cd",
@@ -467,24 +467,19 @@ export interface ResolvedMilestoneRewardSummary {
 
 export function resolveMilestoneRewardPlan(
   milestone: StreakMilestoneDefinition,
-  unlockedItems: readonly ShopItemId[],
+  _unlockedItems: readonly ShopItemId[],
   collectedAlbums: readonly CollectedAlbum[],
 ): ResolvedMilestoneRewardSummary {
   let coinsToAward = milestone.coins;
-  let unlockFeatureId: ShopItemId | null = null;
-  let unlockFeatureTitle: string | null = null;
-  let featureConvertedToCoins = false;
 
   if (milestone.featureItemId) {
     const shopItem = getShopItemById(milestone.featureItemId);
-    if (unlockedItems.includes(milestone.featureItemId)) {
-      coinsToAward += milestone.featureFallbackCoins ?? shopItem?.price ?? 50;
-      featureConvertedToCoins = true;
-    } else {
-      unlockFeatureId = milestone.featureItemId;
-      unlockFeatureTitle = shopItem?.title ?? milestone.featureItemId;
-    }
+    coinsToAward += milestone.featureFallbackCoins ?? shopItem?.price ?? 50;
   }
+
+  const unlockFeatureId: ShopItemId | null = null;
+  const unlockFeatureTitle: string | null = null;
+  const featureConvertedToCoins = false;
 
   let grantsAlbum = false;
   let albumConvertedToCoins = false;

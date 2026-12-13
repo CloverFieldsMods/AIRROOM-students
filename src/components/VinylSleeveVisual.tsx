@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Disc3 } from "lucide-react";
+import { resolveVinylAppearance } from "../lib/vinylAppearance";
 import type { AlbumPressingSpec } from "../types";
+import VinylDiscSurface from "./VinylDiscSurface";
 
 interface VinylSleeveVisualProps {
   art: string | null;
@@ -15,34 +17,6 @@ interface VinylSleeveVisualProps {
   trackCount?: number;
   catalogCode?: string;
   showObi?: boolean;
-}
-
-function buildDiscBackground(pressing: AlbumPressingSpec): string {
-  const primary = pressing.primaryHex || "#18171C";
-  if (pressing.pressingType === "splatter" && pressing.splatterColors?.length) {
-    const c1 = pressing.splatterColors[0] || "#78B7FA";
-    const c2 = pressing.splatterColors[1] || "#F4A3F1";
-    const c3 = pressing.splatterColors[2] || c1;
-    return [
-      `radial-gradient(circle at 28% 26%, ${c1}88 0%, ${c1}33 18%, transparent 42%)`,
-      `radial-gradient(circle at 74% 68%, ${c2}88 0%, ${c2}33 16%, transparent 44%)`,
-      `radial-gradient(circle at 66% 24%, ${c3}66 0%, transparent 34%)`,
-      `radial-gradient(circle at 30% 74%, ${c2}55 0%, transparent 36%)`,
-      `radial-gradient(circle at center, #141318 14%, ${primary} 15%, ${primary} 92%, #0c0c10 100%)`,
-    ].join(", ");
-  }
-  if (pressing.pressingType === "liquid") {
-    const sec = pressing.secondaryHex || "#BFE0FE";
-    return [
-      `radial-gradient(circle at 32% 30%, ${sec}cc 0%, transparent 52%)`,
-      `radial-gradient(circle at 70% 72%, ${primary}ee 0%, transparent 56%)`,
-      `linear-gradient(135deg, ${primary} 0%, ${sec} 52%, ${primary} 100%)`,
-    ].join(", ");
-  }
-  if (pressing.isTranslucent) {
-    return `radial-gradient(circle at center, rgba(20,19,24,0.92) 14%, ${primary}cc 16%, ${primary}aa 88%, rgba(12,12,16,0.95) 100%)`;
-  }
-  return `radial-gradient(circle at center, #141318 14%, ${primary} 15%, ${primary} 92%, #0b0b0e 100%)`;
 }
 
 function formatCatalogStamp(
@@ -75,6 +49,35 @@ export default function VinylSleeveVisual({
 }: VinylSleeveVisualProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const showArt = Boolean(art) && !imgFailed;
+
+  const discAppearance = useMemo(
+    () =>
+      resolveVinylAppearance(
+        "auto",
+        {
+          vinylColorHex: pressing.primaryHex,
+          vinylSecondaryHex: pressing.secondaryHex,
+          colors: pressing.colors ?? null,
+          patternType: pressing.patternType ?? null,
+          finish: pressing.finish ?? null,
+          splatterColors: pressing.splatterColors ?? null,
+          splatterStyle: pressing.splatterStyle ?? null,
+          isTranslucent: pressing.isTranslucent,
+          vinylColorLabel: pressing.editionLabel,
+          pressingType: pressing.pressingType,
+        },
+        {
+          eqMid: pressing.primaryHex,
+          progressFrom: pressing.primaryHex,
+          accent: pressing.primaryHex,
+        },
+      ),
+    [pressing],
+  );
+  const showSlipmat =
+    discAppearance.isTranslucent ||
+    discAppearance.finish === "smoke" ||
+    discAppearance.finish === "clear";
 
   const wrapperDims =
     size === "lg"
@@ -131,18 +134,24 @@ export default function VinylSleeveVisual({
       {peek && (
         <div
           aria-hidden="true"
-          className={`absolute inset-y-1 right-0 w-[94%] aspect-square rounded-full border border-black/35 shadow-[0_12px_24px_-8px_rgba(12,10,8,0.55)] transition-transform duration-300 ease-out ${discRestingOffset} z-[6]`}
+          className={`absolute inset-y-1 right-0 w-[94%] aspect-square rounded-full border border-black/35 shadow-[0_12px_24px_-8px_rgba(12,10,8,0.55)] transition-transform duration-300 ease-out overflow-hidden ${discRestingOffset} z-[6]`}
         >
-          {/* Rotating Vinyl Press Layer */}
-          <div
-            className={`absolute inset-0 rounded-full overflow-hidden ${
-              spinning ? "vinyl-rotor" : ""
-            }`}
-            style={{ background: buildDiscBackground(pressing) }}
+          {showSlipmat && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-full"
+              style={{
+                background:
+                  "radial-gradient(circle at 38% 34%, #FCF7EC 0%, #F5ECDC 54%, #EAE0CC 90%)",
+              }}
+            />
+          )}
+          <VinylDiscSurface
+            appearance={discAppearance}
+            isSpinning={spinning}
+            compact
+            className="absolute inset-0"
           >
-            {/* Concentric Micro-Grooves + Dead-Wax */}
-            <div className="absolute inset-0 rounded-full vinyl-grooves-overlay opacity-90 pointer-events-none" />
-
             {/* Outer Raised Bead Rim */}
             <div className="absolute inset-[1px] rounded-full border border-white/15 pointer-events-none" />
 
@@ -151,7 +160,7 @@ export default function VinylSleeveVisual({
 
             {/* Printed Center Paper Label */}
             <div
-              className="absolute inset-[34%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
+              className="relative z-10 w-[32%] h-[32%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
               style={{
                 background:
                   pressing.pressingType === "liquid"
@@ -180,7 +189,7 @@ export default function VinylSleeveVisual({
                 </span>
               )}
             </div>
-          </div>
+          </VinylDiscSurface>
 
           {/* Stationary Anisotropic Studio Light Bow-Tie Sheen */}
           <div className="absolute inset-0 rounded-full vinyl-specular-overlay opacity-75 pointer-events-none" />

@@ -4,25 +4,52 @@ export type PressingType = "liquid" | "splatter" | "color";
 
 export type SplatterStyle = "starburst" | "streaks" | "speckled" | "multicolor";
 
+export type PatternType =
+  | "solid"
+  | "marble"
+  | "swirl"
+  | "split"
+  | "pinwheel"
+  | "color-in-color"
+  | "splatter"
+  | "liquid";
+
+export type FinishType =
+  | "opaque"
+  | "translucent"
+  | "clear"
+  | "smoke"
+  | "frosted"
+  | "milky"
+  | "metallic";
+
 export interface PressingVariant {
   id: string;
   label: string;
   pressingType: PressingType | null;
   primaryHex: string;
   secondaryHex: string | null;
+  colors?: string[] | null;
+  patternType?: PatternType | null;
+  finish?: FinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: SplatterStyle | null;
   isTranslucent?: boolean;
   format: string;
   vaultTag: string | null;
   artUrl: string | null;
+  pressingPhotoUrl?: string | null;
   source: string;
 }
 
 export interface DiscArtMetadata {
   discArtUrl: string | null;
+  pressingPhotoUrl?: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
+  colors?: string[] | null;
+  patternType?: PatternType | null;
+  finish?: FinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: SplatterStyle | null;
   isTranslucent?: boolean;
@@ -46,27 +73,24 @@ const COLOR_KEYWORDS: Array<{
   isFinishModifier?: boolean;
 }> = [
   {
-    pattern:
-      /\b(light blue|sky blue|sea blue|ice blue|baby blue|powder blue|aqua|turquoise|cyan|sky)\b/i,
-    hex: "#38BDF8",
-    label: "Sky Blue",
+    pattern: /\b(coke\s*bottle(?:\s+clear)?|bottle\s+green)\b/i,
+    hex: "#86EFAC",
+    label: "Coke Bottle Clear",
   },
   {
-    pattern:
-      /\b(deep blue|cobalt|sapphire|navy|royal blue|electric blue|ocean blue|blue)\b/i,
-    hex: "#1D4ED8",
-    label: "Cobalt Blue",
+    pattern: /\b(seafoam|sea\s*glass)\b/i,
+    hex: "#5EEAD4",
+    label: "Seafoam",
   },
   {
-    pattern:
-      /\b(blood|ruby|crimson|cherry|burgundy|maroon|scarlet|oxblood|wine|red)\b/i,
-    hex: "#B91C1C",
-    label: "Ruby Red",
-  },
-  {
-    pattern: /\b(coke bottle|seafoam|mint)\b/i,
+    pattern: /\b(mint(?:\s+green)?)\b/i,
     hex: "#34D399",
     label: "Mint Green",
+  },
+  {
+    pattern: /\b(pistachio|matcha)\b/i,
+    hex: "#A3E635",
+    label: "Matcha Green",
   },
   {
     pattern: /\b(neon green|brat green|lime green|slime green|acid green|electric green|lime)\b/i,
@@ -74,10 +98,79 @@ const COLOR_KEYWORDS: Array<{
     label: "Neon Green",
   },
   {
-    pattern:
-      /\b(emerald|forest|sage|olive|teal|green)\b/i,
+    pattern: /\b(sage|olive|moss)\b/i,
+    hex: "#65A30D",
+    label: "Olive Green",
+  },
+  {
+    pattern: /\b(emerald|forest(?:\s+green)?|kelly\s+green|green)\b/i,
     hex: "#16A34A",
     label: "Emerald Green",
+  },
+  {
+    pattern: /\b(ice blue|glacier blue|frost blue|light blue|sky blue|sea blue|baby blue|powder blue)\b/i,
+    hex: "#38BDF8",
+    label: "Sky Blue",
+  },
+  {
+    pattern: /\b(aqua|turquoise|cyan)\b/i,
+    hex: "#06B6D4",
+    label: "Turquoise",
+  },
+  {
+    pattern: /\b(teal|peacock)\b/i,
+    hex: "#0D9488",
+    label: "Teal",
+  },
+  {
+    pattern: /\b(periwinkle|cornflower)\b/i,
+    hex: "#818CF8",
+    label: "Periwinkle",
+  },
+  {
+    pattern: /\b(navy|midnight blue)\b/i,
+    hex: "#1E3A8A",
+    label: "Navy Blue",
+  },
+  {
+    pattern: /\b(deep blue|cobalt|sapphire|royal blue|electric blue|ocean blue|blue)\b/i,
+    hex: "#1D4ED8",
+    label: "Cobalt Blue",
+  },
+  {
+    pattern: /\b(oxblood|burgundy|maroon|wine|merlot)\b/i,
+    hex: "#7F1D1D",
+    label: "Oxblood",
+  },
+  {
+    pattern: /\b(blood|ruby|crimson|cherry|scarlet|red)\b/i,
+    hex: "#B91C1C",
+    label: "Ruby Red",
+  },
+  {
+    pattern: /\b(coral|watermelon|salmon)\b/i,
+    hex: "#FB7185",
+    label: "Coral",
+  },
+  {
+    pattern: /\b(peach|apricot)\b/i,
+    hex: "#FDBA74",
+    label: "Peach",
+  },
+  {
+    pattern: /\b(terracotta|rust|burnt orange)\b/i,
+    hex: "#C2410C",
+    label: "Terracotta",
+  },
+  {
+    pattern: /\b(tangerine|flame orange|neon orange|orange)\b/i,
+    hex: "#EA580C",
+    label: "Flame Orange",
+  },
+  {
+    pattern: /\b(buttercream|lemonade|pastel yellow|pale yellow|cream yellow)\b/i,
+    hex: "#FDE68A",
+    label: "Buttercream",
   },
   {
     pattern: /\b(canary|lemon|neon yellow|yellow)\b/i,
@@ -90,12 +183,22 @@ const COLOR_KEYWORDS: Array<{
     label: "Gold Amber",
   },
   {
-    pattern: /\b(orange|tangerine|peach|coral|flame|terracotta)\b/i,
-    hex: "#EA580C",
-    label: "Flame Orange",
+    pattern: /\b(copper|bronze)\b/i,
+    hex: "#B45309",
+    label: "Copper",
   },
   {
-    pattern: /\b(hot pink|neon pink|magenta|fuchsia|pink|rose|blush|flamingo)\b/i,
+    pattern: /\b(bubblegum|baby pink|pastel pink|cotton candy|light pink|blush)\b/i,
+    hex: "#F9A8D4",
+    label: "Bubblegum Pink",
+  },
+  {
+    pattern: /\b(berry|raspberry)\b/i,
+    hex: "#9D174D",
+    label: "Berry",
+  },
+  {
+    pattern: /\b(hot pink|neon pink|magenta|fuchsia|pink|rose|flamingo)\b/i,
     hex: "#EC4899",
     label: "Hot Pink",
   },
@@ -103,6 +206,16 @@ const COLOR_KEYWORDS: Array<{
     pattern: /\b(lilac|lavender)\b/i,
     hex: "#A78BFA",
     label: "Lavender",
+  },
+  {
+    pattern: /\b(orchid)\b/i,
+    hex: "#C084FC",
+    label: "Orchid",
+  },
+  {
+    pattern: /\b(indigo)\b/i,
+    hex: "#4F46E5",
+    label: "Indigo",
   },
   {
     pattern: /\b(purple|violet|plum|grape|amethyst)\b/i,
@@ -115,20 +228,42 @@ const COLOR_KEYWORDS: Array<{
     label: "Espresso Brown",
   },
   {
-    pattern: /\b(white|bone|cream|ivory|milky|off-white|alabaster)\b/i,
+    pattern: /\b(sand|tan|beige|taupe|khaki)\b/i,
+    hex: "#D6B88D",
+    label: "Warm Sand",
+  },
+  {
+    pattern: /\b(bone|cream|ivory|off-white|alabaster)\b/i,
     hex: "#F1ECE1",
     label: "Bone Cream",
     isFinishModifier: true,
   },
   {
-    pattern: /\b(silver|grey|gray|smoke|smoky|platinum|pewter|glitter)\b/i,
-    hex: "#94A3B8",
-    label: "Smoky Silver",
+    pattern: /\b(white|milky white|chalk)\b/i,
+    hex: "#F8FAFC",
+    label: "Pure White",
     isFinishModifier: true,
   },
   {
-    pattern:
-      /\b(clear|transparent|translucent|crystal|frosted|ultra clear)\b/i,
+    pattern: /\b(charcoal|slate|graphite)\b/i,
+    hex: "#475569",
+    label: "Charcoal",
+    isFinishModifier: true,
+  },
+  {
+    pattern: /\b(silver|platinum|pewter)\b/i,
+    hex: "#CBD5E1",
+    label: "Silver",
+    isFinishModifier: true,
+  },
+  {
+    pattern: /\b(grey|gray|smoke|smoky)\b/i,
+    hex: "#64748B",
+    label: "Smoky Grey",
+    isFinishModifier: true,
+  },
+  {
+    pattern: /\b(clear|transparent|translucent|crystal|frosted|ultra clear|ice)\b/i,
     hex: "#CFE2F4",
     label: "Crystal Clear",
     isFinishModifier: true,
@@ -138,17 +273,17 @@ const COLOR_KEYWORDS: Array<{
 const BLACK_PRESSING_PATTERN =
   /\b(black vinyl|180g black|standard black|black|blk)\b/i;
 const GENERIC_COLORED_PATTERN =
-  /\b(colou?red|marbled?|swirl|bi-?colo?r|tri-?colo?r|split-?colou?r|rainbow|neon|pinwheel|galaxy)\b/i;
+  /\b(colou?red|marbled?|swirl|bi-?colo?r|tri-?colo?r|split-?colou?r|half[-\s]*(?:and|&|\/)[-\s]*half|rainbow|neon|pinwheel|galaxy|nebula|cornetto|moonphase)\b/i;
 const TRANSLUCENT_FINISH_PATTERN =
-  /\b(clear|transparent|translucent|crystal|frosted|coke bottle|milky(?:\s+clear)?|see[- ]?through|smoky|smoke|ice)\b/i;
+  /\b(clear|transparent|translucent|crystal|frosted|coke bottle|milky(?:\s+clear)?|see[- ]?through|smoky|smoke|smoked|cloudy|ice|glacial)\b/i;
 const LIQUID_PATTERN =
   /\b((?:liquid|water|blood|oil|fluid|aqua|gel|tears|honey|milk(?:shake)?|wine|whisky|whiskey|champagne|soda|espresso|coffee|slime|marmalade)[\s-]?fill(?:ed)?|filled\s+(?:with|w\/)\s+(?:[a-z0-9'’"\s-]{0,30}\s+)?(?:liquid|water|blood|oil|slime|milk(?:shake)?|juice|wine|whisky|whiskey|champagne|soda|espresso|coffee|honey|gel|tears)|liquid[\s-]+(?:vinyl|lp|disc|edition)|(?:quad|red|blue|black|pink|green|orange|purple|clear|yellow|silver|magenta|pond\s+water|espresso|coffee|blood|water|slime|milkshake|champagne|wine|oil|honey|amber)[\s'’"]+(?:edition\s+)?liquid\b|['’"]?strawberry\s+milkshake['’"]?\s*filled\s+(?:vinyl|lp|disc)|['’"]?bath\s+water['’"]?\s*filled\s+(?:vinyl|lp|disc)|['’"]?pink\s+champagne['’"]?\s+(?:edition\s+)?liquid\b)/i;
 const PICTURE_EXCLUDED_PATTERN =
   /\b(picture\s*disc|pic\s*disc|pic\.?\s*disc|shaped\s*pic(?:ture)?|zoetrope(?:\s*(?:vinyl|picture|disc))?|pd\s*vinyl)\b/i;
 const SPLATTER_PATTERN =
-  /\b(splatter(?:ed)?|paint[\s-]?splatter|rainbow[\s-]?splatter|multi-?colou?r[\s-]?splatter)\b/i;
+  /\b(splatter(?:ed)?|paint[\s-]?splatter|rainbow[\s-]?splatter|multi-?colou?r[\s-]?splatter|confetti)\b/i;
 const STORE_EXCLUSIVE_PATTERN =
-  /\b(exclusive|amazon|target|urban outfitters|rough trade|indie|spotify fans first|webstore|store exclusive|d2c|bad world|blood records|walmart|barnes|hmv|newbury|vinyl me please|vmp|record store day|rsd)\b/i;
+  /\b(exclusive|amazon|target|urban outfitters|rough trade|indie|spotify fans first|webstore|store exclusive|d2c|bad world|blood records|walmart|barnes|hmv|newbury|turntable lab|assai|vinyl me please|vmp|record store day|rsd)\b/i;
 const LIMITED_EDITION_PATTERN =
   /\b(limited|ltd|numbered|deluxe|special edition|collector'?s)\b/i;
 
@@ -156,6 +291,9 @@ export interface ParsedPressing {
   pressingType: PressingType;
   primaryHex: string;
   secondaryHex: string | null;
+  colors?: string[] | null;
+  patternType?: PatternType | null;
+  finish?: FinishType | null;
   splatterColors?: string[] | null;
   splatterStyle?: SplatterStyle | null;
   isTranslucent?: boolean;
@@ -265,6 +403,72 @@ function extractAllNamedColors(
   return matches.sort((a, b) => a.index - b.index).slice(0, 5);
 }
 
+function detectFinishType(text: string, primaryHex?: string | null): FinishType {
+  if (/\b(glitter|metallic|shimmer|sparkle|iridescent|pearl(?:escent)?)\b/i.test(text)) {
+    return "metallic";
+  }
+  if (/\b(frosted|matte|satin)\b/i.test(text)) {
+    return "frosted";
+  }
+  if (/\b(milky|cloudy|cream clear)\b/i.test(text)) {
+    return "milky";
+  }
+  if (/\b(smok[ey]d?|haze)\b/i.test(text)) {
+    return "smoke";
+  }
+  if (/\b(ultra\s*clear|crystal\s*clear)\b/i.test(text) || primaryHex?.toUpperCase() === "#CFE2F4") {
+    return "clear";
+  }
+  if (TRANSLUCENT_FINISH_PATTERN.test(text)) {
+    return "translucent";
+  }
+  return "opaque";
+}
+
+function extractOrderedPatternColors(
+  text: string,
+  includeClear = true,
+  includeBlack = true,
+): Array<{ index: number; hex: string; label: string }> {
+  if (!text) return [];
+  let workingText = text;
+  const matches: Array<{ index: number; hex: string; label: string }> = [];
+  const seenHex = new Set<string>();
+
+  for (const entry of COLOR_KEYWORDS) {
+    if (!includeClear && entry.hex === "#CFE2F4") continue;
+    const match = entry.pattern.exec(workingText);
+    if (!match) continue;
+    const upper = entry.hex.toUpperCase();
+    workingText =
+      workingText.slice(0, match.index) +
+      " ".repeat(match[0].length) +
+      workingText.slice(match.index + match[0].length);
+    if (!seenHex.has(upper)) {
+      seenHex.add(upper);
+      matches.push({
+        index: match.index,
+        hex: entry.hex,
+        label: entry.label,
+      });
+    }
+  }
+
+  if (includeBlack) {
+    const blkMatch = /\b(black|blk)\b/i.exec(workingText);
+    if (blkMatch && !seenHex.has("#181422")) {
+      seenHex.add("#181422");
+      matches.push({
+        index: blkMatch.index,
+        hex: "#181422",
+        label: "Black",
+      });
+    }
+  }
+
+  return matches.sort((a, b) => a.index - b.index).slice(0, 6);
+}
+
 function parseLiquidPressing(text: string): ParsedPressing | null {
   if (!LIQUID_PATTERN.test(text)) return null;
 
@@ -313,6 +517,9 @@ function parseLiquidPressing(text: string): ParsedPressing | null {
     pressingType: "liquid",
     primaryHex: "#CFE2F4",
     secondaryHex: fluidHex,
+    colors: ["#CFE2F4", fluidHex],
+    patternType: "liquid",
+    finish: "clear",
     splatterColors: null,
     splatterStyle: null,
     isTranslucent: true,
@@ -347,16 +554,15 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
   if (!SPLATTER_PATTERN.test(text)) return null;
 
   const isRainbow = /\b(rainbow|multi-?colou?r)\b/i.test(text);
-  // Prefer the last explicit "with / w/" before splatter so "pressed on <base> with <splatter> splatter" keeps <base> intact
   const withMatch = text.match(
-    /(.+?)\s+(?:with|w\/)\s+([^;()]{2,80}?)\s+splatter/i,
+    /(.+?)\s+(?:with|w\/)\s+([^;()]{2,80}?)\s+(?:splatter|confetti)/i,
   );
   const onMatch = !withMatch
     ? text.match(
-        /(?:^|[;,(]|\bpressed\s+to\b|\bpressed\s+on\b|\bon\b)\s*([^;()]{2,56}?)\s+\bon\b\s+([^;()]{2,80}?)\s+splatter/i,
+        /(?:^|[;,(]|\bpressed\s+to\b|\bpressed\s+on\b|\bon\b)\s*([^;()]{2,56}?)\s+\bon\b\s+([^;()]{2,80}?)\s+(?:splatter|confetti)/i,
       ) ??
       text.match(
-        /(?!\bpressed\b)([^;()]{2,56}?)\s+\bon\b\s+([^;()]{2,80}?)\s+splatter/i,
+        /(?!\bpressed\b)([^;()]{2,56}?)\s+\bon\b\s+([^;()]{2,80}?)\s+(?:splatter|confetti)/i,
       )
     : null;
   const splitMatch = withMatch ?? onMatch;
@@ -367,7 +573,7 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
     .trim();
   const splatterSegment = splitMatch
     ? splitMatch[2]
-    : text.match(/([a-z0-9\s,&+\/-]{2,54})\s+splatter/i)?.[1] ?? text;
+    : text.match(/([a-z0-9\s,&+\/-]{2,54})\s+(?:splatter|confetti)/i)?.[1] ?? text;
 
   let baseColor = baseSegment ? detectNamedColor(baseSegment, true) : null;
   let splatterHits = extractAllNamedColors(
@@ -397,8 +603,14 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
     };
   }
 
+  const finish = detectFinishType(baseSegment || text, baseColor.hex);
   const isTranslucent =
     baseColor.hex === "#CFE2F4" ||
+    finish === "clear" ||
+    finish === "translucent" ||
+    finish === "smoke" ||
+    finish === "frosted" ||
+    finish === "milky" ||
     TRANSLUCENT_FINISH_PATTERN.test(baseSegment || text);
 
   const splatterColors: string[] = isRainbow
@@ -408,7 +620,7 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
       : [primarySplatter?.hex ?? "#EC4899"];
 
   let splatterStyle: SplatterStyle = "streaks";
-  if (/\b(starburst|pinwheel|sunburst|burst|corona)\b/i.test(text)) {
+  if (/\b(starburst|sunburst|burst|corona)\b/i.test(text)) {
     splatterStyle = "starburst";
   } else if (isRainbow || splatterColors.length >= 3) {
     splatterStyle = "multicolor";
@@ -417,13 +629,13 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
     (isTranslucent &&
       baseColor.hex !== "#CFE2F4" &&
       baseColor.hex !== "#F1ECE1" &&
-      baseColor.hex !== "#94A3B8")
+      baseColor.hex !== "#64748B")
   ) {
     splatterStyle = "speckled";
   } else if (
     splatterColors.includes("#181422") ||
     baseColor.hex === "#24F03B" ||
-    baseColor.hex === "#94A3B8"
+    baseColor.hex === "#64748B"
   ) {
     splatterStyle = "starburst";
   }
@@ -436,12 +648,16 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
       : primarySplatter?.label ?? "";
 
   const basePrefix =
-    isTranslucent &&
-    baseColor.label !== "Crystal Clear" &&
-    baseColor.label !== "Smoky Silver" &&
-    !/translucent|clear/i.test(baseColor.label)
-      ? `Translucent ${baseColor.label}`
-      : baseColor.label;
+    finish === "smoke" && !/smok/i.test(baseColor.label)
+      ? `Smoky ${baseColor.label}`
+      : finish === "frosted" && !/frost/i.test(baseColor.label)
+        ? `Frosted ${baseColor.label}`
+        : isTranslucent &&
+            baseColor.label !== "Crystal Clear" &&
+            baseColor.label !== "Smoky Grey" &&
+            !/translucent|clear|coke bottle/i.test(baseColor.label)
+          ? `Translucent ${baseColor.label}`
+          : baseColor.label;
 
   const label =
     splatterSummaryLabel && baseColor.isSpecific
@@ -454,11 +670,114 @@ function parseSplatterPressing(text: string): ParsedPressing | null {
     pressingType: "splatter",
     primaryHex: baseColor.hex,
     secondaryHex,
+    colors: [baseColor.hex, ...splatterColors],
+    patternType: "splatter",
+    finish,
     splatterColors,
     splatterStyle,
     isTranslucent,
     label,
     isSpecific: Boolean(primarySplatter?.isSpecific),
+  };
+}
+
+function parsePatternedPressing(text: string): ParsedPressing | null {
+  let patternType: PatternType | null = null;
+  let patternSuffix = "";
+
+  if (/\b(pinwheel|quad(?:rant)?|pie\s*slice)\b/i.test(text)) {
+    patternType = "pinwheel";
+    patternSuffix = "Pinwheel Vinyl";
+  } else if (
+    /\b(half[-\s]*(?:and|&|\/)[-\s]*half|bi-?colou?r|tri-?colou?r|split[-\s]*(?:colou?r|vinyl)?|a-?side\s*\/?\s*b-?side)\b/i.test(
+      text,
+    )
+  ) {
+    patternType = "split";
+    patternSuffix = /\btri-?colou?r\b/i.test(text)
+      ? "Tri-Color Split Vinyl"
+      : "Half & Half Split Vinyl";
+  } else if (
+    /\b(colou?r[-\s]*in[-\s]*colou?r|moon\s*phase|eclipse|blob)\b/i.test(text)
+  ) {
+    patternType = "color-in-color";
+    patternSuffix = "Color-in-Color Vinyl";
+  } else if (/\b(swirl(?:ed)?|cornetto|tie[-\s]*dye|spiral|wave)\b/i.test(text)) {
+    patternType = "swirl";
+    patternSuffix = /\bcornetto\b/i.test(text) ? "Cornetto Swirl Vinyl" : "Swirl Vinyl";
+  } else if (
+    /\b(marbl(?:e|ed|ing)|galaxy|nebula|smok[ey]d?|wisps?|haze|tortoiseshell|ash)\b/i.test(
+      text,
+    )
+  ) {
+    patternType = "marble";
+    patternSuffix = /\bgalaxy|nebula\b/i.test(text)
+      ? "Galaxy Marble Vinyl"
+      : /\bsmok[ey]d?|wisps?|haze\b/i.test(text)
+        ? "Smoke Marble Vinyl"
+        : "Marbled Vinyl";
+  }
+
+  if (!patternType) return null;
+
+  const isRainbow = /\b(rainbow|multi-?colou?r)\b/i.test(text);
+  const foundColors = isRainbow
+    ? [
+        { index: 0, hex: "#EC4899", label: "Hot Pink" },
+        { index: 1, hex: "#38BDF8", label: "Sky Blue" },
+        { index: 2, hex: "#FBBF24", label: "Canary Yellow" },
+        { index: 3, hex: "#34D399", label: "Mint Green" },
+        { index: 4, hex: "#8B5CF6", label: "Violet" },
+      ]
+    : extractOrderedPatternColors(text, true, true);
+
+  if (foundColors.length === 0) {
+    return null;
+  }
+
+  const palette = foundColors.map((c) => c.hex);
+  // If single color with smoke/marble/swirl modifier, synthesize authentic contrasting vein tone
+  if (palette.length === 1) {
+    if (patternType === "marble" && /\bsmok[ey]d?|ash|black\b/i.test(text)) {
+      palette.push("#181422");
+    } else if (patternType === "marble" || patternType === "swirl") {
+      palette.push(palette[0].toUpperCase() === "#181422" ? "#F1ECE1" : "#F8FAFC");
+    } else if (patternType === "split" || patternType === "pinwheel") {
+      palette.push("#181422");
+    }
+  }
+
+  const finish = detectFinishType(text, palette[0]);
+  const isTranslucent =
+    palette[0].toUpperCase() === "#CFE2F4" ||
+    finish === "clear" ||
+    finish === "translucent" ||
+    finish === "smoke" ||
+    finish === "frosted" ||
+    finish === "milky" ||
+    TRANSLUCENT_FINISH_PATTERN.test(text);
+
+  const colorNames = isRainbow
+    ? "Rainbow"
+    : foundColors
+        .slice(0, 3)
+        .map((c) => c.label)
+        .join(" & ");
+
+  const label = colorNames ? `${colorNames} ${patternSuffix}` : patternSuffix;
+
+  return {
+    pressingType: "color",
+    primaryHex: palette[0],
+    secondaryHex: palette[1] ?? null,
+    colors: palette,
+    patternType,
+    finish,
+    splatterColors: null,
+    splatterStyle: null,
+    isTranslucent,
+    label,
+    isSpecific: true,
   };
 }
 
@@ -469,7 +788,7 @@ export function detectSpecialPressing(
   const text = stripPackagingColorPhrases(rawText);
   if (!text) return null;
 
-  // Priority order: liquid > splatter > color (picture discs intentionally excluded)
+  // Priority order: liquid > splatter > patterned multi-color (pinwheel/split/swirl/marble/color-in-color) > solid/translucent color
   const liquid = parseLiquidPressing(text);
   if (liquid) return liquid;
 
@@ -480,37 +799,41 @@ export function detectSpecialPressing(
     return null;
   }
 
-  // Handle explicit black-and-white marble / swirl / galaxy / colour-in-colour pressings accurately
-  if (
-    /\bblack[\s-]+(?:and|&)[\s-]+white\b/i.test(text) &&
-    /\b(marble|swirl|galaxy|colou?r-in-colou?r|split|splatter)\b/i.test(text)
-  ) {
-    return {
-      pressingType: "splatter",
-      primaryHex: "#F1ECE1",
-      secondaryHex: "#181422",
-      splatterColors: ["#181422", "#64748B"],
-      splatterStyle: "starburst",
-      isTranslucent: false,
-      label: "Black & White Marble Vinyl",
-      isSpecific: true,
-    };
-  }
+  const patterned = parsePatternedPressing(text);
+  if (patterned) return patterned;
 
-  const isTranslucent = TRANSLUCENT_FINISH_PATTERN.test(text);
+  const finish = detectFinishType(text);
+  const isTranslucent =
+    finish === "clear" ||
+    finish === "translucent" ||
+    finish === "smoke" ||
+    finish === "frosted" ||
+    finish === "milky" ||
+    TRANSLUCENT_FINISH_PATTERN.test(text);
   const color = detectNamedColor(text, false);
   if (color) {
+    const resolvedFinish =
+      color.hex === "#CFE2F4" && finish === "opaque" ? "clear" : finish;
     const labelPrefix =
-      isTranslucent &&
-      color.label !== "Crystal Clear" &&
-      color.label !== "Smoky Silver" &&
-      !/translucent|clear/i.test(color.label)
-        ? `Translucent ${color.label}`
-        : color.label;
+      resolvedFinish === "frosted" && !/frost/i.test(color.label)
+        ? `Frosted ${color.label}`
+        : resolvedFinish === "milky" && !/milk/i.test(color.label)
+          ? `Milky ${color.label}`
+          : resolvedFinish === "smoke" && !/smok/i.test(color.label)
+            ? `Smoky ${color.label}`
+            : isTranslucent &&
+                color.label !== "Crystal Clear" &&
+                color.label !== "Smoky Grey" &&
+                !/translucent|clear|coke bottle/i.test(color.label)
+              ? `Translucent ${color.label}`
+              : color.label;
     return {
       pressingType: "color",
       primaryHex: color.hex,
       secondaryHex: null,
+      colors: [color.hex],
+      patternType: "solid",
+      finish: resolvedFinish,
       splatterColors: null,
       splatterStyle: null,
       isTranslucent: isTranslucent || color.hex === "#CFE2F4",
@@ -524,6 +847,9 @@ export function detectSpecialPressing(
       pressingType: "color",
       primaryHex: "#7C3AED",
       secondaryHex: null,
+      colors: ["#7C3AED"],
+      patternType: "solid",
+      finish,
       splatterColors: null,
       splatterStyle: null,
       isTranslucent,
@@ -552,10 +878,19 @@ function scorePressingCandidate(
     score += PRESSING_TIER_PRIORITY[pressing.pressingType] * 10000;
     if (pressing.isSpecific) score += 120;
     if (
+      pressing.patternType === "pinwheel" ||
+      pressing.patternType === "split" ||
+      pressing.patternType === "swirl" ||
+      pressing.patternType === "marble" ||
+      pressing.patternType === "color-in-color"
+    ) {
+      score += 240;
+    }
+    if (
       pressing.pressingType === "color" &&
+      pressing.patternType === "solid" &&
       (pressing.label === "Crystal Clear Vinyl" || pressing.label === "Bone Cream Vinyl")
     ) {
-      // Slightly prefer vibrant colored pressings over generic clear/milky when exclusivity ties
       score -= 25;
     }
   } else if (isPictureDiscText(rawText, true)) {
@@ -567,7 +902,6 @@ function scorePressingCandidate(
   if (/\bunofficial\b/i.test(rawText)) score -= 400;
   if (preferAlbumFormat && /\b(lp|album)\b/i.test(rawText)) score += 45;
   if (preferAlbumFormat && /\b(7"|single)\b/i.test(rawText)) score -= 30;
-  // User preference: store-exclusive or limited editions rank first within equal pressing tiers
   if (STORE_EXCLUSIVE_PATTERN.test(rawText)) {
     score += 320;
   }
@@ -592,22 +926,56 @@ function extractVaultTag(rawText: string): string | null {
   if (/\burban\s+outfitters\b/i.test(rawText)) return "Urban Outfitters";
   if (/\btarget\b/i.test(rawText)) return "Target Exclusive";
   if (/\bamazon\b/i.test(rawText)) return "Amazon Exclusive";
+  if (/\bwalmart\b/i.test(rawText)) return "Walmart Exclusive";
+  if (/\bhmv\b/i.test(rawText)) return "HMV Exclusive";
+  if (/\bassai\b/i.test(rawText)) return "Assai Records";
+  if (/\bturntable\s+lab\b/i.test(rawText)) return "Turntable Lab";
   if (/\bvinyl\s+me,?\s*please\b|\bvmp\b/i.test(rawText)) return "Vinyl Me, Please";
   if (/\brecord\s+store\s+day\b|\brsd\b/i.test(rawText)) return "Record Store Day";
   if (/\bspotify\s+fans\s+first\b/i.test(rawText)) return "Spotify Fans First";
+  if (/\bnewbury\b/i.test(rawText)) return "Newbury Comics";
   if (/\bindie\s*(?:exclusive|record\s*store)?\b/i.test(rawText)) return "Indie Exclusive";
-  if (/\b(webstore|artist\s*store|d2c)\b/i.test(rawText)) return "Webstore Exclusive";
+  if (/\b(artist\s*(?:web)?store|official\s*(?:web)?store|webstore|d2c)\b/i.test(rawText)) return "Artist Webstore";
   if (STORE_EXCLUSIVE_PATTERN.test(rawText)) return "Exclusive Edition";
   if (LIMITED_EDITION_PATTERN.test(rawText)) return "Limited Edition";
   return null;
 }
 
-function buildVariantKey(v: Pick<PressingVariant, "label" | "pressingType" | "primaryHex" | "vaultTag">): string {
+function normalizeVariantLabelForKey(label: string, pressingType: PressingType | null | undefined): string {
+  if (!pressingType && /\bblack\b/i.test(label)) {
+    return "classic-black";
+  }
+  return label
+    .toLowerCase()
+    .replace(/\b(vinyl|lp|12"|7"|10"|180g|edition|pressing|limited|exclusive|record|disc|coloured|colored|colour|color)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function buildVariantKey(
+  v: Pick<
+    PressingVariant,
+    "label" | "pressingType" | "primaryHex" | "isTranslucent" | "patternType" | "finish"
+  >,
+): string {
+  const tierKey =
+    v.pressingType === "liquid"
+      ? "liquid"
+      : v.pressingType === "splatter"
+        ? "splatter"
+        : v.isTranslucent
+          ? "translucent"
+          : v.pressingType === "color"
+            ? "color"
+            : "black";
+  const labelNorm = normalizeVariantLabelForKey(v.label, v.pressingType);
+  if (tierKey === "black") return "black|classic";
   return [
-    v.label.toLowerCase().trim(),
-    v.pressingType ?? "std",
+    tierKey,
+    v.patternType ?? "solid",
+    v.finish ?? "opaque",
+    labelNorm || v.label.toLowerCase().trim(),
     v.primaryHex.toLowerCase(),
-    (v.vaultTag ?? "").toLowerCase(),
   ].join("|");
 }
 
@@ -623,8 +991,40 @@ function mergePressingVariants(
       const existing = map.get(key);
       if (!existing) {
         map.set(key, v);
-      } else if (!existing.artUrl && v.artUrl) {
-        map.set(key, { ...existing, artUrl: v.artUrl });
+      } else {
+        const existingRichness =
+          (existing.vaultTag ? 2 : 0) +
+          (existing.patternType && existing.patternType !== "solid" ? 2 : 0) +
+          ((existing.colors?.length ?? 0) > 1 ? 1 : 0) +
+          (existing.pressingPhotoUrl ? 1 : 0) +
+          (existing.artUrl ? 1 : 0);
+        const nextRichness =
+          (v.vaultTag ? 2 : 0) +
+          (v.patternType && v.patternType !== "solid" ? 2 : 0) +
+          ((v.colors?.length ?? 0) > 1 ? 1 : 0) +
+          (v.pressingPhotoUrl ? 1 : 0) +
+          (v.artUrl ? 1 : 0);
+        if (nextRichness > existingRichness) {
+          map.set(key, {
+            ...v,
+            colors: v.colors?.length ? v.colors : existing.colors,
+            patternType: v.patternType ?? existing.patternType,
+            finish: v.finish ?? existing.finish,
+            pressingPhotoUrl: v.pressingPhotoUrl ?? existing.pressingPhotoUrl,
+            artUrl: v.artUrl ?? existing.artUrl,
+            vaultTag: v.vaultTag ?? existing.vaultTag,
+          });
+        } else {
+          map.set(key, {
+            ...existing,
+            colors: existing.colors?.length ? existing.colors : v.colors,
+            patternType: existing.patternType ?? v.patternType,
+            finish: existing.finish ?? v.finish,
+            pressingPhotoUrl: existing.pressingPhotoUrl ?? v.pressingPhotoUrl,
+            artUrl: existing.artUrl ?? v.artUrl,
+            vaultTag: existing.vaultTag ?? v.vaultTag,
+          });
+        }
       }
     }
   }
@@ -636,9 +1036,12 @@ function mergePressingVariants(
       const va = a.vaultTag ? 1 : 0;
       const vb = b.vaultTag ? 1 : 0;
       if (vb !== va) return vb - va;
-      return (b.artUrl ? 1 : 0) - (a.artUrl ? 1 : 0);
+      const pa = a.patternType && a.patternType !== "solid" ? 1 : 0;
+      const pb = b.patternType && b.patternType !== "solid" ? 1 : 0;
+      if (pb !== pa) return pb - pa;
+      return (b.pressingPhotoUrl || b.artUrl ? 1 : 0) - (a.pressingPhotoUrl || a.artUrl ? 1 : 0);
     })
-    .slice(0, 24);
+    .slice(0, 18);
 }
 
 function makeVariantId(label: string, source: string, idx: number): string {
@@ -659,26 +1062,24 @@ function pickHigherPriorityResult(
   const mergedVariants = mergePressingVariants(a.variants, b.variants);
   const tierA = pressingTierOf(a.pressingType);
   const tierB = pressingTierOf(b.pressingType);
-  if (tierB > tierA) {
-    // Preserve disc art from A if B doesn't have one
-    return {
-      ...b,
-      discArtUrl: b.discArtUrl ?? a.discArtUrl,
-      variants: mergedVariants,
-    };
-  }
-  if (tierA > tierB) {
-    return {
-      ...a,
-      discArtUrl: a.discArtUrl ?? b.discArtUrl,
-      variants: mergedVariants,
-    };
-  }
-  // Equal tier: prefer whichever has color/art
-  if (!a.discArtUrl && b.discArtUrl) {
-    return { ...a, discArtUrl: b.discArtUrl, variants: mergedVariants };
-  }
-  return { ...a, variants: mergedVariants };
+  const preferB =
+    tierB > tierA ||
+    (tierA === tierB &&
+      ((b.patternType && b.patternType !== "solid" ? 1 : 0) >
+        (a.patternType && a.patternType !== "solid" ? 1 : 0) ||
+        (!a.discArtUrl && Boolean(b.discArtUrl))));
+
+  const primary = preferB ? b : a;
+  const secondary = preferB ? a : b;
+  return {
+    ...primary,
+    discArtUrl: primary.discArtUrl ?? secondary.discArtUrl,
+    pressingPhotoUrl: primary.pressingPhotoUrl ?? secondary.pressingPhotoUrl ?? null,
+    colors: primary.colors?.length ? primary.colors : secondary.colors,
+    patternType: primary.patternType ?? secondary.patternType,
+    finish: primary.finish ?? secondary.finish,
+    variants: mergedVariants,
+  };
 }
 
 function toHttpsUrl(raw: string | null | undefined): string | null {
@@ -828,6 +1229,13 @@ function stripDiscogsDisambiguation(raw: string): string {
   return raw.replace(/\s*\(\d+\)\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 
+const VARIOUS_ARTIST_PATTERN =
+  /^(various(?:\s+artists)?|original\s+(?:motion\s+picture\s+)?soundtrack|soundtrack|ost|cast)$/i;
+
+function isCompilationCredit(artist: string): boolean {
+  return VARIOUS_ARTIST_PATTERN.test(normalizeComparableText(stripDiscogsDisambiguation(artist)));
+}
+
 function artistsRoughlyMatch(expectedArtist: string, actualArtist: string): boolean {
   const exp = normalizeComparableText(stripDiscogsDisambiguation(primaryArtist(expectedArtist))).replace(/\*/g, "");
   const act = normalizeComparableText(stripDiscogsDisambiguation(actualArtist)).replace(/\*/g, "");
@@ -895,11 +1303,14 @@ function discogsReleaseMatchesTarget(
       : artistPart || rawTitle || "";
   const titleCandidate = explicitArtists ? rawTitle ?? "" : releasePart;
 
-  if (artistTarget && !artistsRoughlyMatch(artistTarget, artistCandidate)) {
+  const isAlbumExact = Boolean(albumTarget && strictTitleMatch(albumTarget, titleCandidate));
+  const compilationAllowed = isAlbumExact && isCompilationCredit(artistCandidate);
+
+  if (artistTarget && !compilationAllowed && !artistsRoughlyMatch(artistTarget, artistCandidate)) {
     return { matched: false, isAlbumMatch: false };
   }
 
-  if (albumTarget && strictTitleMatch(albumTarget, titleCandidate)) {
+  if (isAlbumExact) {
     return { matched: true, isAlbumMatch: true };
   }
   if (trackTarget && strictTitleMatch(trackTarget, titleCandidate)) {
@@ -942,6 +1353,7 @@ async function inspectDiscogsRelease(
 ): Promise<{
   pressing: ParsedPressing | null;
   art: string | null;
+  pressingPhotoUrl: string | null;
   formatLabel: string | null;
   score: number;
   matched: boolean;
@@ -952,7 +1364,14 @@ async function inspectDiscogsRelease(
   );
   const relData = rel.data as DiscogsReleaseDetails | null;
   if (!relData) {
-    return { pressing: null, art: null, formatLabel: null, score: -1000, matched: false };
+    return {
+      pressing: null,
+      art: null,
+      pressingPhotoUrl: null,
+      formatLabel: null,
+      score: -1000,
+      matched: false,
+    };
   }
 
   if (expectedMatch) {
@@ -967,7 +1386,14 @@ async function inspectDiscogsRelease(
       artistNames,
     );
     if (!ver.matched) {
-      return { pressing: null, art: null, formatLabel: null, score: -1000, matched: false };
+      return {
+        pressing: null,
+        art: null,
+        pressingPhotoUrl: null,
+        formatLabel: null,
+        score: -1000,
+        matched: false,
+      };
     }
   }
 
@@ -992,21 +1418,28 @@ async function inspectDiscogsRelease(
     relData.images?.find((img) => img.type === "primary") ?? relData.images?.[0];
   const imgUrl = toHttpsUrl(primaryImg?.uri) ?? toHttpsUrl(primaryImg?.uri150);
   const validArt = imgUrl && !imgUrl.includes("spacer.gif") ? imgUrl : null;
+
+  const secondaryImg = relData.images?.find((img) => img.type === "secondary");
+  const secondaryUrl = toHttpsUrl(secondaryImg?.uri) ?? toHttpsUrl(secondaryImg?.uri150);
+  const pressingPhotoUrl =
+    secondaryUrl && !secondaryUrl.includes("spacer.gif") ? secondaryUrl : null;
+
   const formatLabel = fmtParts[0]?.trim() || null;
   const score = scorePressingCandidate(
     pressing,
     scoreInput,
-    Boolean(validArt),
+    Boolean(validArt || pressingPhotoUrl),
     Boolean(expectedMatch?.album),
   );
 
-  return { pressing, art: validArt, formatLabel, score, matched: true };
+  return { pressing, art: validArt, pressingPhotoUrl, formatLabel, score, matched: true };
 }
 
 async function lookupViaDiscogsApi(
   artist: string,
   title: string,
   album: string,
+  fast = false,
 ): Promise<DiscArtMetadata | null> {
   const token = process.env.DISCOGS_TOKEN?.trim();
   if (!token) return null;
@@ -1019,6 +1452,7 @@ async function lookupViaDiscogsApi(
   const query = [artistTarget, titleVariants[0] ?? targetRelease].filter(Boolean).join(" ");
   if (!query) return null;
 
+  const reqTimeout = fast ? 3400 : 4200;
   const headers = {
     Authorization: `Discogs token=${token}`,
     "User-Agent": "AIRROOM/1.0 (+https://github.com/CloverFieldsMods)",
@@ -1026,7 +1460,7 @@ async function lookupViaDiscogsApi(
 
   // Query structured artist + release_title across primary & uncensored variants, plus master releases
   const primarySearchUrls: string[] = [];
-  for (const variant of titleVariants.slice(0, 2)) {
+  for (const variant of titleVariants.slice(0, fast ? 1 : 2)) {
     primarySearchUrls.push(
       artistTarget
         ? `https://api.discogs.com/database/search?artist=${encodeURIComponent(artistTarget)}&release_title=${encodeURIComponent(variant)}&type=release&format=Vinyl&per_page=50`
@@ -1038,8 +1472,8 @@ async function lookupViaDiscogsApi(
     : `https://api.discogs.com/database/search?release_title=${encodeURIComponent(titleVariants[0] ?? targetRelease)}&type=master&per_page=15`;
 
   const [primaryResponses, masterRes] = await Promise.all([
-    Promise.all(primarySearchUrls.map((u) => fetchJsonWithTimeout(u, headers))),
-    fetchJsonWithTimeout(masterSearchUrl, headers),
+    Promise.all(primarySearchUrls.map((u) => fetchJsonWithTimeout(u, headers, reqTimeout))),
+    fetchJsonWithTimeout(masterSearchUrl, headers, reqTimeout),
   ]);
 
   const seenReleaseIds = new Set<number>();
@@ -1087,10 +1521,13 @@ async function lookupViaDiscogsApi(
   // Pass 2: If no liquid or splatter pressing was found yet (or initial search missed censored/punctuation titles),
   // query Discogs artist vinyl catalog, liquid, and splatter endpoints while respecting Discogs rate limits
   const splatterCandidateItems: DiscogsSearchItem[] = [];
-  if (verifiedReleases.length === 0 || !hasTier4InInitial || !hasSplatterInInitial) {
+  if (
+    (!fast || (verifiedReleases.length === 0 && !masterItems.length)) &&
+    (verifiedReleases.length === 0 || !hasTier4InInitial || !hasSplatterInInitial)
+  ) {
     const specialtyQueryTitle = titleVariants[titleVariants.length - 1] ?? targetRelease;
     const specialtyRequests: Array<{ url: string; isSplatterQuery?: boolean }> = [];
-    if (artistTarget) {
+    if (artistTarget && !fast) {
       specialtyRequests.push({
         url: `https://api.discogs.com/database/search?artist=${encodeURIComponent(artistTarget)}&type=release&format=Vinyl&per_page=50`,
       });
@@ -1099,7 +1536,7 @@ async function lookupViaDiscogsApi(
       specialtyRequests.push({
         url: `https://api.discogs.com/database/search?q=${encodeURIComponent(`${artistTarget} ${specialtyQueryTitle}`)}&type=release&format=Vinyl&per_page=50`,
       });
-    } else {
+    } else if (!fast) {
       if (!hasTier4InInitial) {
         specialtyRequests.push({
           url: `https://api.discogs.com/database/search?q=${encodeURIComponent(`${artistTarget} ${specialtyQueryTitle} liquid`)}&type=release&format=Vinyl&per_page=25`,
@@ -1113,22 +1550,24 @@ async function lookupViaDiscogsApi(
       }
     }
 
-    const specialtyResponses = await Promise.all(
-      specialtyRequests.map(async (req) => ({
-        isSplatterQuery: Boolean(req.isSplatterQuery),
-        res: await fetchJsonWithTimeout(req.url, headers),
-      })),
-    );
-    for (const { isSplatterQuery, res: sr } of specialtyResponses) {
-      const items = (sr.data as { results?: DiscogsSearchItem[] } | null)?.results;
-      pushItems(items);
-      if (isSplatterQuery && Array.isArray(items)) {
-        for (const entry of filterVerified(items)) {
-          splatterCandidateItems.push(entry.item);
+    if (specialtyRequests.length > 0) {
+      const specialtyResponses = await Promise.all(
+        specialtyRequests.map(async (req) => ({
+          isSplatterQuery: Boolean(req.isSplatterQuery),
+          res: await fetchJsonWithTimeout(req.url, headers, reqTimeout),
+        })),
+      );
+      for (const { isSplatterQuery, res: sr } of specialtyResponses) {
+        const items = (sr.data as { results?: DiscogsSearchItem[] } | null)?.results;
+        pushItems(items);
+        if (isSplatterQuery && Array.isArray(items)) {
+          for (const entry of filterVerified(items)) {
+            splatterCandidateItems.push(entry.item);
+          }
         }
       }
+      verifiedReleases = filterVerified(collectedReleases);
     }
-    verifiedReleases = filterVerified(collectedReleases);
   }
 
   const verifiedMasters = filterVerified(masterItems);
@@ -1167,6 +1606,7 @@ async function lookupViaDiscogsApi(
   let bestPressing: ParsedPressing | null = null;
   let bestScore = -1;
   let bestArt: string | null = null;
+  let bestPhoto: string | null = null;
   let bestFormat: string | null = null;
   let masterId: number | undefined;
 
@@ -1185,6 +1625,36 @@ async function lookupViaDiscogsApi(
 
   const discogsVariants: PressingVariant[] = [];
   let varSeq = 0;
+
+  const pushDetectedVariant = (
+    pressing: ParsedPressing,
+    sourceTag: string,
+    format: string,
+    vaultTag: string | null,
+    artUrl: string | null,
+    pressingPhotoUrl: string | null = null,
+  ) => {
+    discogsVariants.push({
+      id: makeVariantId(pressing.label, sourceTag, varSeq++),
+      label: pressing.label,
+      pressingType: pressing.pressingType,
+      primaryHex: pressing.primaryHex,
+      secondaryHex: pressing.secondaryHex,
+      ...(pressing.colors ? { colors: pressing.colors } : {}),
+      ...(pressing.patternType ? { patternType: pressing.patternType } : {}),
+      ...(pressing.finish ? { finish: pressing.finish } : {}),
+      ...(pressing.splatterColors ? { splatterColors: pressing.splatterColors } : {}),
+      ...(pressing.splatterStyle ? { splatterStyle: pressing.splatterStyle } : {}),
+      ...(typeof pressing.isTranslucent === "boolean"
+        ? { isTranslucent: pressing.isTranslucent }
+        : {}),
+      format,
+      vaultTag,
+      artUrl,
+      ...(pressingPhotoUrl ? { pressingPhotoUrl } : {}),
+      source: "discogs",
+    });
+  };
 
   for (const item of ranked) {
     if (!masterId && typeof item.master_id === "number" && item.master_id > 0) {
@@ -1211,24 +1681,15 @@ async function lookupViaDiscogsApi(
     );
 
     if (detected) {
-      discogsVariants.push({
-        id: makeVariantId(detected.label, "discogs", varSeq++),
-        label: detected.label,
-        pressingType: detected.pressingType,
-        primaryHex: detected.primaryHex,
-        secondaryHex: detected.secondaryHex,
-        ...(detected.splatterColors ? { splatterColors: detected.splatterColors } : {}),
-        ...(detected.splatterStyle ? { splatterStyle: detected.splatterStyle } : {}),
-        ...(typeof detected.isTranslucent === "boolean"
-          ? { isTranslucent: detected.isTranslucent }
-          : {}),
-        format: Array.isArray(item.format) && item.format.length > 0
+      pushDetectedVariant(
+        detected,
+        "discogs",
+        Array.isArray(item.format) && item.format.length > 0
           ? item.format.slice(0, 3).join(" · ")
           : "Vinyl LP",
-        vaultTag: extractVaultTag(scoreRaw),
-        artUrl: validCover,
-        source: "discogs",
-      });
+        extractVaultTag(scoreRaw),
+        validCover,
+      );
     } else if (
       isBlackOnlyPressing(formatText) ||
       (/\b(vinyl|lp)\b/i.test(formatText) && !isPictureDiscText(formatText, true))
@@ -1239,6 +1700,9 @@ async function lookupViaDiscogsApi(
         pressingType: null,
         primaryHex: "#16121F",
         secondaryHex: null,
+        colors: ["#16121F"],
+        patternType: "solid",
+        finish: "opaque",
         isTranslucent: false,
         format: Array.isArray(item.format) && item.format.length > 0
           ? item.format.slice(0, 3).join(" · ")
@@ -1262,6 +1726,7 @@ async function lookupViaDiscogsApi(
     const versionsRes = await fetchJsonWithTimeout(
       `https://api.discogs.com/masters/${masterId}/versions?format=Vinyl&per_page=100`,
       headers,
+      reqTimeout,
     );
     const versions = (
       versionsRes.data as {
@@ -1276,13 +1741,13 @@ async function lookupViaDiscogsApi(
     )?.versions;
 
     if (Array.isArray(versions) && versions.length > 0) {
-      const scoredVersions = versions
-        .filter(
-          (v) =>
-            !v.title ||
-            strictTitleMatch(targetRelease, v.title) ||
-            (cleanTitle && strictTitleMatch(cleanTitle, v.title)),
-        )
+      const matchingVersions = versions.filter(
+        (v) =>
+          !v.title ||
+          strictTitleMatch(targetRelease, v.title) ||
+          (cleanTitle && strictTitleMatch(cleanTitle, v.title)),
+      );
+      const scoredVersions = matchingVersions
         .map((v) => {
           const text = `${v.format ?? ""}`;
           const pressing = detectSpecialPressing(text, {
@@ -1305,70 +1770,101 @@ async function lookupViaDiscogsApi(
       for (const mv of scoredVersions.slice(0, 14)) {
         if (!mv.pressing) continue;
         const thumbUrl = toHttpsUrl(mv.v.thumb);
-        discogsVariants.push({
-          id: makeVariantId(mv.pressing.label, "discogs-mv", varSeq++),
-          label: mv.pressing.label,
-          pressingType: mv.pressing.pressingType,
-          primaryHex: mv.pressing.primaryHex,
-          secondaryHex: mv.pressing.secondaryHex,
-          ...(mv.pressing.splatterColors ? { splatterColors: mv.pressing.splatterColors } : {}),
-          ...(mv.pressing.splatterStyle ? { splatterStyle: mv.pressing.splatterStyle } : {}),
-          ...(typeof mv.pressing.isTranslucent === "boolean"
-            ? { isTranslucent: mv.pressing.isTranslucent }
-            : {}),
-          format: mv.v.format?.trim() || "Vinyl LP",
-          vaultTag: extractVaultTag(`${mv.v.format ?? ""} ${mv.v.label ?? ""}`),
-          artUrl: thumbUrl && !thumbUrl.includes("spacer.gif") ? thumbUrl : null,
-          source: "discogs",
-        });
+        pushDetectedVariant(
+          mv.pressing,
+          "discogs-mv",
+          mv.v.format?.trim() || "Vinyl LP",
+          extractVaultTag(`${mv.v.format ?? ""} ${mv.v.label ?? ""}`),
+          thumbUrl && !thumbUrl.includes("spacer.gif") ? thumbUrl : null,
+        );
       }
 
-      for (const candidate of scoredVersions.slice(0, 2)) {
-        if (!candidate.v.id) continue;
-        const details = await inspectDiscogsRelease(
-          candidate.v.id,
-          headers,
-          stripSafe,
-          { artist: artistTarget, album: cleanAlbum, title: cleanTitle },
-        );
-        if (!details.matched) continue;
-        const resolvedPressing = details.pressing ?? candidate.pressing;
-        const resolvedScore = Math.max(details.score, candidate.score);
-        if (resolvedPressing) {
-          discogsVariants.push({
-            id: makeVariantId(resolvedPressing.label, "discogs-rel", varSeq++),
-            label: resolvedPressing.label,
-            pressingType: resolvedPressing.pressingType,
-            primaryHex: resolvedPressing.primaryHex,
-            secondaryHex: resolvedPressing.secondaryHex,
-            ...(resolvedPressing.splatterColors
-              ? { splatterColors: resolvedPressing.splatterColors }
-              : {}),
-            ...(resolvedPressing.splatterStyle
-              ? { splatterStyle: resolvedPressing.splatterStyle }
-              : {}),
-            ...(typeof resolvedPressing.isTranslucent === "boolean"
-              ? { isTranslucent: resolvedPressing.isTranslucent }
-              : {}),
-            format: details.formatLabel || candidate.v.format || "Vinyl LP",
-            vaultTag: extractVaultTag(`${details.formatLabel ?? ""} ${candidate.v.label ?? ""}`),
-            artUrl: details.art,
-            source: "discogs",
-          });
+      if (!fast) {
+        // Also inspect master versions tagged Limited Edition / Exclusive / Deluxe even when summary omits color text
+        const deepNoteCandidates = matchingVersions
+          .filter((v) => {
+            if (!v.id) return false;
+            const summaryText = `${v.format ?? ""} ${v.label ?? ""}`;
+            return (
+              LIMITED_EDITION_PATTERN.test(summaryText) ||
+              STORE_EXCLUSIVE_PATTERN.test(summaryText) ||
+              GENERIC_COLORED_PATTERN.test(summaryText)
+            );
+          })
+          .slice(0, 4);
+
+        const combinedToInspect: Array<{ id: number; format?: string; label?: string; pressing: ParsedPressing | null; score: number }> = [];
+        const seenVersionIds = new Set<number>();
+        for (const sv of scoredVersions.slice(0, 3)) {
+          if (sv.v.id && !seenVersionIds.has(sv.v.id)) {
+            seenVersionIds.add(sv.v.id);
+            combinedToInspect.push({
+              id: sv.v.id,
+              format: sv.v.format,
+              label: sv.v.label,
+              pressing: sv.pressing,
+              score: sv.score,
+            });
+          }
         }
-        if (resolvedPressing && resolvedScore > bestScore) {
-          bestPressing = resolvedPressing;
-          bestScore = resolvedScore;
-          if (details.art) bestArt = details.art;
-          if (details.formatLabel) bestFormat = details.formatLabel;
-          break;
+        for (const dv of deepNoteCandidates) {
+          if (dv.id && !seenVersionIds.has(dv.id) && combinedToInspect.length < 5) {
+            seenVersionIds.add(dv.id);
+            combinedToInspect.push({
+              id: dv.id,
+              format: dv.format,
+              label: dv.label,
+              pressing: null,
+              score: 0,
+            });
+          }
+        }
+
+        if (combinedToInspect.length > 0) {
+          const versionInspections = await Promise.all(
+            combinedToInspect.map(async (candidate) => {
+              const details = await inspectDiscogsRelease(
+                candidate.id,
+                headers,
+                stripSafe,
+                { artist: artistTarget, album: cleanAlbum, title: cleanTitle },
+              );
+              return { candidate, details };
+            }),
+          );
+          for (const row of versionInspections) {
+            if (!row || !row.details.matched) continue;
+            const { candidate, details } = row;
+            const resolvedPressing = details.pressing ?? candidate.pressing;
+            const resolvedScore = Math.max(details.score, candidate.score);
+            if (details.pressingPhotoUrl && !bestPhoto) {
+              bestPhoto = details.pressingPhotoUrl;
+            }
+            if (resolvedPressing) {
+              pushDetectedVariant(
+                resolvedPressing,
+                "discogs-rel",
+                details.formatLabel || candidate.format || "Vinyl LP",
+                extractVaultTag(`${details.formatLabel ?? ""} ${candidate.label ?? ""}`),
+                details.art,
+                details.pressingPhotoUrl,
+              );
+            }
+            if (resolvedPressing && resolvedScore > bestScore) {
+              bestPressing = resolvedPressing;
+              bestScore = resolvedScore;
+              if (details.art) bestArt = details.art;
+              if (details.pressingPhotoUrl) bestPhoto = details.pressingPhotoUrl;
+              if (details.formatLabel) bestFormat = details.formatLabel;
+            }
+          }
         }
       }
     }
   }
 
-  // Inspect top verified splatter-search or ranked releases for notes/labels like liquid-fill or splatter
-  if (!bestPressing || (bestPressing.pressingType !== "liquid" && bestPressing.pressingType !== "splatter")) {
+  // Inspect top verified splatter-search or ranked releases in parallel for notes/labels like liquid-fill or splatter
+  if (!fast && (!bestPressing || (bestPressing.pressingType !== "liquid" && bestPressing.pressingType !== "splatter"))) {
     const inspectCandidates: DiscogsSearchItem[] = [];
     const seenInspectIds = new Set<number>();
     for (const cand of [...splatterCandidateItems, ...ranked]) {
@@ -1378,42 +1874,39 @@ async function lookupViaDiscogsApi(
       if (inspectCandidates.length >= 3) break;
     }
 
-    for (const candidate of inspectCandidates) {
-      if (!candidate.id) continue;
-      const details = await inspectDiscogsRelease(
-        candidate.id,
-        headers,
-        stripSafe,
-        { artist: artistTarget, album: cleanAlbum, title: cleanTitle },
-      );
-      if (!details.matched) continue;
+    const inspectedRows = await Promise.all(
+      inspectCandidates.map(async (candidate) => {
+        if (!candidate.id) return null;
+        const details = await inspectDiscogsRelease(
+          candidate.id,
+          headers,
+          stripSafe,
+          { artist: artistTarget, album: cleanAlbum, title: cleanTitle },
+        );
+        return { candidate, details };
+      }),
+    );
+
+    for (const row of inspectedRows) {
+      if (!row || !row.details.matched) continue;
+      const { candidate, details } = row;
       if (details.art && !bestArt) bestArt = details.art;
+      if (details.pressingPhotoUrl && !bestPhoto) bestPhoto = details.pressingPhotoUrl;
       if (details.pressing) {
-        discogsVariants.push({
-          id: makeVariantId(details.pressing.label, "discogs-det", varSeq++),
-          label: details.pressing.label,
-          pressingType: details.pressing.pressingType,
-          primaryHex: details.pressing.primaryHex,
-          secondaryHex: details.pressing.secondaryHex,
-          ...(details.pressing.splatterColors
-            ? { splatterColors: details.pressing.splatterColors }
-            : {}),
-          ...(details.pressing.splatterStyle
-            ? { splatterStyle: details.pressing.splatterStyle }
-            : {}),
-          ...(typeof details.pressing.isTranslucent === "boolean"
-            ? { isTranslucent: details.pressing.isTranslucent }
-            : {}),
-          format: details.formatLabel || "Vinyl LP",
-          vaultTag: extractVaultTag(`${details.formatLabel ?? ""} ${(candidate.label ?? []).join(" ")}`),
-          artUrl: details.art,
-          source: "discogs",
-        });
+        pushDetectedVariant(
+          details.pressing,
+          "discogs-det",
+          details.formatLabel || "Vinyl LP",
+          extractVaultTag(`${details.formatLabel ?? ""} ${(candidate.label ?? []).join(" ")}`),
+          details.art,
+          details.pressingPhotoUrl,
+        );
       }
       if (details.pressing && details.score > bestScore) {
         bestPressing = details.pressing;
         bestScore = details.score;
         if (details.art) bestArt = details.art;
+        if (details.pressingPhotoUrl) bestPhoto = details.pressingPhotoUrl;
         if (details.formatLabel) bestFormat = details.formatLabel;
       }
     }
@@ -1424,8 +1917,12 @@ async function lookupViaDiscogsApi(
   const variants = mergePressingVariants(discogsVariants);
   return {
     discArtUrl: bestArt,
+    ...(bestPhoto ? { pressingPhotoUrl: bestPhoto } : {}),
     vinylColorHex: bestPressing?.primaryHex ?? null,
     vinylSecondaryHex: bestPressing?.secondaryHex ?? null,
+    ...(bestPressing?.colors ? { colors: bestPressing.colors } : {}),
+    ...(bestPressing?.patternType ? { patternType: bestPressing.patternType } : {}),
+    ...(bestPressing?.finish ? { finish: bestPressing.finish } : {}),
     ...(bestPressing?.splatterColors ? { splatterColors: bestPressing.splatterColors } : {}),
     ...(bestPressing?.splatterStyle ? { splatterStyle: bestPressing.splatterStyle } : {}),
     ...(typeof bestPressing?.isTranslucent === "boolean"
@@ -1509,7 +2006,8 @@ async function lookupViaMusicBrainz(
       .map((c) => c.name || c.artist?.name || "")
       .filter(Boolean)
       .join(" ");
-    if (cleanArtist && credits && !artistsRoughlyMatch(cleanArtist, credits)) {
+    const compilationAllowed = Boolean(cleanAlbum && strictTitleMatch(cleanAlbum, rel.title) && isCompilationCredit(credits));
+    if (cleanArtist && credits && !compilationAllowed && !artistsRoughlyMatch(cleanArtist, credits)) {
       return false;
     }
     return true;
@@ -1621,50 +2119,53 @@ async function lookupViaMusicBrainz(
     scoredReleases.find((item) => item.primaryFormat)?.primaryFormat ??
     null;
 
-  // Fetch Cover Art Archive for top candidates (preferring Medium scan for picture discs)
+  // Fetch Cover Art Archive for top candidates in parallel (preferring Medium scan for picture discs)
   const headers = {
     "User-Agent": MB_USER_AGENT,
   };
   let discArtUrl: string | null = null;
-  for (const item of scoredReleases.slice(0, 3)) {
-    const relId = item.rel.id;
-    if (!relId) continue;
-    const caaRes = await fetchJsonWithTimeout(
-      `https://coverartarchive.org/release/${encodeURIComponent(relId)}`,
-      headers,
-      4500,
-    );
-    const images = (
-      caaRes.data as {
-        images?: Array<{
-          types?: string[];
-          image?: string;
-          thumbnails?: {
-            large?: string;
-            small?: string;
-            "500"?: string;
-            "250"?: string;
-          };
-        }>;
-      } | null
-    )?.images;
+  const caaResults = await Promise.all(
+    scoredReleases.slice(0, 3).map(async (item) => {
+      const relId = item.rel.id;
+      if (!relId) return null;
+      const caaRes = await fetchJsonWithTimeout(
+        `https://coverartarchive.org/release/${encodeURIComponent(relId)}`,
+        headers,
+        3400,
+      );
+      const images = (
+        caaRes.data as {
+          images?: Array<{
+            types?: string[];
+            image?: string;
+            thumbnails?: {
+              large?: string;
+              small?: string;
+              "500"?: string;
+              "250"?: string;
+            };
+          }>;
+        } | null
+      )?.images;
 
-    if (!Array.isArray(images) || images.length === 0) continue;
+      if (!Array.isArray(images) || images.length === 0) return null;
 
-    const mediumImg = images.find((img) =>
-      (img.types ?? []).some((t) => /medium/i.test(t)),
-    );
-    const frontImg =
-      images.find((img) => (img.types ?? []).some((t) => /front/i.test(t))) ??
-      images[0];
-    const picked = mediumImg ?? frontImg;
-    discArtUrl =
-      toHttpsUrl(picked?.thumbnails?.["500"]) ??
-      toHttpsUrl(picked?.thumbnails?.large) ??
-      toHttpsUrl(picked?.image) ??
-      toHttpsUrl(picked?.thumbnails?.small);
-    if (discArtUrl) break;
-  }
+      const mediumImg = images.find((img) =>
+        (img.types ?? []).some((t) => /medium/i.test(t)),
+      );
+      const frontImg =
+        images.find((img) => (img.types ?? []).some((t) => /front/i.test(t))) ??
+        images[0];
+      const picked = mediumImg ?? frontImg;
+      return (
+        toHttpsUrl(picked?.thumbnails?.["500"]) ??
+        toHttpsUrl(picked?.thumbnails?.large) ??
+        toHttpsUrl(picked?.image) ??
+        toHttpsUrl(picked?.thumbnails?.small)
+      );
+    }),
+  );
+  discArtUrl = caaResults.find((u) => Boolean(u)) ?? null;
 
   if (!discArtUrl && !detectedPressing) return null;
 
@@ -1679,6 +2180,9 @@ async function lookupViaMusicBrainz(
       pressingType: sr.pressing.pressingType,
       primaryHex: sr.pressing.primaryHex,
       secondaryHex: sr.pressing.secondaryHex,
+      ...(sr.pressing.colors ? { colors: sr.pressing.colors } : {}),
+      ...(sr.pressing.patternType ? { patternType: sr.pressing.patternType } : {}),
+      ...(sr.pressing.finish ? { finish: sr.pressing.finish } : {}),
       ...(sr.pressing.splatterColors ? { splatterColors: sr.pressing.splatterColors } : {}),
       ...(sr.pressing.splatterStyle ? { splatterStyle: sr.pressing.splatterStyle } : {}),
       ...(typeof sr.pressing.isTranslucent === "boolean"
@@ -1696,6 +2200,9 @@ async function lookupViaMusicBrainz(
     discArtUrl,
     vinylColorHex: detectedPressing?.primaryHex ?? null,
     vinylSecondaryHex: detectedPressing?.secondaryHex ?? null,
+    ...(detectedPressing?.colors ? { colors: detectedPressing.colors } : {}),
+    ...(detectedPressing?.patternType ? { patternType: detectedPressing.patternType } : {}),
+    ...(detectedPressing?.finish ? { finish: detectedPressing.finish } : {}),
     ...(detectedPressing?.splatterColors ? { splatterColors: detectedPressing.splatterColors } : {}),
     ...(detectedPressing?.splatterStyle ? { splatterStyle: detectedPressing.splatterStyle } : {}),
     ...(typeof detectedPressing?.isTranslucent === "boolean"
@@ -1727,6 +2234,120 @@ function getAi(): GoogleGenAI {
   return cachedAi;
 }
 
+function mapGroundedPressingCandidate(item: {
+  editionName?: string;
+  pressingType?: string;
+  patternType?: string;
+  finish?: string;
+  colors?: string[];
+  description?: string;
+}): { pressing: ParsedPressing; vaultTag: string | null } | null {
+  const descText = [item.editionName, item.description].filter(Boolean).join(" ").trim();
+  const rawColorText = Array.isArray(item.colors) ? item.colors.join(" & ") : "";
+  const combinedText = `${descText} ${rawColorText}`.trim();
+  if (!combinedText) return null;
+
+  const detected = detectSpecialPressing(combinedText);
+  const resolvedColors = rawColorText
+    ? extractOrderedPatternColors(rawColorText, true, true).map((c) => c.hex)
+    : [];
+
+  const validPattern: PatternType | null =
+    item.patternType === "solid" ||
+    item.patternType === "marble" ||
+    item.patternType === "swirl" ||
+    item.patternType === "split" ||
+    item.patternType === "pinwheel" ||
+    item.patternType === "color-in-color" ||
+    item.patternType === "splatter" ||
+    item.patternType === "liquid"
+      ? item.patternType
+      : null;
+
+  const validFinish: FinishType | null =
+    item.finish === "opaque" ||
+    item.finish === "translucent" ||
+    item.finish === "clear" ||
+    item.finish === "smoke" ||
+    item.finish === "frosted" ||
+    item.finish === "milky" ||
+    item.finish === "metallic"
+      ? item.finish
+      : null;
+
+  const pressingType: PressingType | null =
+    detected?.pressingType ??
+    (item.pressingType === "liquid" ||
+    item.pressingType === "splatter" ||
+    item.pressingType === "color"
+      ? item.pressingType
+      : null);
+
+  if (!pressingType) return null;
+
+  const colors =
+    detected?.colors && detected.colors.length >= resolvedColors.length
+      ? detected.colors
+      : resolvedColors.length > 0
+        ? resolvedColors
+        : detected?.primaryHex
+          ? [detected.primaryHex]
+          : [];
+
+  if (colors.length === 0 && !detected?.primaryHex) return null;
+
+  const patternType: PatternType =
+    detected?.patternType && detected.patternType !== "solid"
+      ? detected.patternType
+      : validPattern ??
+        (pressingType === "liquid"
+          ? "liquid"
+          : pressingType === "splatter"
+            ? "splatter"
+            : "solid");
+
+  const finish: FinishType =
+    validFinish ?? detected?.finish ?? detectFinishType(combinedText, colors[0] ?? detected?.primaryHex);
+
+  const isTranslucent =
+    detected?.isTranslucent ||
+    finish === "clear" ||
+    finish === "translucent" ||
+    finish === "smoke" ||
+    finish === "frosted" ||
+    finish === "milky" ||
+    (colors[0]?.toUpperCase() === "#CFE2F4");
+
+  const label =
+    item.description?.trim().slice(0, 80) ||
+    detected?.label ||
+    "Official Colored Vinyl";
+
+  const splatterColors =
+    pressingType === "splatter"
+      ? detected?.splatterColors ?? (colors.length > 1 ? colors.slice(1) : colors)
+      : null;
+
+  const pressing: ParsedPressing = {
+    pressingType,
+    primaryHex: detected?.primaryHex ?? colors[0],
+    secondaryHex: detected?.secondaryHex ?? colors[1] ?? null,
+    colors: colors.length > 0 ? colors : [detected?.primaryHex ?? "#7C3AED"],
+    patternType,
+    finish,
+    splatterColors,
+    splatterStyle: detected?.splatterStyle ?? (pressingType === "splatter" ? "streaks" : null),
+    isTranslucent,
+    label,
+    isSpecific: true,
+  };
+
+  return {
+    pressing,
+    vaultTag: extractVaultTag(`${item.editionName ?? ""} ${combinedText}`),
+  };
+}
+
 async function lookupSpecialPressingViaWebSearch(
   artist: string,
   title: string,
@@ -1746,13 +2367,21 @@ async function lookupSpecialPressingViaWebSearch(
 
   try {
     const prompt = `Search for official special vinyl record pressings SPECIFICALLY for ${searchLabelNames} by ${artistTarget} (do NOT return pressings from any other album or release by ${artistTarget}, and do NOT return fan-made, Etsy, bootleg, or custom editions).
-Explicitly check Blood Records (blood-records.co.uk), Bad World (bad-world.co.uk), Rough Trade, Newbury Comics, Indie Record Store exclusives, Urban Outfitters, Target, artist webstores, and Discogs (including censored, explicit, or deluxe title spellings, and specifically search whether any official "splatter" or "liquid" edition exists).
-Return up to 4 verified official pressings you actually find for ${searchLabelNames} ONLY (do NOT return picture discs, zoetropes, flower/sand/ash-filled non-liquid pressings, or standard black vinyl), ordered by priority:
-1. "liquid" (ONLY genuine liquid-filled pressings such as red liquid, blue liquid, blood-filled, water-filled, milkshake-filled)
-2. "splatter" (splatter vinyl, e.g. Clear w/ Pink Splatter, Seafoam w/ Lavender Splatter, Rainbow Splatter, Rough Trade / Newbury / Indie / Webstore exclusive splatter)
-3. "color" (colored vinyl, marbled, swirl, translucent, clear, bone, etc. — prioritize store-exclusive or limited editions)
+Check Bad World (bad-world.co.uk), Blood Records (blood-records.co.uk), Target, Urban Outfitters, Rough Trade, Newbury Comics, Turntable Lab, Assai Records, HMV, Walmart, Amazon, official artist webstores, record label webstores, and Discogs.
+Return up to 5 verified official vinyl editions actually found for ${searchLabelNames} ONLY (exclude picture discs, zoetropes, and standard black vinyl), ordered by priority:
+1. "liquid" (liquid-filled, blood-filled, water-filled, milkshake-filled, honey-filled, etc.)
+2. "splatter" (multi-color splatter, rainbow splatter, starburst, confetti splatter)
+3. "color" (pinwheel, half & half split, tri-color, swirl / cornetto, galaxy marble, color-in-color, translucent, smoke, crystal, frosted, or solid colored vinyl)
 
-Put the highest-priority pressing in the top-level fields AND list all verified editions found (especially any splatter or liquid edition) in "pressings". If no verified official liquid, splatter, or colored vinyl pressing for that specific release is found in search results, set found to false.`;
+For each pressing provide:
+- "editionName": store or vault name if applicable (e.g. "Target Exclusive", "Urban Outfitters", "Bad World", "Rough Trade", "Artist Webstore")
+- "pressingType": "liquid" | "splatter" | "color"
+- "patternType": "solid" | "marble" | "swirl" | "split" | "pinwheel" | "color-in-color" | "splatter" | "liquid"
+- "finish": "opaque" | "translucent" | "clear" | "smoke" | "frosted" | "milky" | "metallic"
+- "colors": exact base + accent color names in order (e.g. ["Crystal Clear", "Hot Pink", "Cobalt Blue"])
+- "description": concise faithful vinyl label (e.g. "Translucent Cobalt Blue & Neon Pink Galaxy Marble Vinyl")
+
+If no verified official colored/special vinyl pressing is found for that release, set found to false.`;
 
     const res = await Promise.race([
       getAi().models.generateContent({
@@ -1772,6 +2401,19 @@ Put the highest-priority pressing in the top-level fields AND list all verified 
                 type: Type.STRING,
                 enum: ["liquid", "splatter", "color"],
               },
+              patternType: {
+                type: Type.STRING,
+                enum: ["solid", "marble", "swirl", "split", "pinwheel", "color-in-color", "splatter", "liquid"],
+              },
+              finish: {
+                type: Type.STRING,
+                enum: ["opaque", "translucent", "clear", "smoke", "frosted", "milky", "metallic"],
+              },
+              colors: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              editionName: { type: Type.STRING },
               description: {
                 type: Type.STRING,
                 description:
@@ -1782,9 +2424,22 @@ Put the highest-priority pressing in the top-level fields AND list all verified 
                 items: {
                   type: Type.OBJECT,
                   properties: {
+                    editionName: { type: Type.STRING },
                     pressingType: {
                       type: Type.STRING,
                       enum: ["liquid", "splatter", "color"],
+                    },
+                    patternType: {
+                      type: Type.STRING,
+                      enum: ["solid", "marble", "swirl", "split", "pinwheel", "color-in-color", "splatter", "liquid"],
+                    },
+                    finish: {
+                      type: Type.STRING,
+                      enum: ["opaque", "translucent", "clear", "smoke", "frosted", "milky", "metallic"],
+                    },
+                    colors: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
                     },
                     description: { type: Type.STRING },
                   },
@@ -1797,7 +2452,7 @@ Put the highest-priority pressing in the top-level fields AND list all verified 
         },
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Web pressing search timed out")), 8000),
+        setTimeout(() => reject(new Error("Web pressing search timed out")), 7000),
       ),
     ]);
 
@@ -1809,13 +2464,30 @@ Put the highest-priority pressing in the top-level fields AND list all verified 
       found?: boolean;
       matchedArtist?: string;
       matchedReleaseTitle?: string;
+      editionName?: string;
       pressingType?: string;
+      patternType?: string;
+      finish?: string;
+      colors?: string[];
       description?: string;
-      pressings?: Array<{ pressingType?: string; description?: string }>;
+      pressings?: Array<{
+        editionName?: string;
+        pressingType?: string;
+        patternType?: string;
+        finish?: string;
+        colors?: string[];
+        description?: string;
+      }>;
     };
     if (!parsed.found) return null;
+
+    const compilationAllowed =
+      Boolean(album && parsed.matchedReleaseTitle && strictTitleMatch(album, parsed.matchedReleaseTitle)) &&
+      isCompilationCredit(parsed.matchedArtist ?? "");
+
     if (
       parsed.matchedArtist &&
+      !compilationAllowed &&
       !artistsRoughlyMatch(artistTarget, parsed.matchedArtist)
     ) {
       return null;
@@ -1828,56 +2500,81 @@ Put the highest-priority pressing in the top-level fields AND list all verified 
       return null;
     }
 
-    const rawDescriptions: string[] = [];
+    const candidates: Array<{
+      editionName?: string;
+      pressingType?: string;
+      patternType?: string;
+      finish?: string;
+      colors?: string[];
+      description?: string;
+    }> = [];
+    if (parsed.description?.trim()) {
+      candidates.push({
+        editionName: parsed.editionName,
+        pressingType: parsed.pressingType,
+        patternType: parsed.patternType,
+        finish: parsed.finish,
+        colors: parsed.colors,
+        description: parsed.description,
+      });
+    }
     if (Array.isArray(parsed.pressings)) {
       for (const p of parsed.pressings) {
-        if (p?.description?.trim()) rawDescriptions.push(p.description.trim().slice(0, 90));
+        if (p?.description?.trim()) candidates.push(p);
       }
     }
-    if (parsed.description?.trim()) {
-      rawDescriptions.unshift(parsed.description.trim().slice(0, 90));
-    }
-    if (rawDescriptions.length === 0) return null;
+    if (candidates.length === 0) return null;
 
     const webVariants: PressingVariant[] = [];
     let bestDetected: ParsedPressing | null = null;
-    let bestVaultTag: string | null = null;
+    let bestScore = -1;
     let webSeq = 0;
 
-    for (const desc of rawDescriptions) {
-      const detected = detectSpecialPressing(desc);
-      if (!detected) continue;
-      const vaultTag = extractVaultTag(desc);
+    for (const cand of candidates) {
+      const mapped = mapGroundedPressingCandidate(cand);
+      if (!mapped) continue;
+      const { pressing, vaultTag } = mapped;
       webVariants.push({
-        id: makeVariantId(detected.label, "web", webSeq++),
-        label: detected.label,
-        pressingType: detected.pressingType,
-        primaryHex: detected.primaryHex,
-        secondaryHex: detected.secondaryHex,
-        ...(detected.splatterColors ? { splatterColors: detected.splatterColors } : {}),
-        ...(detected.splatterStyle ? { splatterStyle: detected.splatterStyle } : {}),
-        ...(typeof detected.isTranslucent === "boolean"
-          ? { isTranslucent: detected.isTranslucent }
+        id: makeVariantId(pressing.label, "web", webSeq++),
+        label: pressing.label,
+        pressingType: pressing.pressingType,
+        primaryHex: pressing.primaryHex,
+        secondaryHex: pressing.secondaryHex,
+        ...(pressing.colors ? { colors: pressing.colors } : {}),
+        ...(pressing.patternType ? { patternType: pressing.patternType } : {}),
+        ...(pressing.finish ? { finish: pressing.finish } : {}),
+        ...(pressing.splatterColors ? { splatterColors: pressing.splatterColors } : {}),
+        ...(pressing.splatterStyle ? { splatterStyle: pressing.splatterStyle } : {}),
+        ...(typeof pressing.isTranslucent === "boolean"
+          ? { isTranslucent: pressing.isTranslucent }
           : {}),
-        format: '12" Vinyl',
+        format: vaultTag ? `${vaultTag} · 12" Vinyl` : '12" Vinyl',
         vaultTag,
         artUrl: null,
         source: "web-search",
       });
-      if (!bestDetected || pressingTierOf(detected.pressingType) > pressingTierOf(bestDetected.pressingType)) {
-        bestDetected = detected;
-        bestVaultTag = vaultTag;
+      const candScore = scorePressingCandidate(
+        pressing,
+        `${cand.editionName ?? ""} ${cand.description ?? ""}`,
+        false,
+        Boolean(album),
+      );
+      if (!bestDetected || candScore > bestScore) {
+        bestDetected = pressing;
+        bestScore = candScore;
       }
     }
 
     if (!bestDetected) return null;
     const mergedWebVariants = mergePressingVariants(webVariants);
-    void bestVaultTag;
 
     return {
       discArtUrl: null,
       vinylColorHex: bestDetected.primaryHex,
       vinylSecondaryHex: bestDetected.secondaryHex,
+      ...(bestDetected.colors ? { colors: bestDetected.colors } : {}),
+      ...(bestDetected.patternType ? { patternType: bestDetected.patternType } : {}),
+      ...(bestDetected.finish ? { finish: bestDetected.finish } : {}),
       ...(bestDetected.splatterColors ? { splatterColors: bestDetected.splatterColors } : {}),
       ...(bestDetected.splatterStyle ? { splatterStyle: bestDetected.splatterStyle } : {}),
       ...(typeof bestDetected.isTranslucent === "boolean"
@@ -1921,6 +2618,7 @@ async function lookupViaSpecialtyVaults(
   artist: string,
   title: string,
   album: string,
+  fast = false,
 ): Promise<DiscArtMetadata | null> {
   const artistTarget = primaryArtist(artist);
   const cleanAlbum = cleanReleaseTarget(album);
@@ -1936,7 +2634,11 @@ async function lookupViaSpecialtyVaults(
   const vaultHosts = [
     { host: "bad-world.co.uk", vendorLabel: "Bad World" },
     { host: "blood-records.co.uk", vendorLabel: "Blood Records" },
+    { host: "www.newburycomics.com", vendorLabel: "Newbury Comics" },
+    { host: "www.turntablelab.com", vendorLabel: "Turntable Lab" },
+    { host: "assai.co.uk", vendorLabel: "Assai Records" },
   ];
+  const vaultTimeout = fast ? 2800 : 3600;
 
   const responses = await Promise.all(
     vaultHosts.map(async (vault) => {
@@ -1949,7 +2651,7 @@ async function lookupViaSpecialtyVaults(
           "User-Agent": MB_USER_AGENT,
           Accept: "application/json",
         },
-        4500,
+        vaultTimeout,
       );
       const products = (
         res.data as {
@@ -1973,16 +2675,20 @@ async function lookupViaSpecialtyVaults(
         const { artistPart, releasePart } = splitDiscogsSearchTitle(rawTitle);
         const bodyLead = stripHtmlTags(product.body ?? "").slice(0, 260);
         const normBodyLead = normalizeComparableText(bodyLead).replace(/\*/g, "");
-        const artistMatched = artistPart
-          ? artistsRoughlyMatch(artistTarget, artistPart)
-          : Boolean(
-              normExpArtist &&
-                new RegExp(`(?:^|\\s)${escArtist}(?:\\s|$)`).test(normBodyLead),
-            );
-        if (!artistMatched) continue;
         const releaseCandidate = artistPart ? releasePart : rawTitle;
+        const isAlbumExact = Boolean(cleanAlbum && strictTitleMatch(cleanAlbum, releaseCandidate));
+        const compilationAllowed = isAlbumExact && artistPart && isCompilationCredit(artistPart);
+        const artistMatched = compilationAllowed
+          ? true
+          : artistPart
+            ? artistsRoughlyMatch(artistTarget, artistPart)
+            : Boolean(
+                normExpArtist &&
+                  new RegExp(`(?:^|\\s)${escArtist}(?:\\s|$)`).test(normBodyLead),
+              );
+        if (!artistMatched) continue;
         const titleMatched =
-          (cleanAlbum && strictTitleMatch(cleanAlbum, releaseCandidate)) ||
+          isAlbumExact ||
           (cleanTitle && strictTitleMatch(cleanTitle, releaseCandidate));
         if (titleMatched) return true;
       }
@@ -1991,7 +2697,7 @@ async function lookupViaSpecialtyVaults(
   };
 
   // Also query by artist only (and single title if different from album) when no matching release was found yet
-  if (!matchingProductExists(responses) && (artistTarget || (cleanTitle && cleanTitle !== cleanAlbum))) {
+  if (!fast && !matchingProductExists(responses) && (artistTarget || (cleanTitle && cleanTitle !== cleanAlbum))) {
     const extraQueries = [
       ...(cleanTitle && cleanTitle.toLowerCase() !== releaseTarget.toLowerCase()
         ? [`${artistTarget} ${cleanTitle}`.trim()]
@@ -2010,7 +2716,7 @@ async function lookupViaSpecialtyVaults(
               "User-Agent": MB_USER_AGENT,
               Accept: "application/json",
             },
-            4500,
+            4200,
           );
           const products = (
             res.data as {
@@ -2031,6 +2737,7 @@ async function lookupViaSpecialtyVaults(
   let bestPressing: ParsedPressing | null = null;
   let bestScore = -1;
   let bestArt: string | null = null;
+  let bestPhoto: string | null = null;
   let bestFormat: string | null = null;
   const vaultVariants: PressingVariant[] = [];
   const seenVaultKeys = new Set<string>();
@@ -2050,21 +2757,25 @@ async function lookupViaSpecialtyVaults(
       const bodyText = stripHtmlTags(product.body ?? "");
       const bodyLead = bodyText.slice(0, 260);
       const normBodyLead = normalizeComparableText(bodyLead).replace(/\*/g, "");
+      const releaseCandidate = artistPart ? releasePart : rawTitle;
+      const isAlbumExact = Boolean(cleanAlbum && strictTitleMatch(cleanAlbum, releaseCandidate));
+      const compilationAllowed = Boolean(isAlbumExact && artistPart && isCompilationCredit(artistPart));
 
       // Verify artist matches either title prefix ("Artist - Album") or word-bounded opening description
       const escapedNormArtist = normExpectedArtist.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const artistMatched = artistPart
-        ? artistsRoughlyMatch(artistTarget, artistPart)
-        : Boolean(
-            normExpectedArtist &&
-              new RegExp(`(?:^|\\s)${escapedNormArtist}(?:\\s|$)`).test(normBodyLead),
-          );
+      const artistMatched = compilationAllowed
+        ? true
+        : artistPart
+          ? artistsRoughlyMatch(artistTarget, artistPart)
+          : Boolean(
+              normExpectedArtist &&
+                new RegExp(`(?:^|\\s)${escapedNormArtist}(?:\\s|$)`).test(normBodyLead),
+            );
       if (!artistMatched) continue;
 
       // Verify release title matches (preferring album target when available)
-      const releaseCandidate = artistPart ? releasePart : rawTitle;
       const titleMatched =
-        (cleanAlbum && strictTitleMatch(cleanAlbum, releaseCandidate)) ||
+        isAlbumExact ||
         (!cleanAlbum && cleanTitle && strictTitleMatch(cleanTitle, releaseCandidate)) ||
         (cleanTitle && strictTitleMatch(cleanTitle, releaseCandidate));
       if (!titleMatched) continue;
@@ -2103,6 +2814,9 @@ async function lookupViaSpecialtyVaults(
         pressingType: pressing.pressingType,
         primaryHex: pressing.primaryHex,
         secondaryHex: pressing.secondaryHex,
+        ...(pressing.colors ? { colors: pressing.colors } : {}),
+        ...(pressing.patternType ? { patternType: pressing.patternType } : {}),
+        ...(pressing.finish ? { finish: pressing.finish } : {}),
         ...(pressing.splatterColors ? { splatterColors: pressing.splatterColors } : {}),
         ...(pressing.splatterStyle ? { splatterStyle: pressing.splatterStyle } : {}),
         ...(typeof pressing.isTranslucent === "boolean"
@@ -2111,6 +2825,7 @@ async function lookupViaSpecialtyVaults(
         format: `${vault.vendorLabel} Exclusive · Vinyl LP`,
         vaultTag: vault.vendorLabel,
         artUrl,
+        ...(artUrl ? { pressingPhotoUrl: artUrl } : {}),
         source: "web-search",
       });
 
@@ -2118,6 +2833,7 @@ async function lookupViaSpecialtyVaults(
         bestPressing = pressing;
         bestScore = score;
         bestArt = artUrl;
+        bestPhoto = artUrl;
         bestFormat = `${vault.vendorLabel} Exclusive · Vinyl LP`;
       }
     }
@@ -2128,8 +2844,12 @@ async function lookupViaSpecialtyVaults(
   const mergedVaultVariants = mergePressingVariants(vaultVariants);
   return {
     discArtUrl: bestArt,
+    ...(bestPhoto ? { pressingPhotoUrl: bestPhoto } : {}),
     vinylColorHex: bestPressing.primaryHex,
     vinylSecondaryHex: bestPressing.secondaryHex,
+    ...(bestPressing.colors ? { colors: bestPressing.colors } : {}),
+    ...(bestPressing.patternType ? { patternType: bestPressing.patternType } : {}),
+    ...(bestPressing.finish ? { finish: bestPressing.finish } : {}),
     ...(bestPressing.splatterColors ? { splatterColors: bestPressing.splatterColors } : {}),
     ...(bestPressing.splatterStyle ? { splatterStyle: bestPressing.splatterStyle } : {}),
     ...(typeof bestPressing.isTranslucent === "boolean"
@@ -2143,14 +2863,22 @@ async function lookupViaSpecialtyVaults(
   };
 }
 
+const pressingLookupCache = new Map<
+  string,
+  { expiresAt: number; data: DiscArtMetadata; isFull: boolean }
+>();
+const inflightPressingLookups = new Map<string, Promise<DiscArtMetadata>>();
+
 export async function findSpecialPressing(params: {
   artist: string;
   title: string;
   album: string;
+  fast?: boolean;
 }): Promise<DiscArtMetadata> {
   const artist = params.artist.trim().slice(0, 120);
   const title = params.title.trim().slice(0, 120);
   const album = params.album.trim().slice(0, 120);
+  const fast = Boolean(params.fast);
 
   const empty: DiscArtMetadata = {
     discArtUrl: null,
@@ -2164,27 +2892,65 @@ export async function findSpecialPressing(params: {
 
   if (!artist && !title && !album) return empty;
 
-  // Query Discogs and Blood Records / Bad World specialty vaults in parallel
-  const [fromDiscogs, fromVaults] = await Promise.all([
-    lookupViaDiscogsApi(artist, title, album),
-    lookupViaSpecialtyVaults(artist, title, album),
-  ]);
-
-  let best = pickHigherPriorityResult(fromDiscogs, fromVaults);
-  if (best?.pressingType === "liquid") {
-    return best;
+  const baseKey = `${artist.toLowerCase()}|${album.toLowerCase() || title.toLowerCase()}`;
+  const cached = pressingLookupCache.get(baseKey);
+  if (cached && cached.expiresAt > Date.now() && (cached.isFull || fast)) {
+    return cached.data;
   }
 
-  const fromMb = await lookupViaMusicBrainz(artist, title, album);
-  best = pickHigherPriorityResult(best, fromMb);
+  const inflightKey = `${baseKey}|${fast ? "fast" : "full"}`;
+  const existingInflight = inflightPressingLookups.get(inflightKey);
+  if (existingInflight) {
+    return existingInflight;
+  }
 
-  // If we haven't yet found a Tier 4 liquid pressing, run grounded web search when Gemini is available
-  if (best?.pressingType !== "liquid") {
-    const fromWeb = await lookupSpecialPressingViaWebSearch(artist, title, album);
+  const runPromise = (async (): Promise<DiscArtMetadata> => {
+    // Query Discogs and Blood Records / Bad World specialty vaults in parallel
+    const [fromDiscogs, fromVaults] = await Promise.all([
+      lookupViaDiscogsApi(artist, title, album, fast),
+      lookupViaSpecialtyVaults(artist, title, album, fast),
+    ]);
+
+    let best = pickHigherPriorityResult(fromDiscogs, fromVaults);
+    if (fast || best?.pressingType === "liquid") {
+      return best ?? empty;
+    }
+
+    // Run MusicBrainz & grounded Web Search in parallel when not yet liquid
+    const variantTypes = new Set((best?.variants ?? []).map((v) => v.pressingType));
+    const hasRichVariants =
+      variantTypes.has("splatter") && variantTypes.has("color") && Boolean(best?.discArtUrl);
+    const [fromMb, fromWeb] = await Promise.all([
+      hasRichVariants
+        ? Promise.resolve(null)
+        : lookupViaMusicBrainz(artist, title, album),
+      lookupSpecialPressingViaWebSearch(artist, title, album),
+    ]);
+    best = pickHigherPriorityResult(best, fromMb);
     best = pickHigherPriorityResult(best, fromWeb);
-  }
 
-  return best ?? empty;
+    return best ?? empty;
+  })();
+
+  inflightPressingLookups.set(inflightKey, runPromise);
+  try {
+    const resolved = await runPromise;
+    const prevCached = pressingLookupCache.get(baseKey);
+    if (!prevCached || !prevCached.isFull || !fast) {
+      pressingLookupCache.set(baseKey, {
+        expiresAt: Date.now() + 1000 * 60 * 15,
+        data: resolved,
+        isFull: !fast,
+      });
+      if (pressingLookupCache.size > 240) {
+        const oldest = pressingLookupCache.keys().next().value;
+        if (oldest) pressingLookupCache.delete(oldest);
+      }
+    }
+    return resolved;
+  } finally {
+    inflightPressingLookups.delete(inflightKey);
+  }
 }
 
 // Allow running directly as a standalone program: `npx tsx server/pressingFinder.ts "Artist" "Title" "Album"`

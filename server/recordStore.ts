@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type {
   AlbumPressingSpec,
   PressingVariant,
@@ -329,6 +329,11 @@ function variantToAlbumPressingSpec(v: PressingVariant): AlbumPressingSpec {
     pressingType,
     primaryHex: v.primaryHex || STANDARD_BLACK_PRESSING.primaryHex,
     secondaryHex: v.secondaryHex ?? null,
+    ...(Array.isArray(v.colors) && v.colors.length > 0
+      ? { colors: v.colors.slice(0, 6) }
+      : {}),
+    ...(v.patternType ? { patternType: v.patternType } : {}),
+    ...(v.finish ? { finish: v.finish } : {}),
     splatterColors:
       Array.isArray(v.splatterColors) && v.splatterColors.length > 0
         ? v.splatterColors.slice(0, 5)
@@ -339,22 +344,37 @@ function variantToAlbumPressingSpec(v: PressingVariant): AlbumPressingSpec {
   };
 }
 
+function normalizePressingLabelForKey(
+  label: string,
+  pressingType: VinylPressingType | null | undefined,
+): string {
+  if (!pressingType && /\bblack\b/i.test(label)) return "classic-black";
+  return label
+    .toLowerCase()
+    .replace(/\b(vinyl|lp|12"|7"|10"|180g|edition|pressing|limited|exclusive|record|disc|coloured|colored|colour|color)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 async function resolveAlbumPressings(
   artist: string,
   albumTitle: string,
   sampleTrackTitle: string,
   albumArt: string | null = null,
-  timeoutMs = 22000,
+  timeoutMs = 12000,
+  fastPressings = false,
 ): Promise<{ pressing: AlbumPressingSpec; variants: PressingVariant[] }> {
   const standardBlack = makeStandardBlackVariant(albumArt);
+  const effectiveTimeout = fastPressings ? Math.min(timeoutMs, 4200) : timeoutMs;
   try {
     const meta = await Promise.race([
       lookupDiscArtMetadata({
         artist,
         title: sampleTrackTitle || albumTitle,
         album: albumTitle,
+        fast: fastPressings,
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), effectiveTimeout)),
     ]);
 
     if (!meta) {
@@ -394,6 +414,11 @@ async function resolveAlbumPressings(
         pressingType,
         primaryHex: meta.vinylColorHex,
         secondaryHex: meta.vinylSecondaryHex ?? null,
+        ...(Array.isArray(meta.colors) && meta.colors.length > 0
+          ? { colors: meta.colors.slice(0, 6) }
+          : {}),
+        ...(meta.patternType ? { patternType: meta.patternType } : {}),
+        ...(meta.finish ? { finish: meta.finish } : {}),
         ...(Array.isArray(meta.splatterColors) && meta.splatterColors.length > 0
           ? { splatterColors: meta.splatterColors.slice(0, 5) }
           : {}),
@@ -404,6 +429,7 @@ async function resolveAlbumPressings(
         format: meta.pressingFormat || "Vinyl LP",
         vaultTag: null,
         artUrl: meta.discArtUrl ?? albumArt ?? null,
+        ...(meta.pressingPhotoUrl ? { pressingPhotoUrl: meta.pressingPhotoUrl } : {}),
         source: meta.source || "discogs",
       });
     }
@@ -411,7 +437,24 @@ async function resolveAlbumPressings(
     const dedupedVariants: PressingVariant[] = [];
     const seenKeys = new Set<string>();
     for (const v of rawVariants) {
-      const key = `${v.label.toLowerCase()}|${v.pressingType ?? "std"}|${(v.vaultTag ?? "").toLowerCase()}`;
+      const pType: VinylPressingType | null =
+        v.pressingType === "liquid" || v.pressingType === "splatter" || v.pressingType === "color"
+          ? v.pressingType
+          : null;
+      const tierBucket =
+        pType === "liquid"
+          ? "liquid"
+          : pType === "splatter"
+            ? "splatter"
+            : v.isTranslucent
+              ? "translucent"
+              : pType === "color"
+                ? "color"
+                : "black";
+      const key =
+        tierBucket === "black"
+          ? "black|classic"
+          : `${tierBucket}|${v.patternType ?? "solid"}|${v.finish ?? "opaque"}|${normalizePressingLabelForKey(v.label, pType)}|${(v.primaryHex || "").toLowerCase()}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       dedupedVariants.push({
@@ -942,6 +985,7 @@ async function fetchDeezerAlbumFallback(params: {
   rationale?: string;
   isWildcard?: boolean;
   enrichYoutube?: boolean;
+  fastPressings?: boolean;
 }): Promise<RecordStoreOffer | null> {
   try {
     const directDzMatch = /^dz-([0-9]+)$/i.exec((params.collectionId || "").trim());
@@ -1082,6 +1126,8 @@ async function fetchDeezerAlbumFallback(params: {
       albumTitle,
       tracks[0]?.title || "",
       albumArt,
+      params.fastPressings ? 4200 : 12000,
+      Boolean(params.fastPressings),
     );
     const price = calculateAlbumPrice(
       tracks.length,
@@ -1119,17 +1165,30 @@ export async function fetchAlbumEditionDetails(params: {
   rationale?: string;
   isWildcard?: boolean;
   enrichYoutube?: boolean;
+  fastPressings?: boolean;
 }): Promise<RecordStoreOffer | null> {
   const inputCid = (params.collectionId || "").trim();
   const isDeezerCid = /^dz-[0-9]+$/i.test(inputCid);
   const rawCid = isDeezerCid ? "" : inputCid.replace(/[^0-9]/g, "");
   const cacheLookupId = isDeezerCid ? inputCid.toLowerCase() : rawCid;
+  const cacheKey = params.fastPressings
+    ? cacheLookupId
+      ? `${cacheLookupId}:fast`
+      : ""
+    : cacheLookupId;
   const fallbackTitle = (params.title || "").trim();
   const fallbackArtist = (params.artist || "").trim();
 
   if (cacheLookupId) {
-    const cached = albumDetailCache.get(cacheLookupId);
-    if (cached && cached.expiresAt > Date.now()) {
+    const fullCached = albumDetailCache.get(cacheLookupId);
+    const fastCached = params.fastPressings ? albumDetailCache.get(cacheKey) : undefined;
+    const cached =
+      fullCached && fullCached.expiresAt > Date.now()
+        ? fullCached
+        : fastCached && fastCached.expiresAt > Date.now()
+          ? fastCached
+          : undefined;
+    if (cached) {
       const cloned: RecordStoreOffer = {
         ...cached.album,
         ...(params.rationale ? { rationale: params.rationale } : {}),
@@ -1181,7 +1240,7 @@ export async function fetchAlbumEditionDetails(params: {
       fallbackArtist,
       fallbackTitle,
     );
-    for (const cand of candidates.slice(0, 3)) {
+    for (const cand of candidates.slice(0, params.fastPressings ? 2 : 3)) {
       const candCid = cand.collectionId ? String(cand.collectionId) : "";
       if (!candCid || candCid === collectionId) continue;
       const candLookup = await lookupItunesAlbumRows(candCid, "US");
@@ -1203,9 +1262,13 @@ export async function fetchAlbumEditionDetails(params: {
       rationale: params.rationale,
       isWildcard: params.isWildcard,
       enrichYoutube: params.enrichYoutube,
+      fastPressings: params.fastPressings,
     });
     if (deezerOffer) {
-      albumDetailCache.set(deezerOffer.collectionId, {
+      const storeKey = params.fastPressings
+        ? `${deezerOffer.collectionId}:fast`
+        : deezerOffer.collectionId;
+      albumDetailCache.set(storeKey, {
         expiresAt: Date.now() + 1000 * 60 * 60 * 6,
         album: deezerOffer,
       });
@@ -1271,6 +1334,8 @@ export async function fetchAlbumEditionDetails(params: {
       albumTitle,
       tracks[0]?.title || "",
       albumArt,
+      params.fastPressings ? 4200 : 12000,
+      Boolean(params.fastPressings),
     );
     const price = calculateAlbumPrice(
       tracks.length,
@@ -1297,11 +1362,12 @@ export async function fetchAlbumEditionDetails(params: {
       ...(params.isWildcard ? { isWildcardSlot: true } : {}),
     };
 
-    albumDetailCache.set(collectionId, {
+    const storeKey = params.fastPressings ? `${collectionId}:fast` : collectionId;
+    albumDetailCache.set(storeKey, {
       expiresAt: Date.now() + 1000 * 60 * 60 * 6,
       album: offer,
     });
-    if (albumDetailCache.size > 160) {
+    if (albumDetailCache.size > 200) {
       const oldest = albumDetailCache.keys().next().value;
       if (oldest) albumDetailCache.delete(oldest);
     }
@@ -1314,6 +1380,7 @@ export async function fetchAlbumEditionDetails(params: {
 
 async function proposePersonalizedAlbumsWithGemini(params: {
   dateKey: string;
+  refreshCount: number;
   tasteProfile: StudentTasteProfile;
   excludeKeys: Set<string>;
 }): Promise<Array<{ artist: string; title: string; rationale: string }>> {
@@ -1334,35 +1401,41 @@ async function proposePersonalizedAlbumsWithGemini(params: {
     });
 
     const prompt = [
-      `You are curating 5 daily vinyl album recommendations for the AIRROOM Student Record Store on date ${params.dateKey}.`,
+      `You are curating 5 daily vinyl album recommendations for the AIRROOM Student Record Store on date ${params.dateKey} (crate wave #${params.refreshCount + 1}).`,
       `Student listening taste:`,
       `- Top genres: ${params.tasteProfile.topGenres.join(", ") || "Diverse study music"}`,
       `- Favorite / played artists: ${params.tasteProfile.topArtists.join(", ") || "None yet"}`,
       `- Preferred eras: ${params.tasteProfile.preferredDecades.join(", ") || "Any"}`,
       `- Recent listening seeds: ${params.tasteProfile.recentSeeds.join(" | ") || "None yet"}`,
-      `Suggest 7 well-known studio albums (real official releases, no live/karaoke/greatest hits) that feel cohesive with the student's listening profile while inviting subtle discovery.`,
+      `Suggest 7 distinct well-known studio albums (real official releases, no live/karaoke/greatest hits) that feel cohesive with the student's listening profile while inviting subtle discovery.`,
       `Keep each rationale under 12 words explaining why it fits their taste.`,
     ].join("\n");
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              artist: { type: Type.STRING },
-              title: { type: Type.STRING },
-              rationale: { type: Type.STRING },
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                artist: { type: Type.STRING },
+                title: { type: Type.STRING },
+                rationale: { type: Type.STRING },
+              },
+              required: ["artist", "title", "rationale"],
             },
-            required: ["artist", "title", "rationale"],
           },
         },
-      },
-    });
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Curation timed out")), 4200),
+      ),
+    ]);
 
     const rawText = (response.text ?? "").trim();
     if (!rawText) return [];
@@ -1394,6 +1467,7 @@ async function proposePersonalizedAlbumsWithGemini(params: {
 
 function rankFallbackPool(params: {
   dateKey: string;
+  refreshCount: number;
   tasteProfile: StudentTasteProfile;
   excludeKeys: Set<string>;
 }): Array<{ artist: string; title: string; rationale: string }> {
@@ -1419,9 +1493,10 @@ function rankFallbackPool(params: {
       tasteScore += 8;
     }
 
-    // Deterministic daily rotation jitter so missed albums return naturally in future cycles
+    // Deterministic daily & refresh-wave rotation jitter so manual refreshes yield fresh albums
     const dailyJitter =
-      (hashString(`${params.dateKey}:${item.artist}:${item.title}`) % 100) / 5;
+      (hashString(`${params.dateKey}:w${params.refreshCount}:${item.artist}:${item.title}`) % 100) /
+      3.5;
     return {
       item,
       score: tasteScore + dailyJitter,
@@ -1448,13 +1523,23 @@ export async function generateDailyRecordStore(params: {
   dateKey: string;
   tasteProfile: StudentTasteProfile;
   ownedCollectionIds: string[];
+  forceRefresh?: boolean;
+  refreshCount?: number;
+  excludeCollectionIds?: string[];
 }): Promise<RecordStoreOffer[]> {
   const cleanDateKey = /^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)
     ? params.dateKey
     : new Date().toISOString().slice(0, 10);
+  const refreshCount =
+    typeof params.refreshCount === "number" && Number.isFinite(params.refreshCount)
+      ? Math.max(0, Math.min(2, Math.floor(params.refreshCount)))
+      : 0;
 
   const ownedSet = new Set(
     params.ownedCollectionIds.map((id) => String(id).trim()).filter(Boolean),
+  );
+  const excludedIds = new Set(
+    (params.excludeCollectionIds ?? []).map((id) => String(id).trim()).filter(Boolean),
   );
   const tasteSig = [
     ...params.tasteProfile.topGenres.slice(0, 4),
@@ -1462,22 +1547,26 @@ export async function generateDailyRecordStore(params: {
   ]
     .join("|")
     .toLowerCase();
-  const cacheKey = `${cleanDateKey}::${tasteSig}::${[...ownedSet].sort().join(",")}`;
+  const cacheKey = `${cleanDateKey}::r${refreshCount}::${tasteSig}::${[...ownedSet].sort().join(",")}`;
 
-  const cached = dailyOfferCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() && cached.offers.length === 5) {
-    return cached.offers;
+  if (!params.forceRefresh) {
+    const cached = dailyOfferCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() && cached.offers.length === 5) {
+      return cached.offers;
+    }
   }
 
   const excludeKeys = new Set<string>();
   const geminiCandidates = await proposePersonalizedAlbumsWithGemini({
     dateKey: cleanDateKey,
+    refreshCount,
     tasteProfile: params.tasteProfile,
     excludeKeys,
   });
 
   const fallbackCandidates = rankFallbackPool({
     dateKey: cleanDateKey,
+    refreshCount,
     tasteProfile: params.tasteProfile,
     excludeKeys,
   });
@@ -1498,9 +1587,13 @@ export async function generateDailyRecordStore(params: {
   const offers: RecordStoreOffer[] = [];
   const seenCollectionIds = new Set<string>();
 
-  // Resolve in batches of 2 so MusicBrainz's 1.15s serial queue doesn't starve later albums
-  for (let start = 0; start < combinedCandidates.length && offers.length < 5; start += 2) {
-    const slice = combinedCandidates.slice(start, start + 2);
+  // Resolve up to 7 candidates in parallel using fast pressing discovery so daily curation finishes in seconds
+  const batchSizes = [7, 5, 4];
+  let cursor = 0;
+  for (const batchSize of batchSizes) {
+    if (offers.length >= 5 || cursor >= combinedCandidates.length) break;
+    const slice = combinedCandidates.slice(cursor, cursor + batchSize);
+    cursor += slice.length;
     const resolved = await Promise.all(
       slice.map((cand) =>
         fetchAlbumEditionDetails({
@@ -1509,20 +1602,53 @@ export async function generateDailyRecordStore(params: {
           rationale: cand.rationale,
           isWildcard: false,
           enrichYoutube: false,
+          fastPressings: true,
         }),
       ),
     );
     for (const album of resolved) {
       if (!album) continue;
       if (ownedSet.has(album.collectionId)) continue;
+      if (excludedIds.has(album.collectionId)) continue;
       if (seenCollectionIds.has(album.collectionId)) continue;
       seenCollectionIds.add(album.collectionId);
       offers.push({
         ...album,
-        offerId: `daily-${cleanDateKey}-${offers.length + 1}-${album.collectionId}`,
+        offerId: `daily-${cleanDateKey}-r${refreshCount}-${offers.length + 1}-${album.collectionId}`,
         isWildcardSlot: false,
       });
       if (offers.length >= 5) break;
+    }
+  }
+
+  // Last-resort fill if strict excludeCollectionIds filtered too aggressively
+  if (offers.length < 5 && excludedIds.size > 0) {
+    for (let start = 0; start < combinedCandidates.length && offers.length < 5; start += 4) {
+      const slice = combinedCandidates.slice(start, start + 4);
+      const resolved = await Promise.all(
+        slice.map((cand) =>
+          fetchAlbumEditionDetails({
+            artist: cand.artist,
+            title: cand.title,
+            rationale: cand.rationale,
+            isWildcard: false,
+            enrichYoutube: false,
+            fastPressings: true,
+          }),
+        ),
+      );
+      for (const album of resolved) {
+        if (!album || ownedSet.has(album.collectionId) || seenCollectionIds.has(album.collectionId)) {
+          continue;
+        }
+        seenCollectionIds.add(album.collectionId);
+        offers.push({
+          ...album,
+          offerId: `daily-${cleanDateKey}-r${refreshCount}-${offers.length + 1}-${album.collectionId}`,
+          isWildcardSlot: false,
+        });
+        if (offers.length >= 5) break;
+      }
     }
   }
 

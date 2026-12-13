@@ -28,7 +28,6 @@ import {
   getLocalDateKey,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
-  sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import type {
@@ -45,6 +44,7 @@ interface RecordShelfViewProps {
   isFocusLocked: boolean;
   isLoadingAlbums: boolean;
   prefersReducedMotion: boolean;
+  prefetchedDiscInfoByTrackId?: Record<string, DiscArtMetadata>;
   onTogglePin: (albumId: string) => void;
   onReorderAlbum: (albumId: string, direction: "earlier" | "later") => void;
   onSaveLinerNote: (albumId: string, note: string) => void;
@@ -77,6 +77,7 @@ export default function RecordShelfView({
   isFocusLocked,
   isLoadingAlbums,
   prefersReducedMotion,
+  prefetchedDiscInfoByTrackId,
   onTogglePin,
   onReorderAlbum,
   onSaveLinerNote,
@@ -98,6 +99,7 @@ export default function RecordShelfView({
   const [discMetaByAlbumId, setDiscMetaByAlbumId] = useState<
     Record<string, DiscArtMetadata>
   >({});
+  const [loadingPressingsAlbumId, setLoadingPressingsAlbumId] = useState<string | null>(null);
   const [canonicalOfferByAlbumId, setCanonicalOfferByAlbumId] = useState<
     Record<string, RecordStoreOffer>
   >({});
@@ -160,7 +162,22 @@ export default function RecordShelfView({
     if (!activeAlbum) return;
     let cancelled = false;
 
-    if (!discMetaByAlbumId[activeAlbum.id]) {
+    const existingMeta = discMetaByAlbumId[activeAlbum.id];
+    const prefetchedTrackMeta = prefetchedDiscInfoByTrackId
+      ? activeAlbum.tracks
+          .map((t) => prefetchedDiscInfoByTrackId[t.id])
+          .find((m) => Boolean(m && (m.variants?.length || m.pressingType || m.vinylColorHex)))
+      : undefined;
+
+    if (!existingMeta && prefetchedTrackMeta) {
+      setDiscMetaByAlbumId((prev) => ({
+        ...prev,
+        [activeAlbum.id]: prefetchedTrackMeta,
+      }));
+    }
+
+    if (!existingMeta) {
+      setLoadingPressingsAlbumId(activeAlbum.id);
       void lookupDiscArtSmart({
         artist: activeAlbum.artist,
         title: activeAlbum.tracks[0]?.title || activeAlbum.title,
@@ -173,7 +190,14 @@ export default function RecordShelfView({
             [activeAlbum.id]: raw as DiscArtMetadata,
           }));
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) {
+            setLoadingPressingsAlbumId((cur) => (cur === activeAlbum.id ? null : cur));
+          }
+        });
+    } else {
+      setLoadingPressingsAlbumId(null);
     }
 
     if (!activeAlbum.isFullAlbum && !canonicalOfferByAlbumId[activeAlbum.id]) {
@@ -212,7 +236,7 @@ export default function RecordShelfView({
     return () => {
       cancelled = true;
     };
-  }, [activeAlbum?.id, activeAlbum?.isFullAlbum]);
+  }, [activeAlbum?.id, activeAlbum?.isFullAlbum, prefetchedDiscInfoByTrackId]);
 
   useEffect(() => {
     if (!activeAlbum) return;
@@ -262,6 +286,14 @@ export default function RecordShelfView({
     );
   }, [activeAlbum, discMetaByAlbumId]);
 
+  const activeExtraPressingVariants = useMemo(() => {
+    if (!activeFiveTier) return [];
+    const primaryIds = new Set(
+      PRESSING_TIER_ORDER.map((t) => activeFiveTier.byTier[t][0]?.id).filter(Boolean),
+    );
+    return activeFiveTier.all.filter((v) => !primaryIds.has(v.id));
+  }, [activeFiveTier]);
+
   const activeAvailableTiers = useMemo<VinylPressingTier[]>(() => {
     if (!activeFiveTier) return ["black"];
     return PRESSING_TIER_ORDER.filter(
@@ -270,10 +302,8 @@ export default function RecordShelfView({
   }, [activeFiveTier]);
 
   const activeUnlockedTiers = useMemo<VinylPressingTier[]>(() => {
-    if (!activeAlbum) return ["black"];
-    return activeAlbum.isFullAlbum
-      ? [...PRESSING_TIER_ORDER]
-      : sortUnlockedPressingTiers(activeAlbum.unlockedPressingTiers);
+    void activeAlbum;
+    return [...PRESSING_TIER_ORDER];
   }, [activeAlbum]);
 
   const activeCanonicalOffer = useMemo<RecordStoreOffer | null>(() => {
@@ -856,7 +886,9 @@ export default function RecordShelfView({
                               Pressing Progression
                             </h3>
                             <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
-                              {activeUnlockedTiers.filter((t) => activeAvailableTiers.includes(t)).length} / {activeAvailableTiers.length} unlocked
+                              {loadingPressingsAlbumId === activeAlbum.id
+                                ? "Checking pressings…"
+                                : `${activeUnlockedTiers.filter((t) => activeAvailableTiers.includes(t)).length} / ${activeAvailableTiers.length} unlocked`}
                             </span>
                           </div>
 
@@ -948,13 +980,13 @@ export default function RecordShelfView({
                             })}
                           </div>
 
-                          {activeFiveTier.all.length > 1 && (
+                          {activeExtraPressingVariants.length > 0 && (
                             <div className="pt-2 border-t border-[var(--ps-border)] space-y-1.5">
                               <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                                Verified editions ({activeFiveTier.all.length})
+                                Additional verified editions ({activeExtraPressingVariants.length})
                               </p>
                               <div className="flex flex-wrap gap-1.5">
-                                {activeFiveTier.all.map((v) => {
+                                {activeExtraPressingVariants.map((v) => {
                                   const vTier = classifyPressingTier(v);
                                   const vUnlocked = activeUnlockedTiers.includes(vTier);
                                   const vSelected =

@@ -125,7 +125,7 @@ function getHardwareFormatLabel(
   if (vinylColorMode === "cream") return "Bone Cream Vinyl";
   if (vinylColorMode === "clear") return "Crystal Clear Vinyl";
   if (discInfo?.vinylColorLabel) return discInfo.vinylColorLabel;
-  return "Cover-Matched Vinyl";
+  return "Classic Black 180g";
 }
 
 export default function FullscreenShowcaseModal({
