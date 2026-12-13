@@ -7,8 +7,6 @@ import {
   Pause,
   Play,
   Radio,
-  SkipBack,
-  SkipForward,
   X,
 } from "lucide-react";
 import {
@@ -194,8 +192,8 @@ export default function MiniBroadcastPlayer({
         }
       >
         <div className="flex items-center gap-2.5 text-xs text-white/75">
-          <Radio className="w-4 h-4 animate-pulse" aria-hidden="true" />
-          <span>Syncing AIRROOM broadcast…</span>
+          <Radio className="w-4 h-4" aria-hidden="true" />
+          <span>Syncing AIRROOM study deck…</span>
         </div>
       </div>
     );
@@ -279,10 +277,10 @@ export default function MiniBroadcastPlayer({
             className={
               isHostTalking
                 ? state.activeHostSlot === "B"
-                  ? "w-2 h-2 rounded-full bg-teal-500 shrink-0 animate-pulse"
-                  : "w-2 h-2 rounded-full bg-amber-500 shrink-0 animate-pulse"
+                  ? "w-2 h-2 rounded-full bg-teal-500 shrink-0"
+                  : "w-2 h-2 rounded-full bg-amber-500 shrink-0"
                 : state.isOnAir
-                  ? "w-2 h-2 rounded-full bg-[#FA2D48] shrink-0"
+                  ? "w-2 h-2 rounded-full bg-[#E11D48] shrink-0"
                   : "w-2 h-2 rounded-full bg-[var(--ps-muted)]/45 shrink-0"
             }
           />
@@ -613,15 +611,6 @@ export default function MiniBroadcastPlayer({
               <div className="flex items-center gap-1.5 electron-no-drag">
                 <button
                   type="button"
-                  onClick={() => onAction("prev")}
-                  aria-label="Previous track"
-                  className="w-7 h-7 rounded-full liquid-glass-control text-[var(--ps-ink)] flex items-center justify-center"
-                >
-                  <SkipBack className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => onAction("toggle-play")}
                   disabled={state.phase === "loading-break"}
                   aria-label={state.isPlaying ? "Pause playback" : "Play playback"}
@@ -639,15 +628,6 @@ export default function MiniBroadcastPlayer({
                       aria-hidden="true"
                     />
                   )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onAction("next")}
-                  aria-label="Next track"
-                  className="w-7 h-7 rounded-full liquid-glass-control text-[var(--ps-ink)] flex items-center justify-center"
-                >
-                  <SkipForward className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                 </button>
               </div>
             </div>

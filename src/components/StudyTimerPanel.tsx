@@ -115,10 +115,12 @@ export default function StudyTimerPanel({
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <Timer className="w-4 h-4 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-          <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)] whitespace-nowrap">
-            Study Timer
-          </h2>
+          <Timer className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)] whitespace-nowrap">
+              Focus Timer
+            </h2>
+          </div>
         </div>
 
         <div className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-amber-700 dark:text-amber-300 font-semibold whitespace-nowrap shrink-0">
@@ -126,7 +128,7 @@ export default function StudyTimerPanel({
           <span>
             {phase === "completed"
               ? `+${lastEarnedCoins} earned`
-              : `+${rewardPreview} coins`}
+              : `+${rewardPreview} coins · 2/min`}
           </span>
         </div>
       </div>
@@ -153,8 +155,8 @@ export default function StudyTimerPanel({
                   }}
                   className={
                     active
-                      ? "py-1.5 px-2 rounded-xl bg-white text-[#111318] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
-                      : "py-1.5 px-2 rounded-xl text-white/75 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
+                      ? "py-1.5 px-2 rounded-xl bg-white text-[#171920] text-xs font-semibold font-mono tabular-nums shadow-sm whitespace-nowrap"
+                      : "py-1.5 px-2 rounded-xl text-white/80 hover:text-white text-xs font-medium font-mono tabular-nums transition-colors whitespace-nowrap"
                   }
                 >
                   {preset.label}
@@ -171,8 +173,8 @@ export default function StudyTimerPanel({
               }}
               className={
                 showCustomInput
-                  ? "py-1.5 px-2 rounded-xl bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap"
-                  : "py-1.5 px-2 rounded-xl text-white/75 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+                  ? "py-1.5 px-2 rounded-xl bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap"
+                  : "py-1.5 px-2 rounded-xl text-white/80 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
               }
             >
               Custom
@@ -212,7 +214,7 @@ export default function StudyTimerPanel({
           <p className="text-xs text-[var(--ps-muted)] leading-relaxed flex items-start gap-2">
             <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
             <span>
-              Skipping, queue edits, and studio customization lock until 00:00. Finish the timer to claim {rewardPreview} coins.
+              Focus Lock keeps distractions away (no skipping or theme edits) until 00:00. Complete the block to claim {rewardPreview} coins.
             </span>
           </p>
 
@@ -225,7 +227,9 @@ export default function StudyTimerPanel({
             className="w-full py-2.5 px-4 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            <span>Start {selectedMinutes}m Focus Session</span>
+            <span>
+              Start {selectedMinutes === 25 ? "25m Pomodoro" : `${selectedMinutes}m Focus Block`}
+            </span>
           </button>
         </div>
       )}
@@ -237,8 +241,8 @@ export default function StudyTimerPanel({
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
                 {phase === "paused"
-                  ? "Timer Paused · Focus Lock Still Active"
-                  : "Focus Lock Active · Controls Locked"}
+                  ? "Timer Paused · Focus Lock Active"
+                  : "Focus Lock Active · Stay in the Zone"}
               </span>
             </div>
 

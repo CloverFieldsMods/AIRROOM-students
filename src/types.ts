@@ -11,6 +11,7 @@ export interface Track {
   youtubeCandidates?: string[];
   isLocalFile?: boolean;
   matched?: boolean;
+  durationSec?: number | null;
   requestNote?: string;
 }
 
@@ -202,13 +203,6 @@ export interface ShareSnapshotPayload {
   jCardNote?: string;
 }
 
-export interface PublicRoomCheckIn {
-  id: string;
-  alias: string;
-  focusGoal: string;
-  createdAt: number;
-}
-
 export interface LiveRoomState {
   roomId: string;
   showName: string;
@@ -230,7 +224,6 @@ export interface LiveRoomState {
   isServerManaged?: boolean;
   vibeTag?: string;
   trackStartedAt?: number;
-  checkIns?: PublicRoomCheckIn[];
   updatedAt: number;
 }
 
@@ -246,7 +239,6 @@ export interface PublicRoomSummary {
   listenerCount: number;
   isServerManaged: boolean;
   vibeTag?: string;
-  checkInCount: number;
   updatedAt: number;
 }
 
@@ -295,8 +287,6 @@ export interface SavedStation {
 
 export type MiniBroadcastAction =
   | "toggle-play"
-  | "next"
-  | "prev"
   | "cycle-deck"
   | "dock"
   | "close";

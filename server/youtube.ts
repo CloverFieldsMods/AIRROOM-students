@@ -3,6 +3,7 @@ import type { Track } from "../src/types.ts";
 export interface YoutubeMatchResult {
   videoId: string | null;
   candidates: string[];
+  durationSec?: number | null;
 }
 
 interface RawVideoCandidate {
@@ -529,12 +530,19 @@ async function performYoutubeLookup(
         ? embeddable
         : combinedPool.slice(0, 4).map((r) => r.cand.videoId);
 
+    const durationById = new Map<string, number | null>(
+      combinedPool.map(({ cand }) => [cand.videoId, cand.durationSec]),
+    );
+    const matchedId = candidates[0] ?? null;
+    const matchedDurationSec = matchedId ? durationById.get(matchedId) ?? null : null;
+
     return {
-      videoId: candidates[0] ?? null,
+      videoId: matchedId,
       candidates,
+      durationSec: matchedDurationSec,
     };
   } catch {
-    return { videoId: null, candidates: [] };
+    return { videoId: null, candidates: [], durationSec: null };
   }
 }
 
@@ -585,6 +593,7 @@ export async function enrichTracksWithYoutube(
           ? Promise.resolve<YoutubeMatchResult>({
               videoId: track.youtubeId ?? null,
               candidates: track.youtubeCandidates ?? [],
+              durationSec: track.durationSec ?? null,
             })
           : lookupYoutubeMatch(track.title, track.artist),
       ),
@@ -600,6 +609,7 @@ export async function enrichTracksWithYoutube(
           ...track,
           youtubeId: match.videoId,
           youtubeCandidates: match.candidates,
+          durationSec: match.durationSec ?? track.durationSec ?? null,
         };
       }
     }

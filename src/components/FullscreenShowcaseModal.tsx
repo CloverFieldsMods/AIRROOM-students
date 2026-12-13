@@ -11,8 +11,6 @@ import {
   Minimize2,
   Pause,
   Play,
-  SkipBack,
-  SkipForward,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -59,8 +57,6 @@ interface FullscreenShowcaseModalProps {
   hosts: HostDuo;
   hostFormat: HostFormat;
   banterMode?: BanterMode;
-  autoDjEnabled?: boolean;
-  loopEnabled?: boolean;
   activeHostSlot: "A" | "B" | null;
   activeHostName: string | null;
   turns: BanterTurn[];
@@ -73,9 +69,6 @@ interface FullscreenShowcaseModalProps {
   isMuted: boolean;
   prefersReducedMotion: boolean;
   onTogglePlayPause: () => void;
-  onPreviousTrack: () => void;
-  onSkip: () => void;
-  onJumpToTrack: (index: number) => void;
   onSeek: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleMute: () => void;
   cassetteSide?: "A" | "B";
@@ -163,8 +156,6 @@ export default function FullscreenShowcaseModal({
   hosts,
   hostFormat,
   banterMode = "every",
-  autoDjEnabled = false,
-  loopEnabled = false,
   activeHostSlot,
   activeHostName,
   turns,
@@ -177,9 +168,6 @@ export default function FullscreenShowcaseModal({
   isMuted,
   prefersReducedMotion,
   onTogglePlayPause,
-  onPreviousTrack,
-  onSkip,
-  onJumpToTrack,
   onSeek,
   onToggleMute,
   cassetteSide = "A",
@@ -284,20 +272,6 @@ export default function FullscreenShowcaseModal({
       idx: Math.max(0, turns.length - 2) + offset,
     }));
   }, [turns, phase, activeTurnIndex]);
-
-  const upNextEntries = useMemo(() => {
-    if (tracks.length <= 1) return [];
-    const items: Array<{ track: Track; index: number }> = [];
-    for (let i = currentIndex + 1; i < tracks.length && items.length < 4; i++) {
-      items.push({ track: tracks[i], index: i });
-    }
-    if (loopEnabled && items.length < 4) {
-      for (let i = 0; i < currentIndex && items.length < 4; i++) {
-        items.push({ track: tracks[i], index: i });
-      }
-    }
-    return items;
-  }, [tracks, currentIndex, loopEnabled]);
 
   const displayStation = stationName.trim() || "AIRROOM";
   const displayFreq = stationFrequency.trim() || "98.4 FM";
@@ -657,8 +631,6 @@ export default function FullscreenShowcaseModal({
                   progressPercent={progressPercent}
                   prefersReducedMotion={prefersReducedMotion}
                   onTogglePlayPause={onTogglePlayPause}
-                  onSkip={onSkip}
-                  onJumpToTrack={onJumpToTrack}
                   onSeek={onSeek}
                   cassetteSide={cassetteSide}
                   isFlippingTape={isFlippingTape}
@@ -800,61 +772,8 @@ export default function FullscreenShowcaseModal({
                 </div>
               </div>
 
-              {/* Right Wing: Quiet Up Next Queue */}
-              <aside
-                aria-label="Up next in crate"
-                aria-hidden={controlsIdle}
-                className={`hidden lg:flex flex-col text-left transition-opacity duration-700 ease-out ${
-                  controlsIdle ? "opacity-0 pointer-events-none" : "opacity-90"
-                }`}
-              >
-                <div className="border-t border-white/[0.08] pt-4">
-                  <div className="flex items-baseline justify-between gap-2 mb-3">
-                    <span className="text-[11px] font-medium text-[#7E778B]">
-                      Up Next
-                    </span>
-                    <span className="text-[11px] font-mono tabular-nums text-[#7E778B]">
-                      {String(currentIndex + 1).padStart(2, "0")} /{" "}
-                      {String(Math.max(1, tracks.length)).padStart(2, "0")}
-                    </span>
-                  </div>
-
-                  {upNextEntries.length > 0 ? (
-                    <ul className="divide-y divide-white/[0.06]">
-                      {upNextEntries.map(({ track, index }) => (
-                        <li key={`${track.id}-${index}`}>
-                          <button
-                            type="button"
-                            disabled={isFocusLocked}
-                            onClick={() => onJumpToTrack(index)}
-                            className="group w-full py-2 px-1.5 -mx-1.5 rounded-lg flex items-baseline gap-2.5 text-left hover:bg-white/[0.04] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                          >
-                            <span className="text-[11px] font-mono tabular-nums text-[#6E677B] group-hover:text-[#A9A2B5] shrink-0">
-                              {String(index + 1).padStart(2, "0")}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium text-[#DED7CD] group-hover:text-[#F4EFE8] truncate transition-colors">
-                                {track.title}
-                              </p>
-                              <p className="text-[11px] text-[#847D91] truncate">
-                                {track.artist}
-                              </p>
-                            </div>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-xs leading-relaxed text-[#8E8799]">
-                      {autoDjEnabled
-                        ? "Auto-DJ will spin the next wave automatically."
-                        : loopEnabled
-                          ? "Crate will loop back to the first record."
-                          : "Final record in tonight's crate."}
-                    </p>
-                  )}
-                </div>
-              </aside>
+              {/* Right Wing Spacer for centered hardware symmetry */}
+              <div aria-hidden="true" className="hidden lg:block" />
             </div>
           </main>
 
@@ -886,17 +805,6 @@ export default function FullscreenShowcaseModal({
 
               <button
                 type="button"
-                disabled={tracks.length === 0 || isFocusLocked}
-                onClick={onPreviousTrack}
-                aria-label="Previous track"
-                title={isFocusLocked ? "Track skipping locked during Focus Lock" : "Previous track (←)"}
-                className="w-10 h-10 rounded-full flex items-center justify-center text-[#DFD8CE] hover:text-[#F6F2EC] hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-              >
-                <SkipBack className="w-5 h-5 fill-current" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
                 disabled={tracks.length === 0 || phase === "loading-break"}
                 onClick={onTogglePlayPause}
                 aria-label={isPlaying ? "Pause playback (Space)" : "Play playback (Space)"}
@@ -908,17 +816,6 @@ export default function FullscreenShowcaseModal({
                 ) : (
                   <Play className="w-5 h-5 fill-current translate-x-0.5" aria-hidden="true" />
                 )}
-              </button>
-
-              <button
-                type="button"
-                disabled={tracks.length === 0 || isFocusLocked}
-                onClick={onSkip}
-                aria-label="Next track"
-                title={isFocusLocked ? "Track skipping locked during Focus Lock" : "Next track (→)"}
-                className="w-10 h-10 rounded-full flex items-center justify-center text-[#DFD8CE] hover:text-[#F6F2EC] hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-              >
-                <SkipForward className="w-5 h-5 fill-current" aria-hidden="true" />
               </button>
 
               <button

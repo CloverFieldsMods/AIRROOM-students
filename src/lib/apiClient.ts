@@ -277,7 +277,7 @@ export async function lookupPlaylistSmart(
     !getApiBaseUrl()
   ) {
     throw new Error(
-      "Spotify link scraping needs a hosted AIRROOM API URL. Paste song titles ('Artist - Title') or drop local audio files on device!",
+      "Spotify link scraping needs a hosted AIRROOM API URL. Paste song titles ('Artist - Title') instead.",
     );
   }
 
@@ -739,7 +739,7 @@ export async function lookupYoutubeMatchSmart(
   title: string,
   artist: string,
   options?: { excludeIds?: string[]; fallback?: boolean },
-): Promise<{ videoId?: string | null; candidates?: string[] } | null> {
+): Promise<{ videoId?: string | null; candidates?: string[]; durationSec?: number | null } | null> {
   if (!hasBackendApi()) return null;
   try {
     const res = await fetch(apiUrl("/api/youtube-match"), {
@@ -756,6 +756,7 @@ export async function lookupYoutubeMatchSmart(
       const data = (await res.json()) as {
         videoId?: string | null;
         candidates?: string[];
+        durationSec?: number | null;
       };
       if (data?.videoId) return data;
     }

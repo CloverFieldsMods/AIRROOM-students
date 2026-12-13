@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
   Check,
+  ChevronDown,
   Disc3,
   Library,
   ListMusic,
@@ -9,8 +10,8 @@ import {
   Radio,
   Search,
   ShoppingBag,
+  Shuffle,
   Sparkles,
-  Upload,
 } from "lucide-react";
 import { vinylSfx } from "../lib/sfx";
 import type { CollectedAlbum, Track } from "../types";
@@ -41,7 +42,6 @@ interface ChooseTracksViewProps {
   onLoadTracksInBooth: (tracks: Track[], label: string) => void;
   onLoadAlbumInBooth: (album: CollectedAlbum) => void;
   onEnterCurrentBooth: () => void;
-  onTriggerLocalFiles: () => void;
   onSelectStarterCrate: (crate: StarterCrateSummary) => void;
   onOpenPickMusic: () => void;
   onOpenShelf: () => void;
@@ -63,7 +63,6 @@ export default function ChooseTracksView({
   onLoadTracksInBooth,
   onLoadAlbumInBooth,
   onEnterCurrentBooth,
-  onTriggerLocalFiles,
   onSelectStarterCrate,
   onOpenPickMusic,
   onOpenShelf,
@@ -72,6 +71,9 @@ export default function ChooseTracksView({
   const [libraryFilter, setLibraryFilter] = useState("");
   const [selectedEntries, setSelectedEntries] = useState<
     Record<string, Track>
+  >({});
+  const [expandedAlbumIds, setExpandedAlbumIds] = useState<
+    Record<string, boolean>
   >({});
 
   const orderedAlbums = useMemo(
@@ -95,6 +97,26 @@ export default function ChooseTracksView({
     [selectedEntries],
   );
 
+  const allCollectionTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Track[] = [];
+    for (const album of orderedAlbums) {
+      for (const track of album.tracks) {
+        const key = `${track.title.trim().toLowerCase()}::${track.artist.trim().toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({
+          ...track,
+          album: track.album || album.title,
+          year: track.year || album.year,
+          genre: track.genre || album.genre,
+          art: track.art || album.art || null,
+        });
+      }
+    }
+    return list;
+  }, [orderedAlbums]);
+
   const makeEntryKey = (albumId: string, trackId: string) =>
     `${albumId}::${trackId}`;
 
@@ -115,7 +137,9 @@ export default function ChooseTracksView({
     vinylSfx.playSoftSwitch();
     const allSelected =
       album.tracks.length > 0 &&
-      album.tracks.every((t) => Boolean(selectedEntries[makeEntryKey(album.id, t.id)]));
+      album.tracks.every((t) =>
+        Boolean(selectedEntries[makeEntryKey(album.id, t.id)]),
+      );
     setSelectedEntries((prev) => {
       const next = { ...prev };
       for (const track of album.tracks) {
@@ -128,6 +152,17 @@ export default function ChooseTracksView({
       }
       return next;
     });
+  };
+
+  const handleQuickShuffleAll = () => {
+    if (allCollectionTracks.length === 0 || isFocusLocked) return;
+    const copy = [...allCollectionTracks];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    const slice = copy.slice(0, Math.min(12, copy.length));
+    onLoadTracksInBooth(slice, `Shelf Shuffle (${slice.length})`);
   };
 
   return (
@@ -144,13 +179,13 @@ export default function ChooseTracksView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[var(--ps-muted)]">
-            Study Booth · Track Selector
+            Study Booth · Soundtrack Picker
           </p>
           <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-            Choose Tracks
+            Choose Your Study Mix
           </h1>
           <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            Let the Aurora Orb curate a custom mix for your session, or pick tracks directly from your Record Shelf and local audio files.
+            Spin a full album from your Record Shelf in one tap, or let Aurora Orb mix songs straight from your collection.
           </p>
         </div>
 
@@ -160,7 +195,10 @@ export default function ChooseTracksView({
             onClick={onOpenShelf}
             className="md:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
           >
-            <Library className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+            <Library
+              className="w-3.5 h-3.5 text-[var(--ps-muted)]"
+              aria-hidden="true"
+            />
             <span>Shelf ({collectedAlbums.length})</span>
           </button>
 
@@ -169,7 +207,10 @@ export default function ChooseTracksView({
             onClick={onOpenStore}
             className="md:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
           >
-            <ShoppingBag className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+            <ShoppingBag
+              className="w-3.5 h-3.5 text-[var(--ps-muted)]"
+              aria-hidden="true"
+            />
             <span>Store</span>
           </button>
 
@@ -184,63 +225,70 @@ export default function ChooseTracksView({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs sm:text-sm font-semibold disabled:opacity-45 whitespace-nowrap shrink-0 shadow-sm transition-colors"
             >
               <Radio className="w-4 h-4" aria-hidden="true" />
-              <span>Enter Study Booth ({currentTracks.length})</span>
+              <span>Resume Study Booth ({currentTracks.length})</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Option 1: Aurora Orb */}
+      {/* Option 1: Aurora Orb Collection Mixer */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--ps-accent)]" aria-hidden="true" />
+            <Sparkles
+              className="w-4 h-4 text-[var(--ps-accent)]"
+              aria-hidden="true"
+            />
             <h2 className="font-display text-base font-semibold text-[var(--ps-ink)]">
-              Aurora Orb Option
+              Aurora Orb Collection Mixer
             </h2>
           </div>
           <span className="text-xs text-[var(--ps-muted)]">
-            Interactive AI study set curator
+            Only uses songs you own
           </span>
         </div>
 
         <CrateOrbAssistant
           stationName={stationName}
           prefersReducedMotion={prefersReducedMotion}
+          collectedAlbums={collectedAlbums}
           rundownSeeds={rundownSeeds}
-          defaultOpen
+          defaultOpen={false}
           allowAppend={!hasPickedStarterPlaylist}
           onApplyTracks={onApplyOrbTracks}
           onAppendToRundown={onAppendOrbLines}
+          onOpenStore={onOpenStore}
         />
       </div>
 
-      {/* Option 2: Pick Tracks from Owned Shelf, Local Audio, or Starter Crates */}
+      {/* Option 2: Direct Record Shelf Picker or Starter Crates */}
       <div className="liquid-glass-surface rounded-[28px] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
               {collectedAlbums.length > 0
-                ? "Pick from Your Record Shelf"
-                : "Other Track Options"}
+                ? "Your Record Shelf"
+                : "Starter Study Crates"}
             </h2>
             <p className="text-xs text-[var(--ps-muted)] mt-0.5">
               {collectedAlbums.length > 0
-                ? "Select individual tracks across your collected albums or spin a full release."
-                : "Upload your own audio files, pick a quick starter crate, or collect albums in the Record Store."}
+                ? "Click Play on any album to start right away, or expand an album to cherry-pick tracks."
+                : "Pick a quick starter crate below or collect albums in the Record Store."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={isBuildingPlaylist || isFocusLocked}
-              onClick={onTriggerLocalFiles}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Local Audio (MP3/WAV)</span>
-            </button>
+            {allCollectionTracks.length > 0 && (
+              <button
+                type="button"
+                disabled={isFocusLocked}
+                onClick={handleQuickShuffleAll}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 whitespace-nowrap"
+              >
+                <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Shuffle Shelf Mix</span>
+              </button>
+            )}
 
             {!hasPickedStarterPlaylist && (
               <button
@@ -250,7 +298,7 @@ export default function ChooseTracksView({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 whitespace-nowrap"
               >
                 <ListMusic className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Custom Tracklist Builder</span>
+                <span>Custom Tracklist</span>
               </button>
             )}
           </div>
@@ -259,23 +307,25 @@ export default function ChooseTracksView({
         {collectedAlbums.length > 0 ? (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-sm">
-                <Search
-                  className="w-3.5 h-3.5 text-[var(--ps-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={libraryFilter}
-                  onChange={(e) => setLibraryFilter(e.target.value)}
-                  placeholder="Filter owned albums or tracks…"
-                  aria-label="Filter owned albums or tracks"
-                  className="w-full rounded-full liquid-glass-subtle pl-9 pr-3.5 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                />
-              </div>
+              {orderedAlbums.length > 2 && (
+                <div className="relative flex-1 max-w-sm">
+                  <Search
+                    className="w-3.5 h-3.5 text-[var(--ps-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={libraryFilter}
+                    onChange={(e) => setLibraryFilter(e.target.value)}
+                    placeholder="Filter owned albums or tracks…"
+                    aria-label="Filter owned albums or tracks"
+                    className="w-full rounded-full liquid-glass-subtle pl-9 pr-3.5 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                  />
+                </div>
+              )}
 
               {selectedTrackList.length > 0 && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 ml-auto">
                   <button
                     type="button"
                     onClick={() => setSelectedEntries({})}
@@ -302,7 +352,10 @@ export default function ChooseTracksView({
                     }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 whitespace-nowrap shadow-sm transition-colors"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <Play
+                      className="w-3.5 h-3.5 fill-current"
+                      aria-hidden="true"
+                    />
                     <span>Spin Selected ({selectedTrackList.length})</span>
                   </button>
                 </div>
@@ -314,13 +367,19 @@ export default function ChooseTracksView({
                 No owned albums or tracks match &ldquo;{libraryFilter}&rdquo;.
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {filteredAlbums.map((album) => {
+                  const selectedInAlbumCount = album.tracks.filter((t) =>
+                    Boolean(selectedEntries[makeEntryKey(album.id, t.id)]),
+                  ).length;
                   const allSelected =
                     album.tracks.length > 0 &&
-                    album.tracks.every((t) =>
-                      Boolean(selectedEntries[makeEntryKey(album.id, t.id)]),
-                    );
+                    selectedInAlbumCount === album.tracks.length;
+                  const isExpanded =
+                    Boolean(expandedAlbumIds[album.id]) ||
+                    selectedInAlbumCount > 0 ||
+                    libraryFilter.trim().length > 0;
+
                   return (
                     <article
                       key={album.id}
@@ -328,7 +387,7 @@ export default function ChooseTracksView({
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-11 h-11 rounded-xl overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-xl overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
                             {album.art ? (
                               <img
                                 src={album.art}
@@ -356,59 +415,102 @@ export default function ChooseTracksView({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => toggleSelectAlbumTracks(album)}
-                            className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                            onClick={() => {
+                              vinylSfx.playSoftSwitch();
+                              setExpandedAlbumIds((prev) => ({
+                                ...prev,
+                                [album.id]: !isExpanded,
+                              }));
+                            }}
+                            aria-expanded={isExpanded}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap"
                           >
-                            {allSelected ? "Unselect" : "Select all"}
+                            <span>
+                              {selectedInAlbumCount > 0
+                                ? `${selectedInAlbumCount} picked`
+                                : "Tracks"}
+                            </span>
+                            <ChevronDown
+                              className={`w-3 h-3 transition-transform ${
+                                isExpanded ? "rotate-180" : ""
+                              }`}
+                              aria-hidden="true"
+                            />
                           </button>
+
                           <button
                             type="button"
                             disabled={isFocusLocked}
                             onClick={() => onLoadAlbumInBooth(album)}
-                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-45 whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-45 whitespace-nowrap"
                           >
-                            <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                            <span>Spin</span>
+                            <Play
+                              className="w-2.5 h-2.5 fill-current"
+                              aria-hidden="true"
+                            />
+                            <span>Play</span>
                           </button>
                         </div>
                       </div>
 
-                      <ul className="divide-y divide-[var(--ps-border)] max-h-40 overflow-y-auto studio-scroll pr-1">
-                        {album.tracks.map((track, idx) => {
-                          const checked = Boolean(
-                            selectedEntries[makeEntryKey(album.id, track.id)],
-                          );
-                          return (
-                            <li key={`${album.id}-${track.id}-${idx}`}>
-                              <button
-                                type="button"
-                                onClick={() => toggleTrackSelection(album.id, track)}
-                                className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs hover:opacity-85 transition-opacity"
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <span
-                                    className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                                      checked
-                                        ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
-                                        : "border-[var(--ps-border)] bg-transparent"
-                                    }`}
+                      {isExpanded && (
+                        <div className="pt-2 border-t border-[var(--ps-border)] space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-[var(--ps-muted)]">
+                              Select tracks for a custom mix
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectAlbumTracks(album)}
+                              className="font-semibold text-[var(--ps-ink)] hover:underline"
+                            >
+                              {allSelected ? "Unselect all" : "Select all"}
+                            </button>
+                          </div>
+
+                          <ul className="divide-y divide-[var(--ps-border)] max-h-44 overflow-y-auto studio-scroll pr-1">
+                            {album.tracks.map((track, idx) => {
+                              const checked = Boolean(
+                                selectedEntries[makeEntryKey(album.id, track.id)],
+                              );
+                              return (
+                                <li key={`${album.id}-${track.id}-${idx}`}>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleTrackSelection(album.id, track)
+                                    }
+                                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs hover:opacity-85 transition-opacity"
                                   >
-                                    {checked && (
-                                      <Check className="w-3 h-3" aria-hidden="true" />
-                                    )}
-                                  </span>
-                                  <span className="truncate font-medium text-[var(--ps-ink)]">
-                                    {track.title}
-                                  </span>
-                                </span>
-                                <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)] shrink-0">
-                                  {String(idx + 1).padStart(2, "0")}
-                                </span>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                          checked
+                                            ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                            : "border-[var(--ps-border)] bg-transparent"
+                                        }`}
+                                      >
+                                        {checked && (
+                                          <Check
+                                            className="w-3 h-3"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                      </span>
+                                      <span className="truncate font-medium text-[var(--ps-ink)]">
+                                        {track.title}
+                                      </span>
+                                    </span>
+                                    <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)] shrink-0">
+                                      {String(idx + 1).padStart(2, "0")}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
                     </article>
                   );
                 })}
@@ -430,7 +532,9 @@ export default function ChooseTracksView({
                   type="button"
                   disabled={isBuildingPlaylist || isFocusLocked}
                   onClick={() => onSelectStarterCrate(crate)}
-                  className={`text-left p-4 rounded-2xl ${bentoVariants[idx % bentoVariants.length]} hover:scale-[1.01] transition-transform flex flex-col justify-between gap-2 disabled:opacity-55`}
+                  className={`text-left p-4 rounded-2xl ${
+                    bentoVariants[idx % bentoVariants.length]
+                  } hover:scale-[1.01] transition-transform flex flex-col justify-between gap-2 disabled:opacity-55`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -453,7 +557,7 @@ export default function ChooseTracksView({
         ) : (
           <div className="rounded-2xl liquid-glass-subtle p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="text-xs text-[var(--ps-muted)]">
-              No albums collected on your Record Shelf yet — use the Aurora Orb above, load local audio files, or browse the Record Store.
+              No albums collected on your Record Shelf yet — browse the Record Store to add albums for your study sessions.
             </div>
             <button
               type="button"

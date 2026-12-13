@@ -265,8 +265,8 @@ export default function CoinShopView({
             }}
             className={
               activeCategory === "all"
-                ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
             }
           >
             All Upgrades
@@ -285,8 +285,8 @@ export default function CoinShopView({
                 }}
                 className={
                   active
-                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
                 }
               >
                 {cat.label}

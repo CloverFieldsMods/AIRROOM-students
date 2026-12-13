@@ -9,8 +9,6 @@ import {
   Pause,
   PictureInPicture2,
   Play,
-  RotateCcw,
-  SkipForward,
 } from "lucide-react";
 import type { AlbumPalette } from "../lib/albumPalette";
 import { isDeckUnlocked } from "../lib/studentShop";
@@ -77,8 +75,6 @@ interface PlayerDeckStageProps {
   progressPercent: number;
   prefersReducedMotion: boolean;
   onTogglePlayPause: () => void;
-  onSkip: () => void;
-  onJumpToTrack: (index: number) => void;
   onSeek: (event: React.ChangeEvent<HTMLInputElement>) => void;
   isDetached?: boolean;
   onToggleDetach?: () => void;
@@ -145,8 +141,6 @@ export default function PlayerDeckStage({
   progressPercent,
   prefersReducedMotion,
   onTogglePlayPause,
-  onSkip,
-  onJumpToTrack,
   onSeek,
   isDetached = false,
   onToggleDetach,
@@ -1592,24 +1586,14 @@ export default function PlayerDeckStage({
                       </div>
                     </div>
 
-                    {/* Milled Aluminum Transport Keys */}
-                    <div className="flex items-center justify-between gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onJumpToTrack(Math.max(0, currentIndex - 1))}
-                        disabled={isFocusLocked || currentIndex === 0}
-                        aria-label="Previous CD track"
-                        className="h-9 flex-1 rounded-xl border border-black/15 bg-gradient-to-b from-white to-[#DDE1EA] hover:brightness-102 active:translate-y-px disabled:opacity-40 text-[#1A1D24] flex items-center justify-center shadow-[0_2px_4px_rgba(15,18,28,0.14),inset_0_1px_0_rgba(255,255,255,0.9)] transition-all"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-
+                    {/* Milled Aluminum Transport Play/Pause Key */}
+                    <div className="flex items-center justify-center">
                       <button
                         type="button"
                         onClick={onTogglePlayPause}
                         disabled={phase === "loading-break"}
                         aria-label={isPlaying ? "Pause CD" : "Play CD"}
-                        className="h-9 flex-[1.4] rounded-xl border border-black/20 font-semibold text-xs flex items-center justify-center gap-1.5 shadow-[0_3px_8px_rgba(15,18,28,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] active:translate-y-px disabled:opacity-45 transition-all"
+                        className="h-9 w-full rounded-xl border border-black/20 font-semibold text-xs flex items-center justify-center gap-1.5 shadow-[0_3px_8px_rgba(15,18,28,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] active:translate-y-px disabled:opacity-45 transition-all"
                         style={{
                           backgroundColor: "var(--ps-accent)",
                           color: "var(--ps-accent-ink)",
@@ -1621,16 +1605,6 @@ export default function PlayerDeckStage({
                           <Play className="w-3.5 h-3.5 fill-current translate-x-0.5" aria-hidden="true" />
                         )}
                         <span>{isPlaying ? "Pause" : "Play"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isFocusLocked}
-                        onClick={onSkip}
-                        aria-label="Next CD track"
-                        className="h-9 flex-1 rounded-xl border border-black/15 bg-gradient-to-b from-white to-[#DDE1EA] hover:brightness-102 active:translate-y-px disabled:opacity-40 text-[#1A1D24] flex items-center justify-center shadow-[0_2px_4px_rgba(15,18,28,0.14),inset_0_1px_0_rgba(255,255,255,0.9)] transition-all"
-                      >
-                        <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>

@@ -524,7 +524,7 @@ export default function RecordStoreView({
             AIRROOM Record Store
           </h1>
           <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            1 free playlist (max 50 tracks) · Completed focus sessions earn 2 coins/min to collect permanent album editions for your Record Shelf.
+            Earn 2 study coins per focus minute in the Study Booth, then collect permanent albums, special vinyl pressings, and workspace upgrades.
           </p>
         </div>
 
@@ -593,8 +593,8 @@ export default function RecordStoreView({
             }}
             className={
               storeTab === "records"
-                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
             }
           >
             <Disc3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -610,8 +610,8 @@ export default function RecordStoreView({
             }}
             className={
               storeTab === "cosmetics"
-                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
             }
           >
             <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
@@ -627,8 +627,8 @@ export default function RecordStoreView({
             }}
             className={
               storeTab === "streaks"
-                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
             }
           >
             <Flame className="w-3.5 h-3.5" aria-hidden="true" />

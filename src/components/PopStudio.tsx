@@ -20,7 +20,6 @@ import {
   Globe2,
   GripVertical,
   Infinity as InfinityIcon,
-  Layers,
   Library,
   ListMusic,
   Lock,
@@ -35,16 +34,12 @@ import {
   Repeat,
   RotateCcw,
   Search,
-  Send,
   Share2,
   ShoppingBag,
   Shuffle,
-  SkipBack,
-  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Timer,
-  Upload,
   Users,
   Volume2,
   VolumeX,
@@ -155,7 +150,6 @@ import {
 import { fetchClockWeatherContext } from "../lib/clockWeather";
 import {
   computeCassetteSplit,
-  computeShowChapters,
   getCassetteSideForIndex,
 } from "../lib/cassetteHelper";
 import {
@@ -191,7 +185,6 @@ import showcaseVinylBoothImg from "../assets/images/showcase_vinyl_booth_1796914
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
 import ChooseTracksView from "./ChooseTracksView";
-import CrateFlipbook from "./CrateFlipbook";
 import CrateOrbAssistant from "./CrateOrbAssistant";
 import FullscreenShowcaseModal from "./FullscreenShowcaseModal";
 import HostSelectorModal from "./HostSelectorModal";
@@ -204,6 +197,11 @@ import RecordStoreView, { type RecordStoreTab } from "./RecordStoreView";
 import RetroEqualizerCanvas from "./RetroEqualizerCanvas";
 import SavedStationsModal from "./SavedStationsModal";
 import ShareRoomModal from "./ShareRoomModal";
+import PreBoothTimerModal from "./PreBoothTimerModal";
+import StudyRewardModal, {
+  AnimatedCoinNumber,
+  type StudyRewardPopupData,
+} from "./StudyRewardModal";
 import StudyTimerPanel from "./StudyTimerPanel";
 import StudioCustomizerModal from "./StudioCustomizerModal";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
@@ -231,7 +229,6 @@ import type {
   PlaylistResponse,
   PopStudioDesktopBridge,
   PressingVariant,
-  PublicRoomCheckIn,
   PublicRoomSummary,
   RecordedMixSegment,
   SavedStation,
@@ -242,7 +239,6 @@ import type {
   StudySessionRecord,
   StudyTimerPhase,
   Track,
-  TransitionBridgeContext,
   VinylPressingTier,
 } from "../types";
 
@@ -321,8 +317,8 @@ const STARTER_CRATES: Array<{
   },
 ];
 
-const SKIP_FADE_MS = 600;
 const COMMENTARY_PAUSE_MS = 2000;
+const GUEST_MODE_STORAGE_KEY = "airroom-guest-mode-v1";
 
 function easeCosine(t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
@@ -343,45 +339,6 @@ function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
-}
-
-function parseFilenameMetadata(filename: string): {
-  artist: string;
-  title: string;
-  line: string;
-} {
-  let withoutExt = filename.replace(/\.[^/.]+$/, "").replace(/_/g, " ").trim();
-  withoutExt = withoutExt.replace(/^(?:\[\d{1,3}\]|\d{1,3}[.)])\s+/, "").trim();
-
-  const dashMatch = withoutExt.match(/^(.+?)\s+[-–—|]\s+(.+)$/);
-  if (dashMatch) {
-    const artist = dashMatch[1].trim();
-    const title = dashMatch[2].trim();
-    return { artist, title, line: `${artist} - ${title}` };
-  }
-
-  const byMatch = withoutExt.match(/^(.+?)\s+by\s+(.+)$/i);
-  if (byMatch) {
-    const title = byMatch[1].trim();
-    const artist = byMatch[2].trim();
-    return { artist, title, line: `${title} by ${artist}` };
-  }
-
-  return {
-    artist: "Local Audio",
-    title: withoutExt || "Untitled Track",
-    line: withoutExt || "Untitled Track",
-  };
-}
-
-function normalizeMatchText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
-    .replace(/\b(feat|ft|remastered|remaster|radio edit|version)\b/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function getActiveTurnIndex(
@@ -597,6 +554,13 @@ export default function PopStudio() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(GUEST_MODE_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
     loadGuestStudentProfile(),
   );
@@ -646,6 +610,12 @@ export default function PopStudio() {
   const [studyMinutes, setStudyMinutes] = useState<number>(25);
   const [studyRemainingSec, setStudyRemainingSec] = useState<number>(25 * 60);
   const [lastEarnedCoins, setLastEarnedCoins] = useState<number>(0);
+  const [rewardPopupData, setRewardPopupData] =
+    useState<StudyRewardPopupData | null>(null);
+  const [isPreBoothTimerOpen, setIsPreBoothTimerOpen] = useState(false);
+  const [coinBoostPulse, setCoinBoostPulse] = useState(false);
+  const prevCoinsForPulseRef = useRef<number>(studentProfile.coins);
+  const pendingBoothAutoPlayRef = useRef<boolean>(false);
 
   const [songText, setSongText] = useState("");
   const [showName, setShowName] = useState("AIRROOM");
@@ -686,11 +656,11 @@ export default function PopStudio() {
   const [arrangeSearchQuery, setArrangeSearchQuery] = useState("");
   const [arrangeSearchResults, setArrangeSearchResults] = useState<Track[]>([]);
   const [isSearchingArrange, setIsSearchingArrange] = useState(false);
-  const [isRequestOpen, setIsRequestOpen] = useState(false);
   const [requestQuery, setRequestQuery] = useState("");
   const [requestNote, setRequestNote] = useState("");
   const [requestResults, setRequestResults] = useState<Track[]>([]);
   const [isSearchingRequests, setIsSearchingRequests] = useState(false);
+  const [lastRequestedLabel, setLastRequestedLabel] = useState<string | null>(null);
   const [discInfoByTrackId, setDiscInfoByTrackId] = useState<
     Record<string, DiscArtInfo>
   >({});
@@ -718,20 +688,11 @@ export default function PopStudio() {
     vibeTag?: string;
   } | null>(null);
   const [liveListenerCount, setLiveListenerCount] = useState(0);
-  const [liveCheckIns, setLiveCheckIns] = useState<PublicRoomCheckIn[]>([]);
-  const [checkInAlias, setCheckInAlias] = useState("");
-  const [checkInGoal, setCheckInGoal] = useState("");
   const [isPublicBoothOpen, setIsPublicBoothOpen] = useState(false);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [isLoadingPublicRooms, setIsLoadingPublicRooms] = useState(false);
   const [isShareRoomModalOpen, setIsShareRoomModalOpen] = useState(false);
   const [listenerAudioUnlocked, setListenerAudioUnlocked] = useState(false);
-  const [upNextView, setUpNextView] = useState<"list" | "crate">("crate");
-  const [bridgeAnchorTrackId, setBridgeAnchorTrackId] = useState<string | null>(
-    null,
-  );
-  const [armedBridge, setArmedBridge] =
-    useState<TransitionBridgeContext | null>(null);
   const [isRecordingMix] = useState(false);
   const [recordedSegments, setRecordedSegments] = useState<
     RecordedMixSegment[]
@@ -750,10 +711,9 @@ export default function PopStudio() {
     "input" | "arrange" | "choose" | "booth" | "shelf" | "shop"
   >("input");
   const [crateSourceTab, setCrateSourceTab] = useState<
-    "tracklist" | "local" | "curated"
+    "tracklist" | "curated"
   >("tracklist");
   const [quickSongInput, setQuickSongInput] = useState("");
-  const [isDraggingAudio, setIsDraggingAudio] = useState(false);
   const [crateNote, setCrateNote] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failedArtIds, setFailedArtIds] = useState<Record<string, boolean>>({});
@@ -788,8 +748,6 @@ export default function PopStudio() {
   const keepaliveAudioRef = useRef<HTMLAudioElement | null>(null);
   const keepaliveUrlRef = useRef<string | null>(null);
   const ytMonitorRef = useRef<YouTubePlayerHandle | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const matchFileInputRef = useRef<HTMLInputElement | null>(null);
   const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const tracksRef = useRef<Track[]>(tracks);
@@ -879,7 +837,6 @@ export default function PopStudio() {
   );
   const recentBreaksRef = useRef<string[]>([]);
   const objectUrlsRef = useRef<string[]>([]);
-  const armedBridgeRef = useRef<TransitionBridgeContext | null>(armedBridge);
   const callInQueueRef = useRef<CallInNote[]>(callInQueue);
   const callInStageRef = useRef<"idle" | "caller-audio" | "host-reply">("idle");
   const pendingCallInBreakRef = useRef<{
@@ -915,7 +872,12 @@ export default function PopStudio() {
   const isFocusLocked =
     studyTimerPhase === "running" || studyTimerPhase === "paused";
   const isFocusLockedRef = useRef<boolean>(isFocusLocked);
+  const studioViewRef = useRef(studioView);
+  studioViewRef.current = studioView;
+  const studyTimerPhaseRef = useRef(studyTimerPhase);
+  studyTimerPhaseRef.current = studyTimerPhase;
   const authUserRef = useRef<User | null>(authUser);
+  const guestModeRef = useRef<boolean>(guestMode);
   const hasPickedStarterPlaylist = Boolean(
     studentProfile.hasPickedStarterPlaylist,
   );
@@ -947,13 +909,13 @@ export default function PopStudio() {
   loopEnabledRef.current = loopEnabled;
   isMutedRef.current = isMuted;
   isRecordingMixRef.current = isRecordingMix;
-  armedBridgeRef.current = armedBridge;
   callInQueueRef.current = callInQueue;
   selectedPressingsRef.current = selectedPressings;
   jCardLinerNoteRef.current = jCardLinerNote;
   unlockedItemsRef.current = unlockedItems;
   isFocusLockedRef.current = isFocusLocked;
   authUserRef.current = authUser;
+  guestModeRef.current = guestMode;
   hasPickedStarterPlaylistRef.current = hasPickedStarterPlaylist;
   savedStationsRef.current = savedStations;
 
@@ -1042,6 +1004,39 @@ export default function PopStudio() {
       }
     }
   }, []);
+
+  const stopAllBoothPlayback = useCallback(() => {
+    intendedPlayingRef.current = false;
+    clearPlaybackRecoveryTimers();
+    cancelSkipFade();
+    cancelCommentaryPause();
+    cancelPrefetchTimer();
+    cancelBrowserSpeech();
+    ytMonitorRef.current?.stop();
+    activeTrackEngineRef.current = "audio";
+    setActiveTrackEngine("audio");
+    activeYoutubeIdRef.current = null;
+    setActiveYoutubeId(null);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute("src");
+      audioRef.current.load();
+    }
+    setPhase("idle");
+    phaseRef.current = "idle";
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    setCurrentTime(0);
+    setDuration(0);
+    setFadeStage(null);
+    setSpeechTurnIndex(null);
+  }, [
+    cancelBrowserSpeech,
+    cancelCommentaryPause,
+    cancelPrefetchTimer,
+    cancelSkipFade,
+    clearPlaybackRecoveryTimers,
+  ]);
 
   const revokeAllObjectUrls = useCallback(() => {
     pinActivePlaybackUrl(null);
@@ -1224,7 +1219,73 @@ export default function PopStudio() {
       setAuthUser(user);
       setAuthReady(true);
 
+      if (user) {
+        guestModeRef.current = false;
+        setGuestMode(false);
+        try {
+          window.localStorage.removeItem(GUEST_MODE_STORAGE_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
       if (!user) {
+        if (guestModeRef.current) {
+          const guestProfile = loadGuestStudentProfile();
+          const guestSessions = loadGuestStudySessions();
+          const guestAlbums = loadGuestCollectedAlbums();
+          const guestStations = loadSavedStations().slice(
+            0,
+            FREE_CUSTOM_PLAYLIST_LIMIT,
+          );
+          const cleanGuestSettings = sanitizeSettingsForEntitlements(
+            guestProfile.settings,
+            guestProfile.unlockedItems,
+          );
+          setStudentProfile(guestProfile);
+          setStudySessions(guestSessions);
+          setCollectedAlbums(guestAlbums);
+          setSavedStations(guestStations);
+          setStudioSettings(cleanGuestSettings);
+          studioSettingsRef.current = cleanGuestSettings;
+          saveStudioSettings(cleanGuestSettings);
+          setIsLoadingCollectedAlbums(false);
+
+          if (guestProfile.hasPickedStarterPlaylist && tracksRef.current.length === 0) {
+            const starterStation = guestStations[0];
+            const fallbackAlbum =
+              guestAlbums.find((a) => a.isPinned) ?? guestAlbums[0];
+            if (starterStation && starterStation.tracks.length > 0) {
+              originalTracksRef.current = starterStation.tracks;
+              setTracks(starterStation.tracks);
+              tracksRef.current = starterStation.tracks;
+              setShowName(starterStation.showName);
+              setHosts(starterStation.hosts);
+              hostsRef.current = starterStation.hosts;
+              setCurrentIndex(0);
+              indexRef.current = 0;
+              setPhase("idle");
+              phaseRef.current = "idle";
+              setStudioView("booth");
+            } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
+              const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
+              originalTracksRef.current = albumTracks;
+              setTracks(albumTracks);
+              tracksRef.current = albumTracks;
+              setShowName(fallbackAlbum.title.slice(0, 64));
+              setCrateNote(
+                `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
+              );
+              setCurrentIndex(0);
+              indexRef.current = 0;
+              setPhase("idle");
+              phaseRef.current = "idle";
+              setStudioView("booth");
+            }
+          }
+          return;
+        }
+
         const cleanDefault = sanitizeSettingsForEntitlements(
           DEFAULT_STUDIO_SETTINGS,
           [],
@@ -1280,12 +1341,28 @@ export default function PopStudio() {
         try {
           const initial = await ensureCloudStudentProfile(user);
           if (myToken !== activeSessionToken) return;
+          let cloudReadWarning: string | null = null;
           const [sessions, cloudStations, cloudAlbums] = await Promise.all([
-            fetchCloudStudySessions(user.uid).catch(() => []),
-            fetchCloudSavedStations(user.uid).catch(() => []),
-            fetchCloudCollectedAlbums(user.uid).catch(() => []),
+            fetchCloudStudySessions(user.uid).catch((err) => {
+              cloudReadWarning =
+                err instanceof Error ? err.message : "Could not load cloud study data.";
+              return [];
+            }),
+            fetchCloudSavedStations(user.uid).catch((err) => {
+              cloudReadWarning =
+                err instanceof Error ? err.message : "Could not load cloud stations.";
+              return [];
+            }),
+            fetchCloudCollectedAlbums(user.uid).catch((err) => {
+              cloudReadWarning =
+                err instanceof Error ? err.message : "Could not load cloud albums.";
+              return [];
+            }),
           ]);
           if (myToken !== activeSessionToken) return;
+          if (cloudReadWarning) {
+            setShopError(cloudReadWarning);
+          }
 
           const inferredPicked =
             initial.hasPickedStarterPlaylist ||
@@ -1409,12 +1486,25 @@ export default function PopStudio() {
     };
   }, []);
 
+  // Animate header coin pill when balance increases
+  useEffect(() => {
+    const prev = prevCoinsForPulseRef.current;
+    prevCoinsForPulseRef.current = studentProfile.coins;
+    if (studentProfile.coins > prev) {
+      setCoinBoostPulse(true);
+      const timer = window.setTimeout(() => setCoinBoostPulse(false), 1200);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [studentProfile.coins]);
+
   // Ensure Pick Music & Arrange remain closed permanently after starter playlist lock
   useEffect(() => {
     if (
-      authUser &&
+      (authUser || guestMode) &&
       !isLoadingCollectedAlbums &&
       hasPickedStarterPlaylist &&
+      !isPreBoothTimerOpen &&
       (studioView === "input" || studioView === "arrange")
     ) {
       setStudioView(
@@ -1427,9 +1517,11 @@ export default function PopStudio() {
     }
   }, [
     authUser,
+    guestMode,
     collectedAlbums.length,
     hasPickedStarterPlaylist,
     isLoadingCollectedAlbums,
+    isPreBoothTimerOpen,
     studioView,
     tracks.length,
   ]);
@@ -1442,6 +1534,8 @@ export default function PopStudio() {
       studyEndAtMsRef.current = null;
       const completedMinutes = clampStudyMinutes(studyMinutes);
       const earned = calculateStudyCoins(completedMinutes);
+      const previousBalance = studentProfileRef.current.coins;
+      const newBalance = Math.min(1000000, previousBalance + earned);
       setStudyRemainingSec(0);
       setLastEarnedCoins(earned);
       setStudyTimerPhase("completed");
@@ -1458,6 +1552,15 @@ export default function PopStudio() {
       const prevUnclaimed = getUnclaimedMilestoneCount(seedStreak);
       const nextLocalStreak = advanceStreakForStudyCompletion(seedStreak);
       const nextUnclaimed = getUnclaimedMilestoneCount(nextLocalStreak);
+
+      setRewardPopupData({
+        earnedCoins: earned,
+        previousBalance,
+        newBalance,
+        durationMinutes: completedMinutes,
+        streakDays: nextLocalStreak.currentStreak,
+        hasNewMilestone: nextUnclaimed > prevUnclaimed,
+      });
 
       if (activeUser) {
         void recordCloudStudyCompletion(
@@ -1483,7 +1586,7 @@ export default function PopStudio() {
         setStudentProfile((prev) => {
           const updated: StudentProfile = {
             ...prev,
-            coins: prev.coins + earned,
+            coins: Math.min(1000000, prev.coins + earned),
             totalStudyMinutes: prev.totalStudyMinutes + completedMinutes,
             completedSessions: prev.completedSessions + 1,
             streakState: nextLocalStreak,
@@ -2017,7 +2120,12 @@ export default function PopStudio() {
             setTracks((prev) => {
               const updated = prev.map((t) =>
                 t.id === track.id
-                  ? { ...t, youtubeId: videoId, youtubeCandidates: candidates }
+                  ? {
+                      ...t,
+                      youtubeId: videoId,
+                      youtubeCandidates: candidates,
+                      durationSec: data.durationSec ?? t.durationSec ?? null,
+                    }
                   : t,
               );
               tracksRef.current = updated;
@@ -2025,7 +2133,12 @@ export default function PopStudio() {
             });
             originalTracksRef.current = originalTracksRef.current.map((t) =>
               t.id === track.id
-                ? { ...t, youtubeId: videoId, youtubeCandidates: candidates }
+                ? {
+                    ...t,
+                    youtubeId: videoId,
+                    youtubeCandidates: candidates,
+                    durationSec: data.durationSec ?? t.durationSec ?? null,
+                  }
                 : t,
             );
           }
@@ -2092,19 +2205,6 @@ export default function PopStudio() {
       const activeHosts = hostsRef.current;
       const activeSettings = studioSettingsRef.current;
       const hostSig = getHostSignature(activeHosts, activeSettings);
-      const activeBridge = armedBridgeRef.current;
-      const matchedBridge =
-        kind === "break" &&
-        activeBridge &&
-        prevTrack &&
-        nextTrack &&
-        activeBridge.fromTrackId === prevTrack.id &&
-        activeBridge.toTrackId === nextTrack.id
-          ? activeBridge
-          : null;
-      const bridgeSig = matchedBridge
-        ? `${matchedBridge.mode}:${matchedBridge.fromTrackId}->${matchedBridge.toTrackId}`
-        : "";
       const hasCallIn = Boolean(options?.callInNote);
       const skipCache = hasCallIn;
       const activeSessionRoom = liveRoomSessionRef.current;
@@ -2119,7 +2219,7 @@ export default function PopStudio() {
       const audienceSig = isInLiveBooth
         ? `${effectiveIsPublicBooth ? "pub" : "live"}:${effectiveListenerCount ?? 1}`
         : "";
-      const cacheKey = `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${deepDive ? "deep" : "std"}`;
+      const cacheKey = `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${deepDive ? "deep" : "std"}`;
       if (!skipCache) {
         const existing = breakCacheRef.current.get(cacheKey);
         if (existing) {
@@ -2163,7 +2263,6 @@ export default function PopStudio() {
             stationTagline: activeSettings.stationTagline,
             nonce: `${broadcastSessionSeedRef.current}-r-${breakRoundNonceRef.current}`,
             broadcastSeed: broadcastSessionSeedRef.current,
-            bridgeContext: matchedBridge,
             callInNote: options?.callInNote
               ? {
                   callerName: options.callInNote.callerName,
@@ -2343,31 +2442,22 @@ export default function PopStudio() {
       const nextTrack = list[nextIdx];
       if (!nextTrack) return;
 
-      const activeBridge = armedBridgeRef.current;
-      const matchedBridge =
-        activeBridge &&
-        prevTrack &&
-        activeBridge.fromTrackId === prevTrack.id &&
-        activeBridge.toTrackId === nextTrack.id
-          ? activeBridge
-          : null;
-
-      if (!shouldPlayBanter(nextIdx, modeRef.current, list) && !matchedBridge) {
+      if (!shouldPlayBanter(nextIdx, modeRef.current, list)) {
         return;
       }
 
-      const upcomingKind: BreakKind =
-        !matchedBridge && shouldUseStationId(nextIdx, modeRef.current, list)
-          ? "station-id"
-          : "break";
+      const upcomingKind: BreakKind = shouldUseStationId(
+        nextIdx,
+        modeRef.current,
+        list,
+      )
+        ? "station-id"
+        : "break";
       const deepDive =
         upcomingKind === "station-id"
           ? false
           : shouldUseDeepDive(nextIdx, modeRef.current, list);
-      const bridgeSig = matchedBridge
-        ? `${matchedBridge.mode}:${matchedBridge.fromTrackId}->${matchedBridge.toTrackId}`
-        : "";
-      const cacheKey = `${hostSig}|${upcomingKind}:${showNameRef.current}:${prevTrack?.id ?? "start"}->${nextTrack.id}:${nextTrack.requestNote ?? ""}:${bridgeSig}:${deepDive ? "deep" : "std"}`;
+      const cacheKey = `${hostSig}|${upcomingKind}:${showNameRef.current}:${prevTrack?.id ?? "start"}->${nextTrack.id}:${nextTrack.requestNote ?? ""}::${deepDive ? "deep" : "std"}`;
       if (breakCacheRef.current.has(cacheKey)) {
         return;
       }
@@ -2612,23 +2702,19 @@ export default function PopStudio() {
       ].slice(-8);
       setNotice(null);
 
+      const useFullSongs =
+        studioSettingsRef.current.youtubeFullSongs || tunedRoomIdRef.current !== null;
       let resolvedYoutubeId =
-        !track.isLocalFile && studioSettingsRef.current.youtubeFullSongs
-          ? track.youtubeId ?? null
-          : null;
+        !track.isLocalFile && useFullSongs ? track.youtubeId ?? null : null;
 
-      if (
-        !track.isLocalFile &&
-        studioSettingsRef.current.youtubeFullSongs &&
-        !resolvedYoutubeId
-      ) {
+      if (!track.isLocalFile && useFullSongs && !resolvedYoutubeId) {
         resolvedYoutubeId = await resolveYoutubeForTrack(track);
         if (sessionIdRef.current !== activeSession) return;
       }
 
       if (
         !track.isLocalFile &&
-        studioSettingsRef.current.youtubeFullSongs &&
+        useFullSongs &&
         resolvedYoutubeId &&
         ytMonitorRef.current
       ) {
@@ -2647,7 +2733,11 @@ export default function PopStudio() {
         setPhase("playing-track");
         phaseRef.current = "playing-track";
         setCurrentTime(0);
-        setDuration(0);
+        setDuration(
+          typeof track.durationSec === "number" && track.durationSec > 0
+            ? track.durationSec
+            : 0,
+        );
 
         const cachedLoudness = getCachedTrackAudio(track);
         const initialYtTrim = computeYoutubeVolumeTrim(
@@ -3092,7 +3182,7 @@ export default function PopStudio() {
         isPlayingRef.current = false;
         setFadeStage(null);
         setNotice(
-          "None of the listed songs had a playable audio preview. Try adjusting the titles or upload local audio files.",
+          "None of the listed songs had a playable audio preview. Try adjusting the titles.",
         );
         return;
       }
@@ -3109,14 +3199,6 @@ export default function PopStudio() {
       setShowCompleted(false);
 
       const isShowOpening = prevTrack === null;
-      const activeBridge = armedBridgeRef.current;
-      const isArmedBridgeHere = Boolean(
-        !isShowOpening &&
-          activeBridge &&
-          prevTrack &&
-          activeBridge.fromTrackId === prevTrack.id &&
-          activeBridge.toTrackId === nextTrack.id,
-      );
 
       const matchedCallIn = !isShowOpening
         ? callInQueueRef.current.find(
@@ -3129,7 +3211,6 @@ export default function PopStudio() {
       const isStationIdHere =
         allowBanter &&
         !isShowOpening &&
-        !isArmedBridgeHere &&
         !matchedCallIn &&
         shouldUseStationId(playableIndex, modeRef.current, list);
       const desiredKind: BreakKind = isShowOpening
@@ -3139,9 +3220,7 @@ export default function PopStudio() {
           : "break";
 
       if (
-        (allowBanter &&
-          (shouldPlayBanter(playableIndex, modeRef.current, list) ||
-            isArmedBridgeHere)) ||
+        (allowBanter && shouldPlayBanter(playableIndex, modeRef.current, list)) ||
         Boolean(matchedCallIn)
       ) {
         ytMonitorRef.current?.stop();
@@ -3218,14 +3297,12 @@ export default function PopStudio() {
               label: "Show Opening Sweep",
             });
           }
-        } else if (isArmedBridgeHere || Boolean(matchedCallIn) || isHypeMilestone) {
+        } else if (Boolean(matchedCallIn) || isHypeMilestone) {
           const firedAirhorn = triggerBroadcastSfx("airhorn", {
             duck: false,
             label: matchedCallIn
               ? "Call-In Shoutout Airhorn"
-              : isArmedBridgeHere
-                ? "Transition Bridge Airhorn"
-                : "Broadcast Milestone Airhorn",
+              : "Broadcast Milestone Airhorn",
           });
           if (!firedAirhorn && useChimeSfx) {
             appendRecordedSegment({
@@ -3289,10 +3366,6 @@ export default function PopStudio() {
 
           setTurns(breakData.turns);
           turnsRef.current = breakData.turns;
-          if (isArmedBridgeHere) {
-            armedBridgeRef.current = null;
-            setArmedBridge(null);
-          }
           const resolvedKind = breakData.kind ?? desiredKind;
           setBreakKind(resolvedKind);
           breakKindRef.current = resolvedKind;
@@ -4194,406 +4267,6 @@ export default function PopStudio() {
     startPlaybackAt,
   ]);
 
-  const advanceToNextFromSkip = useCallback(() => {
-    const prevTrack = tracksRef.current[indexRef.current] ?? null;
-    void advanceAfterTrack(prevTrack, true);
-  }, [advanceAfterTrack]);
-
-  const handleSkip = useCallback(() => {
-    if (tracksRef.current.length === 0) return;
-    if (tunedRoomIdRef.current) {
-      setNotice("Synced with the live booth host — leave booth to control queue.");
-      return;
-    }
-    if (isFocusLockedRef.current) {
-      setNotice("Skipping is locked while your study timer is running.");
-      return;
-    }
-    intendedPlayingRef.current = true;
-    clearPlaybackRecoveryTimers();
-    if (sfxEnabledRef.current && studioSettingsRef.current.sfxNeedleEnabled) {
-      vinylSfx.playTonearmLift();
-    }
-
-    if (
-      phaseRef.current === "loading-break" ||
-      phaseRef.current === "playing-break"
-    ) {
-      callInStageRef.current = "idle";
-      pendingCallInBreakRef.current = null;
-      setActiveCallIn(null);
-      finalizeActiveRecordedSegment(false);
-      sessionIdRef.current += 1;
-      cancelCommentaryPause();
-      cancelBrowserSpeech();
-      if (breakKindRef.current === "outro") {
-        void completeBroadcastCleanly(sessionIdRef.current, false);
-        return;
-      }
-      void playTrackAudio(indexRef.current);
-      return;
-    }
-
-    if (phaseRef.current === "playing-track") {
-      triggerBroadcastSfx("scratch", { label: "Vinyl Baby Scratch · Skip" });
-    }
-
-    finalizeActiveRecordedSegment(
-      sfxEnabledRef.current && studioSettingsRef.current.sfxNeedleEnabled,
-    );
-
-    // If user clicks skip again mid-fade or tab is hidden, advance right away
-    const isTabHidden =
-      typeof document !== "undefined" && Boolean(document.hidden);
-    if (isSkippingFadeRef.current || isTabHidden) {
-      cancelSkipFade();
-      ytMonitorRef.current?.stop();
-      advanceToNextFromSkip();
-      return;
-    }
-
-    if (
-      fadeEnabledRef.current &&
-      activeTrackEngineRef.current === "youtube" &&
-      phaseRef.current === "playing-track" &&
-      isPlayingRef.current &&
-      ytLiveVolumeRef.current > 0.05
-    ) {
-      isSkippingFadeRef.current = true;
-      setFadeStage("out");
-      const startVol = ytLiveVolumeRef.current;
-      const startTime = performance.now();
-
-      skipRafRef.current = window.setInterval(() => {
-        if (!isSkippingFadeRef.current || !ytMonitorRef.current) {
-          cancelSkipFade();
-          return;
-        }
-        const progress = Math.min(
-          1,
-          (performance.now() - startTime) / SKIP_FADE_MS,
-        );
-        const nextVol = Math.max(0, startVol * (1 - easeCosine(progress)));
-        if (
-          Math.abs(nextVol - ytLiveVolumeRef.current) >= 0.015 ||
-          nextVol === 0
-        ) {
-          ytMonitorRef.current.setVolume(nextVol);
-          ytLiveVolumeRef.current = nextVol;
-          setYtLiveVolume(nextVol);
-        }
-        if (progress >= 1) {
-          cancelSkipFade();
-          ytMonitorRef.current.stop();
-          advanceToNextFromSkip();
-        }
-      }, 45);
-      return;
-    }
-
-    const audio = audioRef.current;
-    if (
-      fadeEnabledRef.current &&
-      activeTrackEngineRef.current === "audio" &&
-      audio &&
-      phaseRef.current === "playing-track" &&
-      isPlayingRef.current &&
-      audio.volume > 0.05
-    ) {
-      isSkippingFadeRef.current = true;
-      setFadeStage("out");
-      const startVol = audio.volume;
-      const startTime = performance.now();
-
-      skipRafRef.current = window.setInterval(() => {
-        if (!isSkippingFadeRef.current || !audioRef.current) {
-          cancelSkipFade();
-          return;
-        }
-        const progress = Math.min(
-          1,
-          (performance.now() - startTime) / SKIP_FADE_MS,
-        );
-        audioRef.current.volume = Math.max(
-          0,
-          startVol * (1 - easeCosine(progress)),
-        );
-        if (progress >= 1) {
-          cancelSkipFade();
-          advanceToNextFromSkip();
-        }
-      }, 45);
-      return;
-    }
-
-    ytMonitorRef.current?.stop();
-    advanceToNextFromSkip();
-  }, [
-    advanceToNextFromSkip,
-    cancelBrowserSpeech,
-    cancelCommentaryPause,
-    cancelSkipFade,
-    clearPlaybackRecoveryTimers,
-    completeBroadcastCleanly,
-    finalizeActiveRecordedSegment,
-    playTrackAudio,
-    triggerBroadcastSfx,
-  ]);
-
-  const handleJumpToTrack = useCallback(
-    (targetIndex: number) => {
-      if (tunedRoomIdRef.current) {
-        setNotice("Synced with the live booth host — leave booth to jump tracks.");
-        return;
-      }
-      if (isFocusLockedRef.current) {
-        setNotice("Queue jumps are locked while your study timer is running.");
-        return;
-      }
-      const targetTrack = tracksRef.current[targetIndex];
-      if (!targetTrack) return;
-      const currentArmed = armedBridgeRef.current;
-      if (
-        currentArmed &&
-        targetTrack.id !== currentArmed.fromTrackId &&
-        targetTrack.id !== currentArmed.toTrackId
-      ) {
-        armedBridgeRef.current = null;
-        setArmedBridge(null);
-      }
-      setBridgeAnchorTrackId(null);
-      if (
-        phaseRef.current === "playing-track" ||
-        phaseRef.current === "playing-break"
-      ) {
-        triggerBroadcastSfx("scratch", { label: "Vinyl Baby Scratch · Cue Jump" });
-      }
-      finalizeActiveRecordedSegment(sfxEnabledRef.current);
-      const prevTrack = tracksRef.current[indexRef.current] ?? null;
-      if (targetIndex <= indexRef.current) {
-        breakCacheRef.current.clear();
-        breakRoundNonceRef.current += 1;
-      }
-      callInStageRef.current = "idle";
-      pendingCallInBreakRef.current = null;
-      setActiveCallIn(null);
-      sessionIdRef.current += 1;
-      cancelCommentaryPause();
-      cancelBrowserSpeech();
-      void startPlaybackAt(targetIndex, true, prevTrack);
-    },
-    [
-      cancelBrowserSpeech,
-      cancelCommentaryPause,
-      finalizeActiveRecordedSegment,
-      startPlaybackAt,
-      triggerBroadcastSfx,
-    ],
-  );
-
-  const handleBridgeWithNowPlaying = useCallback(
-    (targetIndex: number) => {
-      if (isFocusLockedRef.current) return;
-      const list = [...tracksRef.current];
-      const currIdx = indexRef.current;
-      const fromTrack = list[currIdx];
-      const targetTrack = list[targetIndex];
-      if (!fromTrack || !targetTrack || targetIndex <= currIdx) return;
-
-      const [removed] = list.splice(targetIndex, 1);
-      const insertAt = currIdx + 1;
-      if (targetIndex !== insertAt) {
-        list.splice(insertAt, 0, removed);
-        tracksRef.current = list;
-        setTracks(list);
-      }
-
-      const bridge: TransitionBridgeContext = {
-        mode: "now-playing",
-        fromTrackId: fromTrack.id,
-        toTrackId: targetTrack.id,
-        fromTitle: fromTrack.title,
-        fromArtist: fromTrack.artist,
-        toTitle: targetTrack.title,
-        toArtist: targetTrack.artist,
-      };
-      armedBridgeRef.current = bridge;
-      setArmedBridge(bridge);
-      setBridgeAnchorTrackId(null);
-      breakRoundNonceRef.current += 1;
-
-      if (phaseRef.current === "playing-track") {
-        schedulePrefetchUpcomingBreak(currIdx, sessionIdRef.current);
-      }
-      setNotice(
-        `Transition armed: "${fromTrack.title}" → "${targetTrack.title}".`,
-      );
-    },
-    [schedulePrefetchUpcomingBreak],
-  );
-
-  const handleSelectSleeveForPair = useCallback(
-    (selectedTrack: Track, selectedIdx: number) => {
-      if (isFocusLockedRef.current) return;
-      if (!bridgeAnchorTrackId) {
-        setBridgeAnchorTrackId(selectedTrack.id);
-        setNotice(
-          `Pick a 2nd sleeve to bridge right after "${selectedTrack.title}".`,
-        );
-        return;
-      }
-
-      if (bridgeAnchorTrackId === selectedTrack.id) {
-        setBridgeAnchorTrackId(null);
-        setNotice(null);
-        return;
-      }
-
-      const list = tracksRef.current;
-      const anchorTrack = list.find((t) => t.id === bridgeAnchorTrackId);
-      const targetTrack = list[selectedIdx];
-      if (!anchorTrack || !targetTrack || anchorTrack.id === targetTrack.id) {
-        setBridgeAnchorTrackId(null);
-        return;
-      }
-
-      const currentTrackAtCurr = list[indexRef.current] ?? null;
-      const remaining = list.filter(
-        (t) => t.id !== anchorTrack.id && t.id !== targetTrack.id,
-      );
-      const currPos = currentTrackAtCurr
-        ? remaining.findIndex((t) => t.id === currentTrackAtCurr.id)
-        : -1;
-      const insertAt =
-        currPos >= 0
-          ? currPos + 1
-          : Math.min(remaining.length, Math.max(0, indexRef.current + 1));
-      const nextList = [...remaining];
-      nextList.splice(insertAt, 0, anchorTrack, targetTrack);
-      tracksRef.current = nextList;
-      setTracks(nextList);
-
-      const resolvedCurrIdx = currPos >= 0 ? currPos : indexRef.current;
-      if (currPos >= 0 && currPos !== indexRef.current) {
-        indexRef.current = currPos;
-        setCurrentIndex(currPos);
-      }
-
-      const bridge: TransitionBridgeContext = {
-        mode: "paired",
-        fromTrackId: anchorTrack.id,
-        toTrackId: targetTrack.id,
-        fromTitle: anchorTrack.title,
-        fromArtist: anchorTrack.artist,
-        toTitle: targetTrack.title,
-        toArtist: targetTrack.artist,
-      };
-      armedBridgeRef.current = bridge;
-      setArmedBridge(bridge);
-      setBridgeAnchorTrackId(null);
-      breakRoundNonceRef.current += 1;
-
-      if (phaseRef.current === "playing-track") {
-        schedulePrefetchUpcomingBreak(resolvedCurrIdx, sessionIdRef.current);
-      }
-      setNotice(
-        `Paired bridge armed: "${anchorTrack.title}" → "${targetTrack.title}".`,
-      );
-    },
-    [bridgeAnchorTrackId, schedulePrefetchUpcomingBreak],
-  );
-
-  const handleCancelBridgePairing = useCallback(() => {
-    setBridgeAnchorTrackId(null);
-    setNotice(null);
-  }, []);
-
-  const handleClearArmedBridge = useCallback(() => {
-    armedBridgeRef.current = null;
-    setArmedBridge(null);
-    setBridgeAnchorTrackId(null);
-    if (phaseRef.current === "playing-track") {
-      schedulePrefetchUpcomingBreak(indexRef.current, sessionIdRef.current);
-    }
-    setNotice(null);
-  }, [schedulePrefetchUpcomingBreak]);
-
-  const handlePlayArmedBridgeNow = useCallback(() => {
-    if (isFocusLockedRef.current) return;
-    const active = armedBridgeRef.current;
-    if (!active) return;
-    const list = tracksRef.current;
-    const currTrack = list[indexRef.current] ?? null;
-
-    if (currTrack && currTrack.id === active.fromTrackId) {
-      const toIdx = list.findIndex((t) => t.id === active.toTrackId);
-      if (toIdx !== -1) {
-        triggerBroadcastSfx("airhorn", { label: "Bridge Armed Airhorn" });
-        finalizeActiveRecordedSegment(sfxEnabledRef.current);
-        sessionIdRef.current += 1;
-        cancelCommentaryPause();
-        cancelBrowserSpeech();
-        void startPlaybackAt(toIdx, true, currTrack);
-      }
-      return;
-    }
-
-    const fromIdx = list.findIndex((t) => t.id === active.fromTrackId);
-    if (fromIdx !== -1) {
-      handleJumpToTrack(fromIdx);
-    }
-  }, [
-    cancelBrowserSpeech,
-    cancelCommentaryPause,
-    finalizeActiveRecordedSegment,
-    handleJumpToTrack,
-    startPlaybackAt,
-    triggerBroadcastSfx,
-  ]);
-
-  const handlePreviousTrack = useCallback(() => {
-    if (tunedRoomIdRef.current) {
-      setNotice("Synced with the live booth host — leave booth to change tracks.");
-      return;
-    }
-    if (isFocusLockedRef.current) {
-      setNotice("Track skipping is locked while your study timer is running.");
-      return;
-    }
-    if (
-      phaseRef.current === "playing-track" &&
-      activeTrackEngineRef.current === "youtube"
-    ) {
-      const ytTime = ytMonitorRef.current?.getCurrentTime() ?? 0;
-      if (ytTime > 3) {
-        ytMonitorRef.current?.seekTo(0);
-        setCurrentTime(0);
-        return;
-      }
-      const target = Math.max(0, indexRef.current - 1);
-      if (target !== indexRef.current) {
-        handleJumpToTrack(target);
-      } else {
-        ytMonitorRef.current?.seekTo(0);
-        setCurrentTime(0);
-      }
-      return;
-    }
-
-    const audio = audioRef.current;
-    if (phaseRef.current === "playing-track" && audio && audio.currentTime > 3) {
-      audio.currentTime = 0;
-      setCurrentTime(0);
-      return;
-    }
-    const target = Math.max(0, indexRef.current - 1);
-    if (target !== indexRef.current) {
-      handleJumpToTrack(target);
-    } else if (audio) {
-      audio.currentTime = 0;
-      setCurrentTime(0);
-    }
-  }, [handleJumpToTrack]);
 
   const handleReorderStagedTracks = useCallback((reordered: Track[]) => {
     setTracks(reordered);
@@ -4650,10 +4323,16 @@ export default function PopStudio() {
     const wasStarterPending = !hasPickedStarterPlaylistRef.current;
     if (wasStarterPending) {
       hasPickedStarterPlaylistRef.current = true;
-      setStudentProfile((prev) => ({
-        ...prev,
-        hasPickedStarterPlaylist: true,
-      }));
+      setStudentProfile((prev) => {
+        const next = {
+          ...prev,
+          hasPickedStarterPlaylist: true,
+        };
+        if (!authUserRef.current) {
+          saveGuestStudentProfile(next);
+        }
+        return next;
+      });
       const activeUser = authUserRef.current;
       const starterAlbums = groupTracksIntoStarterAlbums(
         list,
@@ -4670,23 +4349,23 @@ export default function PopStudio() {
           return next;
         });
       }
-      if (activeUser) {
-        let autoEntry: ReturnType<typeof createSavedStationEntry> = null;
-        if (savedStationsRef.current.length === 0) {
-          autoEntry = createSavedStationEntry({
-            name: showNameRef.current || "My Starter Playlist",
-            showName: showNameRef.current || "AIRROOM Study",
-            banterMode: modeRef.current,
-            tracks: list,
-            hosts: hostsRef.current,
-            settings: studioSettingsRef.current,
-          });
-          if (autoEntry) {
-            const bounded = [autoEntry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
-            setSavedStations(bounded);
-            persistSavedStations(bounded);
-          }
+      let autoEntry: ReturnType<typeof createSavedStationEntry> = null;
+      if (savedStationsRef.current.length === 0) {
+        autoEntry = createSavedStationEntry({
+          name: showNameRef.current || "My Starter Playlist",
+          showName: showNameRef.current || "AIRROOM Study",
+          banterMode: modeRef.current,
+          tracks: list,
+          hosts: hostsRef.current,
+          settings: studioSettingsRef.current,
+        });
+        if (autoEntry) {
+          const bounded = [autoEntry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
+          setSavedStations(bounded);
+          persistSavedStations(bounded);
         }
+      }
+      if (activeUser) {
         void (async () => {
           try {
             await ensureCloudStudentProfile(activeUser);
@@ -4704,14 +4383,10 @@ export default function PopStudio() {
       }
     }
 
-    setIsRequestOpen(false);
     callInStageRef.current = "idle";
     pendingCallInBreakRef.current = null;
     setActiveCallIn(null);
     clearRecordedMix();
-    armedBridgeRef.current = null;
-    setArmedBridge(null);
-    setBridgeAnchorTrackId(null);
     breakCacheRef.current.clear();
     breakRoundNonceRef.current += 1;
     broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -4731,6 +4406,15 @@ export default function PopStudio() {
     setTtsNotice(null);
     setCurrentIndex(0);
     indexRef.current = 0;
+    const alreadyInBooth = studioViewRef.current === "booth";
+    const hasActiveTimer =
+      studyTimerPhaseRef.current === "running" ||
+      studyTimerPhaseRef.current === "paused";
+    if (!alreadyInBooth && !hasActiveTimer) {
+      pendingBoothAutoPlayRef.current = true;
+      setIsPreBoothTimerOpen(true);
+      return;
+    }
     setStudioView("booth");
     await startPlaybackAt(0, true, null, list);
   }, [clearRecordedMix, startPlaybackAt]);
@@ -4880,37 +4564,13 @@ export default function PopStudio() {
       return;
     }
     vinylSfx.playSoftSwitch();
-    intendedPlayingRef.current = false;
-    clearPlaybackRecoveryTimers();
     finalizeActiveRecordedSegment(false);
     sessionIdRef.current += 1;
-    cancelSkipFade();
-    cancelCommentaryPause();
-    cancelPrefetchTimer();
-    cancelBrowserSpeech();
-    ytMonitorRef.current?.stop();
-    activeTrackEngineRef.current = "audio";
-    setActiveTrackEngine("audio");
-    setActiveYoutubeId(null);
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.removeAttribute("src");
-    }
-    setPhase("idle");
-    phaseRef.current = "idle";
-    setIsPlaying(false);
-    isPlayingRef.current = false;
-    setCurrentTime(0);
-    setDuration(0);
-    setFadeStage(null);
+    stopAllBoothPlayback();
     setShowCompleted(false);
-    setIsRequestOpen(false);
     callInStageRef.current = "idle";
     pendingCallInBreakRef.current = null;
     setActiveCallIn(null);
-    setBridgeAnchorTrackId(null);
-    armedBridgeRef.current = null;
-    setArmedBridge(null);
     setNotice(null);
     setStudioView(
       hasPickedStarterPlaylistRef.current
@@ -4919,13 +4579,7 @@ export default function PopStudio() {
           : "shop"
         : "arrange",
     );
-  }, [
-    cancelBrowserSpeech,
-    cancelCommentaryPause,
-    cancelPrefetchTimer,
-    cancelSkipFade,
-    finalizeActiveRecordedSegment,
-  ]);
+  }, [finalizeActiveRecordedSegment, stopAllBoothPlayback]);
 
   const handleBuildPlaylist = useCallback(
     async (customText?: string) => {
@@ -4955,9 +4609,6 @@ export default function PopStudio() {
         }
         revokeAllObjectUrls();
         clearRecordedMix();
-        armedBridgeRef.current = null;
-        setArmedBridge(null);
-        setBridgeAnchorTrackId(null);
         breakCacheRef.current.clear();
         breakRoundNonceRef.current += 1;
         broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -5009,8 +4660,13 @@ export default function PopStudio() {
       intendedPlayingRef.current = false;
       clearPlaybackRecoveryTimers();
       cancelSkipFade();
+      cancelCommentaryPause();
       cancelPrefetchTimer();
       cancelBrowserSpeech();
+      ytMonitorRef.current?.stop();
+      activeTrackEngineRef.current = "audio";
+      setActiveTrackEngine("audio");
+      setActiveYoutubeId(null);
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute("src");
@@ -5039,18 +4695,35 @@ export default function PopStudio() {
       phaseRef.current = "idle";
       setIsPlaying(false);
       isPlayingRef.current = false;
+      setCurrentTime(0);
+      setDuration(0);
       setFailedArtIds({});
       setTurns([]);
       setTtsNotice(null);
       setNotice(null);
       recordTasteSignals(orbTracks);
-      setStudioView(hasPickedStarterPlaylistRef.current ? "booth" : "arrange");
+      if (hasPickedStarterPlaylistRef.current) {
+        const alreadyInBooth = studioViewRef.current === "booth";
+        const hasActiveTimer =
+          studyTimerPhaseRef.current === "running" ||
+          studyTimerPhaseRef.current === "paused";
+        if (!alreadyInBooth && !hasActiveTimer) {
+          pendingBoothAutoPlayRef.current = true;
+          setIsPreBoothTimerOpen(true);
+        } else {
+          setStudioView("booth");
+        }
+      } else {
+        setStudioView("arrange");
+      }
       vinylSfx.playCrateShuffle();
     },
     [
       cancelBrowserSpeech,
+      cancelCommentaryPause,
       cancelPrefetchTimer,
       cancelSkipFade,
+      clearPlaybackRecoveryTimers,
       clearRecordedMix,
       recordTasteSignals,
       revokeAllObjectUrls,
@@ -5075,132 +4748,6 @@ export default function PopStudio() {
     [],
   );
 
-  const processLocalAudioFiles = useCallback(
-    async (files: File[]) => {
-      const audioFiles = files.filter(
-        (file) =>
-          file.type.startsWith("audio/") ||
-          /\.(mp3|m4a|wav|flac|ogg|aac)$/i.test(file.name),
-      );
-      if (audioFiles.length === 0) {
-        setNotice(
-          "No supported audio files found. Drop MP3, M4A, WAV, FLAC, or OGG files.",
-        );
-        return;
-      }
-
-      const sortedFiles = [...audioFiles]
-        .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }),
-        )
-        .slice(0, 50);
-
-      setIsBuildingPlaylist(true);
-      setNotice(null);
-
-      cancelSkipFade();
-      cancelPrefetchTimer();
-      cancelBrowserSpeech();
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.removeAttribute("src");
-      }
-      revokeAllObjectUrls();
-      clearRecordedMix();
-      breakCacheRef.current.clear();
-      breakRoundNonceRef.current += 1;
-      broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-      playedTrackHistoryRef.current = [];
-      sessionIdRef.current += 1;
-
-      const parsedEntries = sortedFiles.map((file) => {
-        const meta = parseFilenameMetadata(file.name);
-        const localUrl = URL.createObjectURL(file);
-        objectUrlsRef.current.push(localUrl);
-        return { file, meta, localUrl };
-      });
-
-      let enrichedTracks: Track[] = parsedEntries.map((entry, idx) => ({
-        id: `local-${idx}-${entry.file.name}`,
-        title: entry.meta.title,
-        artist: entry.meta.artist,
-        album: "Local Upload",
-        year: "",
-        genre: "",
-        art: null,
-        preview: entry.localUrl,
-        isLocalFile: true,
-        matched: false,
-      }));
-
-      let resolvedName = "Local Vinyl Session";
-      try {
-        const lookupText = parsedEntries.map((e) => e.meta.line).join("\n");
-        const data = await lookupPlaylistSmart(lookupText);
-        if (data.name) resolvedName = data.name;
-        if (Array.isArray(data.tracks) && data.tracks.length > 0) {
-          enrichedTracks = parsedEntries.map((entry, idx) => {
-            const matched = data.tracks[idx];
-            return {
-              id: matched?.id
-                ? `local-${matched.id}-${idx}`
-                : `local-${idx}`,
-              title: matched?.matched ? matched.title : entry.meta.title,
-              artist: matched?.matched ? matched.artist : entry.meta.artist,
-              album: matched?.album || "Local Upload",
-              year: matched?.year || "",
-              genre: matched?.genre || "",
-              art: matched?.art ?? null,
-              preview: entry.localUrl,
-              isLocalFile: true,
-              matched: matched?.matched ?? false,
-            };
-          });
-        }
-      } catch {
-        // Keep local parsed metadata if artwork lookup fails
-      }
-
-      originalTracksRef.current = enrichedTracks;
-      setShowName(resolvedName);
-      setCrateNote(null);
-      setTracks(enrichedTracks);
-      tracksRef.current = enrichedTracks;
-      setCurrentIndex(0);
-      indexRef.current = 0;
-      setPhase("idle");
-      phaseRef.current = "idle";
-      setIsPlaying(false);
-      isPlayingRef.current = false;
-      setFailedArtIds({});
-      setTurns([]);
-      setTtsNotice(null);
-      setIsBuildingPlaylist(false);
-      setStudioView("arrange");
-      vinylSfx.playCrateShuffle();
-    },
-    [
-      cancelBrowserSpeech,
-      cancelPrefetchTimer,
-      cancelSkipFade,
-      clearRecordedMix,
-      revokeAllObjectUrls,
-    ],
-  );
-
-  const handleFileUpload = useCallback(
-    async (event: React.ChangeEvent<HTMLInputElement>) => {
-      const files = Array.from(event.target.files ?? []);
-      event.target.value = "";
-      if (files.length === 0) return;
-      await processLocalAudioFiles(files);
-    },
-    [processLocalAudioFiles],
-  );
-
   const handleAddQuickSong = useCallback(() => {
     const trimmed = quickSongInput.trim();
     if (!trimmed) return;
@@ -5209,150 +4756,6 @@ export default function PopStudio() {
     setQuickSongInput("");
     setNotice(null);
   }, [quickSongInput]);
-
-  const handleMatchLocalFiles = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      const files = Array.from(event.target.files ?? []);
-      event.target.value = "";
-      if (files.length === 0 || tracksRef.current.length === 0) return;
-
-      const parsedFiles = files.map((file) => {
-        const meta = parseFilenameMetadata(file.name);
-        const normFull = normalizeMatchText(
-          file.name.replace(/\.[^/.]+$/, "").replace(/_/g, " "),
-        );
-        return {
-          file,
-          normTitle: normalizeMatchText(meta.title),
-          normArtist: normalizeMatchText(meta.artist),
-          normFull,
-          fullTokens: new Set(normFull.split(" ").filter(Boolean)),
-        };
-      });
-
-      const usedFiles = new Set<number>();
-      let matchedCount = 0;
-
-      const upgradeList = (list: Track[]) =>
-        list.map((track) => {
-          const targetTitle = normalizeMatchText(track.title);
-          const rawArtist = normalizeMatchText(track.artist);
-          const targetArtist =
-            rawArtist === "independent artist" || rawArtist === "local audio"
-              ? ""
-              : rawArtist;
-          if (!targetTitle) return track;
-
-          const titleTokens = targetTitle.split(" ").filter(Boolean);
-          const artistTokens = targetArtist.split(" ").filter(Boolean);
-
-          let bestIdx = -1;
-          let bestScore = 0;
-
-          for (let i = 0; i < parsedFiles.length; i++) {
-            if (usedFiles.has(i)) continue;
-            const candidate = parsedFiles[i];
-
-            let titleScore = 0;
-            if (
-              candidate.normTitle === targetTitle ||
-              candidate.normArtist === targetTitle
-            ) {
-              titleScore = 12;
-            } else if (
-              (candidate.normTitle &&
-                (candidate.normTitle.includes(targetTitle) ||
-                  targetTitle.includes(candidate.normTitle))) ||
-              (candidate.normArtist &&
-                (candidate.normArtist.includes(targetTitle) ||
-                  targetTitle.includes(candidate.normArtist))) ||
-              candidate.normFull.includes(targetTitle)
-            ) {
-              titleScore = 8;
-            } else if (
-              titleTokens.length > 0 &&
-              titleTokens.every((t) => candidate.fullTokens.has(t))
-            ) {
-              titleScore = 7;
-            }
-
-            if (titleScore === 0) continue;
-
-            let artistScore = 0;
-            if (targetArtist) {
-              if (
-                candidate.normArtist === targetArtist ||
-                candidate.normTitle === targetArtist
-              ) {
-                artistScore = 8;
-              } else if (
-                (candidate.normArtist &&
-                  (candidate.normArtist.includes(targetArtist) ||
-                    targetArtist.includes(candidate.normArtist))) ||
-                (candidate.normTitle &&
-                  (candidate.normTitle.includes(targetArtist) ||
-                    targetArtist.includes(candidate.normTitle))) ||
-                candidate.normFull.includes(targetArtist)
-              ) {
-                artistScore = 5;
-              } else if (
-                artistTokens.length > 0 &&
-                artistTokens.every((t) => candidate.fullTokens.has(t))
-              ) {
-                artistScore = 4;
-              }
-            }
-
-            const score = titleScore + artistScore;
-            if (score > bestScore) {
-              bestScore = score;
-              bestIdx = i;
-            }
-          }
-
-          if (bestIdx !== -1 && bestScore >= 7) {
-            usedFiles.add(bestIdx);
-            matchedCount += 1;
-            const localUrl = URL.createObjectURL(parsedFiles[bestIdx].file);
-            objectUrlsRef.current.push(localUrl);
-            return {
-              ...track,
-              preview: localUrl,
-              isLocalFile: true,
-              matched: true,
-            };
-          }
-
-          return track;
-        });
-
-      const updatedTracks = upgradeList(tracksRef.current);
-      if (matchedCount > 0) {
-        const upgradedIdMap = new Map(
-          updatedTracks
-            .filter((t) => t.isLocalFile)
-            .map((t) => [t.id, t.preview] as const),
-        );
-        originalTracksRef.current = originalTracksRef.current.map((t) => {
-          const localPreview = upgradedIdMap.get(t.id);
-          return localPreview
-            ? { ...t, preview: localPreview, isLocalFile: true, matched: true }
-            : t;
-        });
-        setTracks(updatedTracks);
-        tracksRef.current = updatedTracks;
-        vinylSfx.playCrateShuffle();
-        setNotice(
-          `Matched ${matchedCount} ${matchedCount === 1 ? "track" : "tracks"} to full local audio files.`,
-        );
-      } else {
-        setNotice(
-          "No matching song filenames were found in this crate. Include both the song name and artist in the filename to match them.",
-        );
-      }
-    },
-    [],
-  );
 
   const handleSeek = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     if (isFocusLockedRef.current) return;
@@ -5378,12 +4781,6 @@ export default function PopStudio() {
   }, [songText]);
 
   const currentTrack = tracks[currentIndex] ?? null;
-
-  const upNextTracks = useMemo(() => {
-    return tracks
-      .map((track, idx) => ({ track, idx }))
-      .slice(currentIndex + 1, currentIndex + 9);
-  }, [tracks, currentIndex]);
 
   const portableTrackCount = useMemo(
     () => sanitizePortableTracks(tracks).length,
@@ -5495,6 +4892,11 @@ export default function PopStudio() {
     if (roomId) {
       void fetchLiveRoomSmart(roomId).then((room) => {
         if (cancelled || !room) return;
+        if (room.isPublic || room.isServerManaged) {
+          setNotice("Public Study Booths are currently locked (Coming Soon).");
+          setIsPublicBoothOpen(true);
+          return;
+        }
         originalTracksRef.current = room.tracks;
         setTracks(room.tracks);
         tracksRef.current = room.tracks;
@@ -5511,16 +4913,15 @@ export default function PopStudio() {
         indexRef.current = Math.min(room.currentIndex, Math.max(0, room.tracks.length - 1));
         setTurns(room.turns ?? []);
         setLiveListenerCount(room.listenerCount ?? 1);
-        setLiveCheckIns(room.checkIns ?? []);
         setTunedRoomMeta({
           showName: room.showName,
-          isPublic: room.isPublic,
-          isServerManaged: room.isServerManaged,
+          isPublic: false,
+          isServerManaged: false,
           vibeTag: room.vibeTag,
         });
         setTunedRoomId(room.roomId);
         setStudioView("booth");
-        setNotice(`Tuned into live booth "${room.showName}".`);
+        setNotice(`Joined private study room "${room.showName}".`);
       });
       return () => {
         cancelled = true;
@@ -5638,7 +5039,6 @@ export default function PopStudio() {
           setTunedRoomId(null);
           setTunedRoomMeta(null);
           setLiveListenerCount(0);
-          setLiveCheckIns([]);
           lastSyncedRoomStateRef.current = null;
           return;
         }
@@ -5672,7 +5072,6 @@ export default function PopStudio() {
             setSpeechTurnIndex(st.activeTurnIndex >= 0 ? st.activeTurnIndex : null);
           }
           setLiveListenerCount(st.listenerCount ?? 1);
-          setLiveCheckIns(st.checkIns ?? []);
           setTunedRoomMeta({
             showName: st.showName,
             isPublic: st.isPublic,
@@ -5724,34 +5123,52 @@ export default function PopStudio() {
               setSpeechTurnIndex(st.activeTurnIndex >= 0 ? st.activeTurnIndex : null);
             }
           } else if (st.phase === "playing-track" && st.isPlaying) {
+            if (st.duration > 0) {
+              setDuration((prev) => (prev > 0 ? prev : st.duration));
+            }
             if (phaseChanged || indexChanged || playingChanged) {
               setSpeechTurnIndex(null);
               syncCancelSpeechRef.current();
               if (listenerAudioUnlockedRef.current) {
                 void syncPlayTrackAudioRef.current(clampedIndex).then(() => {
-                  if (
-                    st.trackStartedAt &&
+                  const elapsedSec = st.trackStartedAt
+                    ? Math.max(0, (Date.now() - st.trackStartedAt) / 1000)
+                    : 0;
+                  const maxSeek = st.duration > 35 ? st.duration - 3 : 26;
+                  if (elapsedSec <= 1.5 || elapsedSec >= maxSeek) return;
+
+                  if (activeTrackEngineRef.current === "youtube") {
+                    ytMonitorRef.current?.seekTo(elapsedSec);
+                    setCurrentTime(elapsedSec);
+                    window.setTimeout(() => {
+                      if (
+                        tunedRoomIdRef.current &&
+                        activeTrackEngineRef.current === "youtube" &&
+                        phaseRef.current === "playing-track" &&
+                        (ytMonitorRef.current?.getCurrentTime() ?? 0) < 2
+                      ) {
+                        ytMonitorRef.current?.seekTo(elapsedSec);
+                      }
+                    }, 1000);
+                  } else if (
                     audioRef.current &&
                     activeTrackEngineRef.current === "audio"
                   ) {
-                    const elapsedSec = (Date.now() - st.trackStartedAt) / 1000;
-                    if (elapsedSec > 1.5 && elapsedSec < 25) {
-                      const applySeek = () => {
-                        if (
-                          audioRef.current &&
-                          Number.isFinite(audioRef.current.duration) &&
-                          elapsedSec < audioRef.current.duration - 1.5
-                        ) {
-                          audioRef.current.currentTime = elapsedSec;
-                        }
-                      };
-                      if (audioRef.current.readyState >= 1) {
-                        applySeek();
-                      } else {
-                        audioRef.current.addEventListener("loadedmetadata", applySeek, {
-                          once: true,
-                        });
+                    const applySeek = () => {
+                      if (
+                        audioRef.current &&
+                        Number.isFinite(audioRef.current.duration) &&
+                        elapsedSec < audioRef.current.duration - 1.5
+                      ) {
+                        audioRef.current.currentTime = elapsedSec;
                       }
+                    };
+                    if (audioRef.current.readyState >= 1) {
+                      applySeek();
+                    } else {
+                      audioRef.current.addEventListener("loadedmetadata", applySeek, {
+                        once: true,
+                      });
                     }
                   }
                 });
@@ -5823,9 +5240,6 @@ export default function PopStudio() {
           const st = msg.state as LiveRoomState;
           if (typeof st.listenerCount === "number") {
             setLiveListenerCount(st.listenerCount);
-          }
-          if (Array.isArray(st.checkIns)) {
-            setLiveCheckIns(st.checkIns);
           }
         }
       } catch {
@@ -6041,7 +5455,6 @@ export default function PopStudio() {
     setIsCustomizerOpen(false);
     setIsHostModalOpen(false);
     setIsStationsModalOpen(false);
-    setIsRequestOpen(false);
     setIsPressingPickerOpen(false);
 
     if (tracksRef.current.length > 0 && !isPlayingRef.current) {
@@ -6091,6 +5504,94 @@ export default function PopStudio() {
     setStudyRemainingSec(clampStudyMinutes(studyMinutes) * 60);
   }, [studyMinutes]);
 
+  const handleConfirmPreBoothTimer = useCallback(() => {
+    pendingBoothAutoPlayRef.current = false;
+    setIsPreBoothTimerOpen(false);
+    setStudioView("booth");
+    handleStartStudyTimer();
+  }, [handleStartStudyTimer]);
+
+  const handleSkipPreBoothTimer = useCallback(() => {
+    const shouldAutoPlay = pendingBoothAutoPlayRef.current;
+    pendingBoothAutoPlayRef.current = false;
+    vinylSfx.playSoftSwitch();
+    setIsPreBoothTimerOpen(false);
+    setStudioView("booth");
+    if (shouldAutoPlay && tracksRef.current.length > 0 && !isPlayingRef.current) {
+      void startPlaybackAt(indexRef.current || 0, true, null, tracksRef.current);
+    }
+  }, [startPlaybackAt]);
+
+  const handleContinueAsGuest = useCallback(() => {
+    vinylSfx.playSoftSwitch();
+    setShopError(null);
+    guestModeRef.current = true;
+    setGuestMode(true);
+    try {
+      window.localStorage.setItem(GUEST_MODE_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage errors
+    }
+    const guestProfile = loadGuestStudentProfile();
+    const guestSessions = loadGuestStudySessions();
+    const guestAlbums = loadGuestCollectedAlbums();
+    const guestStations = loadSavedStations().slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
+    const cleanGuestSettings = sanitizeSettingsForEntitlements(
+      guestProfile.settings,
+      guestProfile.unlockedItems,
+    );
+    setStudentProfile(guestProfile);
+    setStudySessions(guestSessions);
+    setCollectedAlbums(guestAlbums);
+    setSavedStations(guestStations);
+    setStudioSettings(cleanGuestSettings);
+    studioSettingsRef.current = cleanGuestSettings;
+    saveStudioSettings(cleanGuestSettings);
+    setIsLoadingCollectedAlbums(false);
+
+    if (guestProfile.hasPickedStarterPlaylist && tracksRef.current.length === 0) {
+      const starterStation = guestStations[0];
+      const fallbackAlbum = guestAlbums.find((a) => a.isPinned) ?? guestAlbums[0];
+      if (starterStation && starterStation.tracks.length > 0) {
+        originalTracksRef.current = starterStation.tracks;
+        setTracks(starterStation.tracks);
+        tracksRef.current = starterStation.tracks;
+        setShowName(starterStation.showName);
+        setHosts(starterStation.hosts);
+        hostsRef.current = starterStation.hosts;
+        setCurrentIndex(0);
+        indexRef.current = 0;
+        setPhase("idle");
+        phaseRef.current = "idle";
+        setStudioView("booth");
+        return;
+      }
+      if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
+        const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
+        originalTracksRef.current = albumTracks;
+        setTracks(albumTracks);
+        tracksRef.current = albumTracks;
+        setShowName(fallbackAlbum.title.slice(0, 64));
+        setCrateNote(
+          `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
+        );
+        setCurrentIndex(0);
+        indexRef.current = 0;
+        setPhase("idle");
+        phaseRef.current = "idle";
+        setStudioView("booth");
+        return;
+      }
+    }
+    setStudioView(
+      guestProfile.hasPickedStarterPlaylist
+        ? guestAlbums.length > 0
+          ? "shelf"
+          : "shop"
+        : "input",
+    );
+  }, []);
+
   const handleStudentSignIn = useCallback(async () => {
     if (isSigningIn) return;
     setIsSigningIn(true);
@@ -6099,8 +5600,22 @@ export default function PopStudio() {
       await signInStudentWithGoogle();
       setNotice("Signed in with Google — study coins & unlocks synced.");
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Google Sign-In was cancelled.";
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code || "")
+          : "";
+      let msg = err instanceof Error ? err.message : "Google Sign-In was cancelled.";
+      if (code === "auth/unauthorized-domain") {
+        const host =
+          typeof window !== "undefined" ? window.location.hostname : "this domain";
+        msg = `Firebase Auth blocked "${host}" (auth/unauthorized-domain). Add this domain under Firebase Console → Authentication → Settings → Authorized domains, or continue in Local Guest Mode below.`;
+      } else if (code === "auth/popup-blocked") {
+        msg =
+          "Sign-in popup was blocked by your browser. Allow popups for this site or continue in Local Guest Mode below.";
+      } else if (code === "auth/operation-not-allowed") {
+        msg =
+          "Google Sign-In provider is disabled in Firebase Console → Authentication → Sign-in method. Enable Google Sign-In or continue in Local Guest Mode below.";
+      }
       setShopError(msg);
       setNotice(msg);
     } finally {
@@ -6111,34 +5626,31 @@ export default function PopStudio() {
   const handleStudentSignOut = useCallback(async () => {
     if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
-    intendedPlayingRef.current = false;
-    clearPlaybackRecoveryTimers();
-    cancelSkipFade();
-    cancelCommentaryPause();
-    cancelPrefetchTimer();
-    cancelBrowserSpeech();
-    ytMonitorRef.current?.stop();
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.removeAttribute("src");
+    stopAllBoothPlayback();
+    guestModeRef.current = false;
+    setGuestMode(false);
+    try {
+      window.localStorage.removeItem(GUEST_MODE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
     }
-    setPhase("idle");
-    phaseRef.current = "idle";
-    setIsPlaying(false);
-    isPlayingRef.current = false;
+    try {
+      roomWsRef.current?.close();
+    } catch {
+      // Ignore
+    }
+    roomWsRef.current = null;
+    setTunedRoomId(null);
+    setTunedRoomMeta(null);
+    setLiveRoomSession(null);
+    setLiveListenerCount(0);
     setIsCustomizerOpen(false);
     setIsHostModalOpen(false);
     setIsStationsModalOpen(false);
     setIsPressingPickerOpen(false);
     await signOutStudent().catch(() => {});
     setNotice(null);
-  }, [
-    cancelBrowserSpeech,
-    cancelCommentaryPause,
-    cancelPrefetchTimer,
-    cancelSkipFade,
-    clearPlaybackRecoveryTimers,
-  ]);
+  }, [stopAllBoothPlayback]);
 
   const loadDailyRecordStore = useCallback(async (forceRefresh = false) => {
     const todayKey = getLocalDateKey();
@@ -7085,8 +6597,17 @@ export default function PopStudio() {
       setShowCompleted(false);
       setCrateNote(`${album.artist} · ${album.pressing.editionLabel}`);
       recordTasteSignals(playableTracks);
-      setStudioView("booth");
       setNotice(`Loaded "${album.title}" by ${album.artist} onto the turntable.`);
+      const alreadyInBooth = studioViewRef.current === "booth";
+      const hasActiveTimer =
+        studyTimerPhaseRef.current === "running" ||
+        studyTimerPhaseRef.current === "paused";
+      if (!alreadyInBooth && !hasActiveTimer) {
+        pendingBoothAutoPlayRef.current = false;
+        setIsPreBoothTimerOpen(true);
+      } else {
+        setStudioView("booth");
+      }
     },
     [
       cancelBrowserSpeech,
@@ -7145,8 +6666,17 @@ export default function PopStudio() {
       setShowCompleted(false);
       setCrateNote(`${playableTracks.length} selected tracks loaded for Study Booth`);
       recordTasteSignals(playableTracks);
-      setStudioView("booth");
       setNotice(`Loaded ${playableTracks.length} tracks into the Study Booth.`);
+      const alreadyInBooth = studioViewRef.current === "booth";
+      const hasActiveTimer =
+        studyTimerPhaseRef.current === "running" ||
+        studyTimerPhaseRef.current === "paused";
+      if (!alreadyInBooth && !hasActiveTimer) {
+        pendingBoothAutoPlayRef.current = false;
+        setIsPreBoothTimerOpen(true);
+      } else {
+        setStudioView("booth");
+      }
     },
     [
       cancelBrowserSpeech,
@@ -7573,8 +7103,21 @@ export default function PopStudio() {
       setTurns([]);
       setShowCompleted(false);
       setCrateNote(null);
-      setStudioView(hasPickedStarterPlaylistRef.current ? "booth" : "arrange");
       setNotice(`Loaded playlist "${station.name}".`);
+      if (hasPickedStarterPlaylistRef.current) {
+        const alreadyInBooth = studioViewRef.current === "booth";
+        const hasActiveTimer =
+          studyTimerPhaseRef.current === "running" ||
+          studyTimerPhaseRef.current === "paused";
+        if (!alreadyInBooth && !hasActiveTimer) {
+          pendingBoothAutoPlayRef.current = false;
+          setIsPreBoothTimerOpen(true);
+        } else {
+          setStudioView("booth");
+        }
+      } else {
+        setStudioView("arrange");
+      }
     },
     [
       cancelBrowserSpeech,
@@ -7625,26 +7168,21 @@ export default function PopStudio() {
           hosts: hostsRef.current,
           settings: studioSettingsRef.current,
           selectedPressings: selectedPressingsRef.current,
-          isPublic: Boolean(options?.isPublic),
+          isPublic: false,
           vibeTag: options?.vibeTag,
         });
         if (!created) {
-          setNotice("Could not start Live Booth.");
+          setNotice("Could not start Private Study Room.");
           return null;
         }
-        setLiveCheckIns(created.state?.checkIns ?? []);
         setLiveRoomSession({
           roomId: created.roomId,
           hostKey: created.hostKey,
-          isPublic: Boolean(options?.isPublic),
+          isPublic: false,
           vibeTag: options?.vibeTag,
         });
         setLiveListenerCount(Math.max(1, created.state?.listenerCount ?? 1));
-        setNotice(
-          options?.isPublic
-            ? "Broadcasting live in the Public Listening Booth."
-            : "Live Synced Room started.",
-        );
+        setNotice("Private Study Room started.");
         return created.roomId;
       } catch {
         setNotice("Could not start Live Booth.");
@@ -7675,12 +7213,11 @@ export default function PopStudio() {
     roomWsRef.current = null;
     setLiveRoomSession(null);
     setLiveListenerCount(0);
-    setLiveCheckIns([]);
     setNotice("Live Booth ended.");
   }, []);
 
   const handleLeaveSyncedRoom = useCallback(() => {
-    cancelBrowserSpeech();
+    stopAllBoothPlayback();
     try {
       roomWsRef.current?.close();
     } catch {
@@ -7690,7 +7227,6 @@ export default function PopStudio() {
     setTunedRoomId(null);
     setTunedRoomMeta(null);
     setLiveListenerCount(0);
-    setLiveCheckIns([]);
     setListenerAudioUnlocked(false);
     listenerAudioUnlockedRef.current = false;
     lastSyncedRoomStateRef.current = null;
@@ -7701,8 +7237,8 @@ export default function PopStudio() {
         window.location.pathname + window.location.hash,
       );
     }
-    setNotice("Left live booth — switched back to your solo deck.");
-  }, [cancelBrowserSpeech]);
+    setNotice("Left live booth — playback stopped.");
+  }, [stopAllBoothPlayback]);
 
   const handleRefreshPublicRooms = useCallback(async () => {
     setIsLoadingPublicRooms(true);
@@ -7714,11 +7250,10 @@ export default function PopStudio() {
     }
   }, []);
 
-  const handleOpenPublicBooth = useCallback(async () => {
+  const handleOpenPublicBooth = useCallback(() => {
     vinylSfx.playSoftSwitch();
     setIsPublicBoothOpen(true);
-    await handleRefreshPublicRooms();
-  }, [handleRefreshPublicRooms]);
+  }, []);
 
   const handleJoinPublicBooth = useCallback(
     async (roomId: string) => {
@@ -7734,7 +7269,6 @@ export default function PopStudio() {
       setListenerAudioUnlocked(true);
       listenerAudioUnlockedRef.current = true;
       lastSyncedRoomStateRef.current = null;
-      setLiveCheckIns([]);
       setStudioView("booth");
 
       const previewState = await fetchLiveRoomSmart(roomId);
@@ -7759,7 +7293,6 @@ export default function PopStudio() {
         indexRef.current = safeIdx;
         setTurns(previewState.turns ?? []);
         setLiveListenerCount(Math.max(1, previewState.listenerCount ?? 1));
-        setLiveCheckIns(previewState.checkIns ?? []);
         setTunedRoomMeta({
           showName: previewState.showName,
           isPublic: previewState.isPublic,
@@ -7777,32 +7310,6 @@ export default function PopStudio() {
       );
     },
     [cancelBrowserSpeech, cancelCommentaryPause, handleStopLiveRoom],
-  );
-
-  const handleSubmitRoomCheckIn = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      const ws = roomWsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        setNotice("Join or start a live room to post a study check-in.");
-        return;
-      }
-      const alias =
-        checkInAlias.trim() ||
-        authUserRef.current?.displayName?.split(" ")[0] ||
-        "Student";
-      const focusGoal = checkInGoal.trim() || "Deep focus study block";
-      vinylSfx.playSoftSwitch();
-      ws.send(
-        JSON.stringify({
-          type: "room:check-in",
-          alias,
-          focusGoal,
-        }),
-      );
-      setCheckInGoal("");
-    },
-    [checkInAlias, checkInGoal],
   );
 
   const handleShareCurrentStation = useCallback(async () => {
@@ -7913,10 +7420,10 @@ export default function PopStudio() {
     };
   }, [arrangeSearchQuery, studioView]);
 
-  // Live song search inside Booth Request Drawer
+  // Live song search inside Booth Request Song card
   useEffect(() => {
     const q = requestQuery.trim();
-    if (!isRequestOpen || studioView !== "booth" || q.length < 2) {
+    if (studioView !== "booth" || q.length < 2) {
       setRequestResults([]);
       setIsSearchingRequests(false);
       return;
@@ -7942,7 +7449,7 @@ export default function PopStudio() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isRequestOpen, requestQuery, studioView]);
+  }, [requestQuery, studioView]);
 
   const handleAddSearchResultToText = useCallback((track: Track) => {
     vinylSfx.playSoftSwitch();
@@ -7976,7 +7483,6 @@ export default function PopStudio() {
 
   const handleQueueRequestTrack = useCallback(
     (track: Track) => {
-      if (isFocusLockedRef.current) return;
       vinylSfx.playCrateShuffle();
       const cleanNote = requestNote.trim().slice(0, 140) || "Listener Request";
       const requestedTrack: Track = {
@@ -7984,6 +7490,29 @@ export default function PopStudio() {
         id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         requestNote: cleanNote,
       };
+      const label = `${requestedTrack.title} — ${requestedTrack.artist}`;
+
+      if (tunedRoomIdRef.current) {
+        const ws = roomWsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          setNotice("Connecting to live booth — try requesting again in a moment.");
+          return;
+        }
+        ws.send(
+          JSON.stringify({
+            type: "room:request-song",
+            roomId: tunedRoomIdRef.current,
+            track: requestedTrack,
+          }),
+        );
+        setLastRequestedLabel(label);
+        setRequestQuery("");
+        setRequestNote("");
+        setRequestResults([]);
+        setNotice(`Requested "${requestedTrack.title}" to play next in the booth.`);
+        return;
+      }
+
       const insertAt = Math.min(tracksRef.current.length, indexRef.current + 1);
       const nextList = [...tracksRef.current];
       nextList.splice(insertAt, 0, requestedTrack);
@@ -7995,12 +7524,12 @@ export default function PopStudio() {
         schedulePrefetchUpcomingBreak(indexRef.current, sessionIdRef.current);
       }
 
-      setIsRequestOpen(false);
+      setLastRequestedLabel(label);
       setRequestQuery("");
       setRequestNote("");
       setRequestResults([]);
       setNotice(
-        `Queued request next: "${requestedTrack.title}" by ${requestedTrack.artist}.`,
+        `Requested next: "${requestedTrack.title}" by ${requestedTrack.artist}.`,
       );
     },
     [requestNote, resolveYoutubeForTrack, schedulePrefetchUpcomingBreak],
@@ -8009,8 +7538,6 @@ export default function PopStudio() {
   // Sync MediaSession metadata and OS lock-screen / media-key controls
   const mediaHandlersRef = useRef({
     playPause: handleTogglePlayPause,
-    next: handleSkip,
-    prev: handlePreviousTrack,
     seekTo: (seconds: number) => {
       if (isFocusLockedRef.current) return;
       if (phaseRef.current !== "playing-track") return;
@@ -8024,8 +7551,6 @@ export default function PopStudio() {
   });
   mediaHandlersRef.current = {
     playPause: handleTogglePlayPause,
-    next: handleSkip,
-    prev: handlePreviousTrack,
     seekTo: (seconds: number) => {
       if (isFocusLockedRef.current) return;
       if (phaseRef.current !== "playing-track") return;
@@ -8108,8 +7633,6 @@ export default function PopStudio() {
         void mediaHandlersRef.current.playPause();
       }
     });
-    safeHandle("nexttrack", () => mediaHandlersRef.current.next());
-    safeHandle("previoustrack", () => mediaHandlersRef.current.prev());
     safeHandle("seekto", (details) => {
       if (typeof details.seekTime === "number") {
         mediaHandlersRef.current.seekTo(details.seekTime);
@@ -8119,8 +7642,6 @@ export default function PopStudio() {
     return () => {
       safeHandle("play", null);
       safeHandle("pause", null);
-      safeHandle("nexttrack", null);
-      safeHandle("previoustrack", null);
       safeHandle("seekto", null);
     };
   }, []);
@@ -8327,7 +7848,7 @@ export default function PopStudio() {
     };
   }, [scheduleFullscreenPlaybackVerify]);
 
-  // Global booth keyboard shortcuts (Space, Left/Right or J/K, M mute, L loop, F fullscreen)
+  // Global booth keyboard shortcuts (Space, M mute, L loop, F fullscreen)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -8352,7 +7873,7 @@ export default function PopStudio() {
         return;
       }
 
-      if (!authUserRef.current) return;
+      if (!authUserRef.current && !guestModeRef.current) return;
 
       if (event.code === "Escape" && isFullscreenShowcase) {
         event.preventDefault();
@@ -8374,15 +7895,7 @@ export default function PopStudio() {
 
       if (studioView !== "booth") return;
 
-      if (event.code === "ArrowRight" || event.code === "KeyJ") {
-        if (isFocusLockedRef.current) return;
-        event.preventDefault();
-        handleSkip();
-      } else if (event.code === "ArrowLeft" || event.code === "KeyK") {
-        if (isFocusLockedRef.current) return;
-        event.preventDefault();
-        handlePreviousTrack();
-      } else if (event.code === "KeyM") {
+      if (event.code === "KeyM") {
         event.preventDefault();
         toggleMute();
       } else if (event.code === "KeyL") {
@@ -8399,8 +7912,6 @@ export default function PopStudio() {
   }, [
     exitFullscreenShowcase,
     handleLaunchRadioFromCrate,
-    handlePreviousTrack,
-    handleSkip,
     handleTogglePlayPause,
     isCustomizerOpen,
     isFullscreenShowcase,
@@ -8704,13 +8215,7 @@ export default function PopStudio() {
     ? resolvedDiscInfoByTrackId[currentTrack.id] ?? null
     : null;
 
-  const cassetteSplit = useMemo(() => computeCassetteSplit(tracks), [tracks]);
   const currentCassetteSide = getCassetteSideForIndex(currentIndex, tracks);
-
-  const chapterByTrackIndex = useMemo(
-    () => computeShowChapters(tracks),
-    [tracks],
-  );
 
   const pendingCallInByTrackId = useMemo(() => {
     const map = new Map<string, CallInNote>();
@@ -8844,14 +8349,6 @@ export default function PopStudio() {
         void handleTogglePlayPause();
         return;
       }
-      if (action === "next") {
-        handleSkip();
-        return;
-      }
-      if (action === "prev") {
-        handlePreviousTrack();
-        return;
-      }
       if (action === "cycle-deck") {
         const order: PlayerDeckMode[] = ["vinyl", "cassette", "cd"];
         const currentIdx = order.indexOf(studioSettingsRef.current.deckMode);
@@ -8870,8 +8367,6 @@ export default function PopStudio() {
     [
       closeDetachedPlayer,
       handleChangeDeckMode,
-      handlePreviousTrack,
-      handleSkip,
       handleTogglePlayPause,
     ],
   );
@@ -9054,8 +8549,31 @@ export default function PopStudio() {
     return () => window.clearTimeout(timer);
   }, [detachMode, miniPlayerState]);
 
-  // Close detached window & fullscreen showcase cleanly if user leaves the Broadcast Booth or unmounts
+  // Stop music, leave tuned booth, and close detached window & fullscreen showcase cleanly if user leaves the Study Booth
+  const prevStudioViewRef = useRef(studioView);
   useEffect(() => {
+    const prevView = prevStudioViewRef.current;
+    prevStudioViewRef.current = studioView;
+
+    if (prevView === "booth" && studioView !== "booth") {
+      sessionIdRef.current += 1;
+      stopAllBoothPlayback();
+      if (tunedRoomIdRef.current !== null) {
+        try {
+          roomWsRef.current?.close();
+        } catch {
+          // Ignore
+        }
+        roomWsRef.current = null;
+        setTunedRoomId(null);
+        setTunedRoomMeta(null);
+        setLiveListenerCount(0);
+        setListenerAudioUnlocked(false);
+        listenerAudioUnlockedRef.current = false;
+        lastSyncedRoomStateRef.current = null;
+      }
+    }
+
     if (studioView !== "booth") {
       if (detachMode !== "none") {
         closeDetachedPlayer(false);
@@ -9070,6 +8588,7 @@ export default function PopStudio() {
     closeDetachedPlayer,
     isFullscreenShowcase,
     exitFullscreenShowcase,
+    stopAllBoothPlayback,
   ]);
 
   useEffect(() => {
@@ -9127,7 +8646,7 @@ export default function PopStudio() {
             </div>
           </div>
         </main>
-      ) : !authUser ? (
+      ) : !authUser && !guestMode ? (
         <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
           <motion.section
             aria-label="Sign in to AIRROOM Students"
@@ -9137,52 +8656,52 @@ export default function PopStudio() {
             className="w-full max-w-lg liquid-glass-surface rounded-[32px] p-6 sm:p-9 shadow-2xl space-y-6"
           >
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0 shadow-md">
+              <div className="w-12 h-12 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0">
                 <Disc3 className="w-6 h-6" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[var(--ps-muted)]">
-                  AIRROOM for students · Cloud Study Studio
+                  AIRROOM for students · Calm Study Workspace
                 </p>
                 <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
-                  Sign in to open your study studio.
+                  Your quiet study desk, powered by music.
                 </h1>
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
+            <div className="rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] divide-y divide-[var(--ps-border)]">
+              <div className="p-3.5 flex items-start gap-3">
                 <ListMusic className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
                 <div>
                   <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    One-time free starter playlist
+                    Free starter study playlist
                   </p>
                   <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Right after your first sign-up, build 1 free playlist of up to 50 tracks before Pick Music closes.
+                    Pick up to 50 songs when you join—from focus lo-fi and jazz to your own MP3 or Spotify links.
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
-                <Coins className="w-4 h-4 mt-0.5 text-amber-500 shrink-0" aria-hidden="true" />
+              <div className="p-3.5 flex items-start gap-3">
+                <Coins className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" aria-hidden="true" />
                 <div>
                   <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Study focus earns 2 coins per minute
+                    Earn 2 study coins every minute
                   </p>
                   <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Complete timed sessions in the Study Booth to fund your collection without paywalls.
+                    Run a Pomodoro focus block in the Study Booth to unlock new vinyl decks, themes, and full albums.
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-start gap-3 border border-[var(--ps-border)]">
+              <div className="p-3.5 flex items-start gap-3">
                 <Library className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
                 <div>
                   <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Collect albums in the daily Record Store
+                    Save your personal Record Shelf
                   </p>
                   <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Keep permanent vinyl pressings synced to your Record Shelf across every device.
+                    Keep your study streaks, coins, and collected albums synced across laptops and phones.
                   </p>
                 </div>
               </div>
@@ -9191,7 +8710,7 @@ export default function PopStudio() {
             {shopError && (
               <p
                 role="alert"
-                className="rounded-2xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-600 dark:text-red-400"
+                className="rounded-2xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-700 dark:text-red-300"
               >
                 {shopError}
               </p>
@@ -9209,8 +8728,16 @@ export default function PopStudio() {
                   {isSigningIn ? "Signing in with Google…" : "Sign in with Google"}
                 </span>
               </button>
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={handleContinueAsGuest}
+                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full liquid-glass-control text-[var(--ps-ink)] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              >
+                <span>Continue in Local Guest Mode</span>
+              </button>
               <p className="text-center text-[11px] text-[var(--ps-muted)]">
-                A Google account is required to sync your starter playlist, study coins, and Record Shelf.
+                Google Sign-In syncs your study streak, coins, and shelf to the cloud. Guest Mode stores everything locally on this device.
               </p>
             </div>
           </motion.section>
@@ -9305,7 +8832,8 @@ export default function PopStudio() {
         onError={handleAudioError}
       />
 
-      {studioView === "booth" && studioSettings.youtubeFullSongs && (
+      {studioView === "booth" &&
+        (studioSettings.youtubeFullSongs || tunedRoomId !== null) && (
         <YouTubeMonitor
           ref={ytMonitorRef}
           active={
@@ -9321,26 +8849,6 @@ export default function PopStudio() {
           onError={handleYoutubeError}
         />
       )}
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept=".mp3,.m4a,.wav,.flac,.ogg,audio/*"
-        onChange={handleFileUpload}
-        className="sr-only"
-        aria-label="Upload MP3 or audio files"
-      />
-
-      <input
-        ref={matchFileInputRef}
-        type="file"
-        multiple
-        accept=".mp3,.m4a,.wav,.flac,.ogg,audio/*"
-        onChange={handleMatchLocalFiles}
-        className="sr-only"
-        aria-label="Match local audio files to crate tracks"
-      />
 
       {/* Clean 3-Zone Student Toolbar Header */}
       <header
@@ -9440,8 +8948,8 @@ export default function PopStudio() {
                 }}
                 className={
                   studioView === "input"
-                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 }
               >
                 Pick Music
@@ -9463,8 +8971,8 @@ export default function PopStudio() {
                 }}
                 className={
                   studioView === "arrange"
-                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 }
               >
                 Arrange
@@ -9487,29 +8995,24 @@ export default function PopStudio() {
               }}
               className={
                 studioView === "booth" || studioView === "choose"
-                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
               }
             >
               Study Booth
             </button>
             <button
               type="button"
-              onClick={() => void handleOpenPublicBooth()}
+              onClick={handleOpenPublicBooth}
+              title="Public Booth (Coming Soon)"
               className={
-                isPublicBoothOpen || tunedRoomMeta?.isPublic || liveRoomSession?.isPublic
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                isPublicBoothOpen
+                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
                   : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
               }
             >
-              <Globe2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <Lock className="w-3 h-3 opacity-85 shrink-0" aria-hidden="true" />
               <span>Public Booth</span>
-              {(tunedRoomId || liveRoomSession) && (
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[10px] text-emerald-500">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  {liveListenerCount}
-                </span>
-              )}
             </button>
             <button
               type="button"
@@ -9517,8 +9020,8 @@ export default function PopStudio() {
               onClick={handleOpenShelf}
               className={
                 studioView === "shelf"
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               }
             >
               <Library className="w-3.5 h-3.5" aria-hidden="true" />
@@ -9534,8 +9037,8 @@ export default function PopStudio() {
               onClick={handleOpenShop}
               className={
                 studioView === "shop"
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               }
             >
               <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
@@ -9545,23 +9048,33 @@ export default function PopStudio() {
 
           {/* Right: Coins, Account Sync, Stations & Customize */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
+            <motion.button
               type="button"
               disabled={isFocusLocked}
               onClick={handleOpenShop}
+              animate={
+                coinBoostPulse && !prefersReducedMotion
+                  ? { scale: [1, 1.16, 1] }
+                  : { scale: 1 }
+              }
+              transition={{ duration: 0.45, ease: "easeOut" }}
               aria-label={`Coin balance: ${studentProfile.coins} coins. Open Record Store`}
               title={
                 isFocusLocked
                   ? "Record Store unlocks after your study session completes"
                   : "Open Record Store"
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 liquid-glass-control rounded-full disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 liquid-glass-control rounded-full disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] transition-shadow ${
+                coinBoostPulse ? "ring-2 ring-amber-400/70 shadow-md" : ""
+              }`}
             >
               <Coins className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="font-mono tabular-nums">
-                {studentProfile.coins}
-              </span>
-            </button>
+              <AnimatedCoinNumber
+                value={studentProfile.coins}
+                durationMs={900}
+                reducedMotion={Boolean(prefersReducedMotion)}
+              />
+            </motion.button>
 
             {authUser ? (
               <button
@@ -9621,15 +9134,13 @@ export default function PopStudio() {
 
             <button
               type="button"
-              onClick={() => void handleOpenPublicBooth()}
-              aria-label="Open Public Listening Booth"
-              title="Public Listening Booth"
+              onClick={handleOpenPublicBooth}
+              aria-label="Open Public Study Booths (Coming Soon)"
+              title="Public Booth (Coming Soon)"
               className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
             >
-              <Globe2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-              {(tunedRoomId || liveRoomSession) && (
-                <span className="font-mono tabular-nums text-[11px]">{liveListenerCount}</span>
-              )}
+              <Globe2 className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
+              <Lock className="w-2.5 h-2.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
             </button>
 
             <button
@@ -9673,19 +9184,15 @@ export default function PopStudio() {
             <div className="flex items-center gap-2 min-w-0">
               <span
                 aria-hidden="true"
-                className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"
+                className="w-2 h-2 rounded-full bg-emerald-600 shrink-0"
               />
               <span className="font-semibold text-[var(--ps-ink)] truncate">
-                {tunedRoomMeta?.isServerManaged
-                  ? "Public Listening Booth"
-                  : tunedRoomMeta?.isPublic
-                    ? "Public Study Room"
-                    : "Live Synced Room"}
+                Private Study Room
                 {tunedRoomMeta?.vibeTag ? ` · ${tunedRoomMeta.vibeTag}` : ""}
               </span>
               <span className="text-[var(--ps-muted)] font-mono tabular-nums whitespace-nowrap">
-                · Today we have {liveListenerCount}{" "}
-                {liveListenerCount === 1 ? "listener" : "listeners"}
+                · {liveListenerCount}{" "}
+                {liveListenerCount === 1 ? "student" : "students"} synced
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -9714,14 +9221,14 @@ export default function PopStudio() {
             <div className="flex items-center gap-2 min-w-0">
               <span
                 aria-hidden="true"
-                className="w-2 h-2 rounded-full bg-[#FA2D48] animate-pulse shrink-0"
+                className="w-2 h-2 rounded-full bg-[#E11D48] shrink-0"
               />
               <span className="font-semibold text-[var(--ps-ink)] truncate">
-                Broadcasting {liveRoomSession.isPublic ? "Publicly" : "Live"}
+                Private Study Room Active
               </span>
               <span className="text-[var(--ps-muted)] font-mono tabular-nums whitespace-nowrap">
-                · Today we have {liveListenerCount}{" "}
-                {liveListenerCount === 1 ? "listener" : "listeners"} in your booth
+                · {liveListenerCount}{" "}
+                {liveListenerCount === 1 ? "student" : "students"} synced
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -9738,7 +9245,7 @@ export default function PopStudio() {
               <button
                 type="button"
                 onClick={handleStopLiveRoom}
-                className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-red-500 whitespace-nowrap shrink-0"
+                className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0"
               >
                 End Room
               </button>
@@ -9841,7 +9348,6 @@ export default function PopStudio() {
               onLoadTracksInBooth={handleLoadSelectedTracksInBooth}
               onLoadAlbumInBooth={(album) => void handleLoadAlbumInBooth(album)}
               onEnterCurrentBooth={() => void handleLaunchRadioFromCrate()}
-              onTriggerLocalFiles={() => fileInputRef.current?.click()}
               onSelectStarterCrate={(crate) => {
                 const text = crate.songs.join("\n");
                 setSongText(text);
@@ -9868,13 +9374,13 @@ export default function PopStudio() {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                   <p className="text-xs font-medium text-[var(--ps-muted)]">
-                    One-time sign-up setup · {studioSettings.stationFrequency || "98.4 FM"} ·{" "}
+                    First-Time Study Setup ·{" "}
                     <span className="font-mono tabular-nums">
                       1 free playlist (up to 50 tracks)
                     </span>
                   </p>
                   <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-                    Pick your starter playlist.
+                    Build your starter study playlist.
                   </h1>
                 </div>
 
@@ -9931,6 +9437,7 @@ export default function PopStudio() {
                       <CrateOrbAssistant
                         stationName={studioSettings.stationName}
                         prefersReducedMotion={prefersReducedMotion}
+                        collectedAlbums={collectedAlbums}
                         rundownSeeds={
                           tracks.length > 0
                             ? tracks
@@ -9947,6 +9454,7 @@ export default function PopStudio() {
                         }
                         onApplyTracks={handleApplyOrbTracks}
                         onAppendToRundown={handleAppendOrbLines}
+                        onOpenStore={handleOpenShop}
                       />
                     ) : (
                       <div className="rounded-2xl liquid-glass-subtle p-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--ps-border)]">
@@ -9985,7 +9493,6 @@ export default function PopStudio() {
                         {(
                           [
                             { id: "tracklist", label: "Tracklist & Links" },
-                            { id: "local", label: "Local Audio" },
                             { id: "curated", label: "Starter Crates" },
                           ] as const
                         ).map((tab) => {
@@ -10002,8 +9509,8 @@ export default function PopStudio() {
                               }}
                               className={
                                 active
-                                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
                               }
                             >
                               {tab.label}
@@ -10149,52 +9656,6 @@ export default function PopStudio() {
                           )}
                         </div>
                       </div>
-                    ) : crateSourceTab === "local" ? (
-                      <div
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          setIsDraggingAudio(true);
-                        }}
-                        onDragLeave={() => setIsDraggingAudio(false)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setIsDraggingAudio(false);
-                          const droppedFiles = Array.from(e.dataTransfer.files ?? []);
-                          if (droppedFiles.length > 0) {
-                            void processLocalAudioFiles(droppedFiles);
-                          }
-                        }}
-                        className={
-                          isDraggingAudio
-                            ? "rounded-[24px] border-2 border-dashed border-[var(--ps-accent)] bento-lavender p-8 sm:p-10 text-center transition-colors"
-                            : "rounded-[24px] border-2 border-dashed border-[var(--ps-border)] liquid-glass-subtle p-8 sm:p-10 text-center transition-colors"
-                        }
-                      >
-                        <div className="w-12 h-12 mx-auto rounded-2xl liquid-glass-control flex items-center justify-center text-[var(--ps-ink)]">
-                          <Upload className="w-5 h-5" aria-hidden="true" />
-                        </div>
-                        <h2 className="mt-4 font-display text-lg font-semibold text-[var(--ps-ink)]">
-                          Drop your music folder or audio tracks here
-                        </h2>
-                        <p className="mt-1.5 text-xs sm:text-sm text-[var(--ps-muted)] max-w-md mx-auto">
-                          Play full-length MP3, M4A, WAV, FLAC, or OGG files straight from your computer while your hosts pull album art and stories automatically.
-                        </p>
-                        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                          <button
-                            type="button"
-                            disabled={isBuildingPlaylist}
-                            onClick={() => fileInputRef.current?.click()}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold transition-colors disabled:opacity-60"
-                          >
-                            <Upload className="w-4 h-4" aria-hidden="true" />
-                            <span>
-                              {isBuildingPlaylist
-                                ? "Reading tracks…"
-                                : "Choose Audio Files"}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {STARTER_CRATES.map((crate, crateIdx) => {
@@ -10280,17 +9741,6 @@ export default function PopStudio() {
                       </button>
                     </div>
 
-                    {crateSourceTab !== "local" && (
-                      <button
-                        type="button"
-                        disabled={isBuildingPlaylist}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Or upload MP3 / WAV files</span>
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -10469,8 +9919,8 @@ export default function PopStudio() {
                             onClick={() => handleToggleYoutubeFullSongs(true)}
                             className={
                               studioSettings.youtubeFullSongs
-                                ? "inline-flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm"
-                                : "inline-flex items-center justify-center gap-1.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white"
+                                ? "inline-flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm"
+                                : "inline-flex items-center justify-center gap-1.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white"
                             }
                           >
                             <Youtube className="w-3.5 h-3.5 text-[#FF0000]" aria-hidden="true" />
@@ -10483,8 +9933,8 @@ export default function PopStudio() {
                             onClick={() => handleToggleYoutubeFullSongs(false)}
                             className={
                               !studioSettings.youtubeFullSongs
-                                ? "py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm"
-                                : "py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white"
+                                ? "py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm"
+                                : "py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white"
                             }
                           >
                             30s Previews
@@ -10521,8 +9971,8 @@ export default function PopStudio() {
                                 }}
                                 className={
                                   selected
-                                    ? "py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm"
-                                    : "py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white"
+                                    ? "py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm"
+                                    : "py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white"
                                 }
                               >
                                 {opt.label}
@@ -10572,17 +10022,6 @@ export default function PopStudio() {
                     <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Shuffle</span>
                   </button>
-
-                  {tracks.some((t) => !t.isLocalFile) && (
-                    <button
-                      type="button"
-                      onClick={() => matchFileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                    >
-                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Match MP3s</span>
-                    </button>
-                  )}
 
                   <button
                     type="button"
@@ -10909,8 +10348,6 @@ export default function PopStudio() {
                       setIsJCardOpen(true);
                     }}
                     onTogglePlayPause={() => void handleTogglePlayPause()}
-                    onSkip={handleSkip}
-                    onJumpToTrack={handleJumpToTrack}
                     onSeek={handleSeek}
                     isDetached={detachMode !== "none"}
                     onToggleDetach={() => void handleToggleDetach()}
@@ -11055,31 +10492,7 @@ export default function PopStudio() {
                       <span className="hidden sm:inline">Fade</span>
                     </button>
 
-                    <div className="flex items-center gap-4 sm:gap-5">
-                      <motion.button
-                        type="button"
-                        whileTap={prefersReducedMotion || isFocusLocked || tunedRoomId !== null ? undefined : { scale: 0.92 }}
-                        disabled={tracks.length === 0 || isFocusLocked || tunedRoomId !== null}
-                        onClick={handlePreviousTrack}
-                        aria-label={
-                          tunedRoomId !== null
-                            ? "Synced to live booth host"
-                            : isFocusLocked
-                              ? "Previous track locked during study session"
-                              : "Previous track (Left Arrow or K)"
-                        }
-                        title={
-                          tunedRoomId !== null
-                            ? "Synced to live booth host"
-                            : isFocusLocked
-                              ? "Locked during Focus Lock"
-                              : "Previous track (← / K)"
-                        }
-                        className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ps-ink)] hover:bg-black/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      >
-                        <SkipBack className="w-5 h-5 fill-current" aria-hidden="true" />
-                      </motion.button>
-
+                    <div className="flex items-center justify-center">
                       <motion.button
                         type="button"
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.93 }}
@@ -11101,30 +10514,6 @@ export default function PopStudio() {
                             aria-hidden="true"
                           />
                         )}
-                      </motion.button>
-
-                      <motion.button
-                        type="button"
-                        whileTap={prefersReducedMotion || isFocusLocked || tunedRoomId !== null ? undefined : { scale: 0.92 }}
-                        disabled={tracks.length === 0 || isFocusLocked || tunedRoomId !== null}
-                        onClick={handleSkip}
-                        aria-label={
-                          tunedRoomId !== null
-                            ? "Synced to live booth host"
-                            : isFocusLocked
-                              ? "Skip forward locked during study session"
-                              : "Skip forward (Right Arrow or J)"
-                        }
-                        title={
-                          tunedRoomId !== null
-                            ? "Synced to live booth host"
-                            : isFocusLocked
-                              ? "Locked during Focus Lock"
-                              : "Skip forward (→ / J)"
-                        }
-                        className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ps-ink)] hover:bg-black/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      >
-                        <SkipForward className="w-5 h-5 fill-current" aria-hidden="true" />
                       </motion.button>
                     </div>
 
@@ -11240,26 +10629,26 @@ export default function PopStudio() {
                 />
 
                 <section
-                  aria-label="Host transcript"
+                  aria-label="Study and host liner notes"
                   className="p-5 sm:p-6 flex flex-col min-h-[180px]"
                 >
                   <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--ps-border)]">
                     <div className="min-w-0">
                       <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
-                        Liner Notes
+                        Study &amp; Liner Notes
                       </h2>
                       <p className="text-[11px] text-[var(--ps-muted)] truncate">
                         {(liveRoomSession || tunedRoomId) && liveListenerCount > 0
-                          ? `Today: ${liveListenerCount} ${liveListenerCount === 1 ? "listener" : "listeners"} · ${effectiveShowName}`
+                          ? `${liveListenerCount} ${liveListenerCount === 1 ? "student" : "students"} synced · ${effectiveShowName}`
                           : breakKind === "intro" && turns.length > 0
-                            ? `Show Intro · ${effectiveShowName}`
+                            ? `Session Intro · ${effectiveShowName}`
                             : breakKind === "outro" && turns.length > 0
-                              ? `Show Outro · ${effectiveShowName}`
+                              ? `Session Wrap-Up · ${effectiveShowName}`
                               : breakKind === "station-id" && turns.length > 0
-                                ? `Station ID · ${effectiveShowName}`
+                                ? `Study Break Check-In · ${effectiveShowName}`
                                 : isDeepDive
-                                  ? `Deep Dive · ${effectiveShowName}`
-                                  : `Campus Study Notes · ${effectiveShowName}`}
+                                  ? `Track Deep Dive · ${effectiveShowName}`
+                                  : `Host Notes · ${effectiveShowName}`}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -11273,7 +10662,7 @@ export default function PopStudio() {
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                         >
                           <Share2 className="w-3 h-3 text-[var(--ps-muted)]" aria-hidden="true" />
-                          <span>{liveRoomSession ? "Live" : "Go Live"}</span>
+                          <span>{liveRoomSession ? "Room" : "Invite"}</span>
                         </button>
                       )}
                       <button
@@ -11407,135 +10796,24 @@ export default function PopStudio() {
                   </div>
                 </section>
 
-                {(liveRoomSession !== null || tunedRoomId !== null) && (
-                  <section
-                    aria-label="Live study desk check-ins"
-                    className="border-t border-[var(--ps-border)] px-5 sm:px-6 py-4 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-[var(--ps-muted)]">
-                        Desk Check-Ins ({liveCheckIns.length})
-                      </h3>
-                      <span className="text-[11px] font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                        Today: {liveListenerCount} in booth
-                      </span>
-                    </div>
-
-                    <form onSubmit={handleSubmitRoomCheckIn} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        maxLength={28}
-                        value={checkInAlias}
-                        onChange={(e) => setCheckInAlias(e.target.value)}
-                        placeholder={authUser?.displayName?.split(" ")[0] || "Name / Major"}
-                        aria-label="Your study name or major"
-                        className="sm:w-28 rounded-xl bg-[var(--ps-ink)]/[0.04] border border-[var(--ps-border)] px-2.5 py-1.5 text-xs text-[var(--ps-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]/35"
-                      />
-                      <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                        <input
-                          type="text"
-                          maxLength={80}
-                          value={checkInGoal}
-                          onChange={(e) => setCheckInGoal(e.target.value)}
-                          placeholder="What are you working on tonight?"
-                          aria-label="What are you working on tonight?"
-                          className="flex-1 min-w-0 rounded-xl bg-[var(--ps-ink)]/[0.04] border border-[var(--ps-border)] px-2.5 py-1.5 text-xs text-[var(--ps-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]/35"
-                        />
-                        <button
-                          type="submit"
-                          aria-label="Post study check-in"
-                          className="w-8 h-8 rounded-xl bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] flex items-center justify-center shrink-0"
-                        >
-                          <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </form>
-
-                    {liveCheckIns.length > 0 ? (
-                      <div className="max-h-[116px] overflow-y-auto studio-scroll space-y-1.5 pr-1">
-                        {[...liveCheckIns].reverse().map((item) => (
-                          <div
-                            key={item.id}
-                            className="text-xs leading-snug flex items-baseline justify-between gap-2 rounded-xl liquid-glass-subtle px-2.5 py-1.5"
-                          >
-                            <p className="min-w-0 break-words">
-                              <span className="font-semibold text-[var(--ps-ink)] mr-1.5">
-                                {item.alias}
-                              </span>
-                              <span className="text-[var(--ps-muted)]">{item.focusGoal}</span>
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-[var(--ps-muted)]">
-                        Drop what assignment or reading you&apos;re locking into alongside others in the booth.
-                      </p>
-                    )}
-                  </section>
-                )}
-
-                {/* Hairline-Separated Up Next Queue */}
+                {/* Always-Open Request a Song Panel */}
                 <section
-                  aria-label="Up next"
-                  className="border-t border-[var(--ps-border)] p-5 sm:p-6 liquid-glass-subtle flex-1"
+                  aria-label="Request a song"
+                  className="border-t border-[var(--ps-border)] p-5 sm:p-6 liquid-glass-subtle flex-1 space-y-3"
                 >
-                  <div className="flex items-center justify-between gap-2 pb-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
                       <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)] whitespace-nowrap">
-                        Up Next
+                        Request a Song
                       </h2>
-                      <span className="text-xs font-mono tabular-nums text-[var(--ps-muted)] whitespace-nowrap">
-                        {currentIndex + 1} / {tracks.length}
-                      </span>
-                      {isFocusLocked && (
-                        <Lock className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
-                      )}
+                      <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                        {tunedRoomId
+                          ? "Queue a song to play next in this study session"
+                          : "Search any song to queue it up for your study break"}
+                      </p>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div
-                        role="tablist"
-                        aria-label="Up next display mode"
-                        className="inline-flex items-center p-0.5 rounded-full obsidian-dock"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={upNextView === "crate"}
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            setUpNextView("crate");
-                          }}
-                          className={
-                            upNextView === "crate"
-                              ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold shadow-sm whitespace-nowrap shrink-0"
-                              : "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-white/75 hover:text-white text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors"
-                          }
-                        >
-                          <Layers className="w-3 h-3" aria-hidden="true" />
-                          <span>Crate</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={upNextView === "list"}
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            setBridgeAnchorTrackId(null);
-                            setUpNextView("list");
-                          }}
-                          className={
-                            upNextView === "list"
-                              ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#111318] text-[11px] font-semibold shadow-sm whitespace-nowrap shrink-0"
-                              : "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-white/75 hover:text-white text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors"
-                          }
-                        >
-                          <ListMusic className="w-3 h-3" aria-hidden="true" />
-                          <span>List</span>
-                        </button>
-                      </div>
-
+                    {tunedRoomId === null && (
                       <button
                         type="button"
                         disabled={isFocusLocked}
@@ -11550,210 +10828,88 @@ export default function PopStudio() {
                         <Sparkles className="w-3 h-3 text-[var(--ps-accent)]" aria-hidden="true" />
                         <span>Choose Tracks</span>
                       </button>
-
-                      <button
-                        type="button"
-                        disabled={isFocusLocked}
-                        aria-expanded={!isFocusLocked && isRequestOpen}
-                        title={
-                          isFocusLocked
-                            ? "Queue edits locked during study timer"
-                            : "Request a song next"
-                        }
-                        onClick={() => {
-                          if (isFocusLocked) return;
-                          vinylSfx.playSoftSwitch();
-                          setIsRequestOpen((prev) => !prev);
-                        }}
-                        className={
-                          !isFocusLocked && isRequestOpen
-                            ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
-                            : "inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                        }
-                      >
-                        {!isFocusLocked && isRequestOpen ? (
-                          <X className="w-3 h-3" aria-hidden="true" />
-                        ) : (
-                          <Plus className="w-3 h-3" aria-hidden="true" />
-                        )}
-                        <span>{!isFocusLocked && isRequestOpen ? "Close" : "Request"}</span>
-                      </button>
-                    </div>
+                    )}
                   </div>
 
-                  {!isFocusLocked && isRequestOpen && (
-                    <div className="mb-3 p-3 rounded-2xl liquid-glass-surface space-y-2">
-                      <div className="relative">
-                        <Search
-                          className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                          aria-hidden="true"
-                        />
-                        <input
-                          type="text"
-                          value={requestQuery}
-                          onChange={(e) => setRequestQuery(e.target.value)}
-                          placeholder="Search song to request next…"
-                          aria-label="Search song to request next"
-                          className="w-full rounded-xl liquid-glass-subtle pl-8 pr-3 py-1.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                        />
-                      </div>
-
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         type="text"
-                        value={requestNote}
-                        onChange={(e) => setRequestNote(e.target.value)}
-                        maxLength={120}
-                        placeholder="Optional study note (e.g. Finals chapter 4 sprint)"
-                        aria-label="Optional study note"
-                        className="w-full rounded-xl liquid-glass-subtle px-3 py-1.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        value={requestQuery}
+                        onChange={(e) => setRequestQuery(e.target.value)}
+                        placeholder="Search song or artist to request…"
+                        aria-label="Search song or artist to request"
+                        className="w-full rounded-xl liquid-glass-surface pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                       />
-
-                      {(isSearchingRequests || requestResults.length > 0) &&
-                        requestQuery.trim().length >= 2 && (
-                          <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-40 overflow-y-auto studio-scroll">
-                            {isSearchingRequests && requestResults.length === 0 ? (
-                              <p className="px-3 py-2 text-[11px] text-[var(--ps-muted)]">
-                                Searching songs…
-                              </p>
-                            ) : (
-                              requestResults.map((result) => (
-                                <button
-                                  key={result.id}
-                                  type="button"
-                                  onClick={() => handleQueueRequestTrack(result)}
-                                  className="w-full px-2.5 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.03] transition-colors"
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
-                                      {result.title}
-                                    </p>
-                                    <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                      {result.artist}
-                                    </p>
-                                  </div>
-                                  <span className="text-[11px] font-semibold text-[var(--ps-ink)] shrink-0">
-                                    Queue Next
-                                  </span>
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        )}
                     </div>
-                  )}
 
-                  {upNextTracks.length === 0 ? (
-                    <p className="py-5 text-center text-xs text-[var(--ps-muted)]">
-                      {autoDjEnabled
-                        ? "Auto-DJ will queue more tracks shortly."
-                        : loopEnabled
-                          ? "Crate will loop back to track 1 after this."
-                          : "Final track of the crate."}
-                    </p>
-                  ) : upNextView === "crate" ? (
-                    <CrateFlipbook
-                      upNextItems={upNextTracks}
-                      currentTrack={currentTrack}
-                      failedArtIds={failedArtIds}
-                      onArtError={(trackId) =>
-                        setFailedArtIds((prev) => ({
-                          ...prev,
-                          [trackId]: true,
-                        }))
-                      }
-                      canPlayTrackFn={(track) =>
-                        canPlayTrack(track, studioSettings.youtubeFullSongs)
-                      }
-                      isDarkAmbient={effectivePalette.isDarkAmbient}
-                      isFocusLocked={isFocusLocked}
-                      bridgeAnchorTrackId={bridgeAnchorTrackId}
-                      armedBridge={armedBridge}
-                      onJumpToTrack={handleJumpToTrack}
-                      onBridgeWithNowPlaying={handleBridgeWithNowPlaying}
-                      onSelectForPair={handleSelectSleeveForPair}
-                      onCancelPairing={handleCancelBridgePairing}
-                      onClearArmedBridge={handleClearArmedBridge}
-                      onPlayArmedBridgeNow={handlePlayArmedBridgeNow}
+                    <input
+                      type="text"
+                      value={requestNote}
+                      onChange={(e) => setRequestNote(e.target.value)}
+                      maxLength={120}
+                      placeholder="Optional dedication or study note (e.g. Finals chapter 4 sprint)"
+                      aria-label="Optional dedication or study note"
+                      className="w-full rounded-xl liquid-glass-surface px-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                     />
-                  ) : (
-                    <ul className="max-h-[250px] overflow-y-auto studio-scroll divide-y divide-[var(--ps-border)]">
-                      {upNextTracks.map(({ track, idx }) => {
-                        const playable = canPlayTrack(
-                          track,
-                          studioSettings.youtubeFullSongs,
-                        );
-                        const chapter = chapterByTrackIndex.get(idx);
-                        const isSideBStart =
-                          studioSettings.deckMode === "cassette" &&
-                          cassetteSplit.sideB.length > 0 &&
-                          idx === cassetteSplit.splitIndex;
-                        return (
-                          <motion.li
-                            key={track.id}
-                            layout={!prefersReducedMotion}
-                            transition={{
-                              type: "spring",
-                              stiffness: 320,
-                              damping: 28,
-                            }}
-                          >
-                            {isSideBStart && (
-                              <div className="pt-2 pb-1 px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ps-muted)] border-b border-[var(--ps-border)]">
-                                <span>Side B</span>
-                                <span>{cassetteSplit.sideB.length} tracks</span>
-                              </div>
-                            )}
-                            {chapter && (
-                              <div className="pt-2 pb-1 px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ps-muted)] border-b border-[var(--ps-border)]">
-                                <span>{chapter.label}</span>
-                                <span>{chapter.timeLabel}</span>
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              disabled={!playable || isFocusLocked}
-                              onClick={() => handleJumpToTrack(idx)}
-                              className="group w-full py-2.5 px-1.5 -mx-1.5 rounded-xl flex items-center gap-3 text-left hover:bg-black/[0.03] disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                            >
-                              <div className="w-10 h-10 rounded-xl overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
-                                {track.art && !failedArtIds[track.id] ? (
-                                  <img
-                                    src={track.art}
-                                    alt={`${track.title} cover`}
-                                    referrerPolicy="no-referrer"
-                                    onError={() =>
-                                      setFailedArtIds((prev) => ({
-                                        ...prev,
-                                        [track.id]: true,
-                                      }))
-                                    }
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <Disc3
-                                    className="w-4 h-4 text-[var(--ps-muted)]/65"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
 
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs sm:text-sm font-medium text-[var(--ps-ink)] truncate">
-                                  {track.title}
-                                </p>
-                                <p className="text-[11px] sm:text-xs text-[var(--ps-muted)] truncate">
-                                  {track.artist}
-                                  {track.requestNote
-                                    ? ` · Req: ${track.requestNote}`
-                                    : ""}
-                                  {!playable ? " · No preview" : ""}
-                                </p>
-                              </div>
-                            </button>
-                          </motion.li>
-                        );
-                      })}
-                    </ul>
+                    {(isSearchingRequests || requestResults.length > 0) &&
+                      requestQuery.trim().length >= 2 && (
+                        <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-48 overflow-y-auto studio-scroll liquid-glass-surface">
+                          {isSearchingRequests && requestResults.length === 0 ? (
+                            <p className="px-3 py-2.5 text-[11px] text-[var(--ps-muted)]">
+                              Searching songs…
+                            </p>
+                          ) : (
+                            requestResults.map((result) => (
+                              <button
+                                key={result.id}
+                                type="button"
+                                onClick={() => handleQueueRequestTrack(result)}
+                                className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.04] transition-colors"
+                              >
+                                <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
+                                  {result.art ? (
+                                    <img
+                                      src={result.art}
+                                      alt={`${result.title} cover`}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Disc3
+                                      className="w-3.5 h-3.5 text-[var(--ps-muted)]/65"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
+                                    {result.title}
+                                  </p>
+                                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                    {result.artist}
+                                  </p>
+                                </div>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold shrink-0">
+                                  <Plus className="w-3 h-3" aria-hidden="true" />
+                                  <span>Request</span>
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                  </div>
+
+                  {lastRequestedLabel && (
+                    <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                      Requested next: {lastRequestedLabel}
+                    </p>
                   )}
                 </section>
               </aside>
@@ -11801,8 +10957,8 @@ export default function PopStudio() {
                       }}
                       className={
                         selected
-                          ? "px-3 py-1 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                          : "px-3 py-1 rounded-full text-white/75 hover:text-white disabled:opacity-45 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                          ? "px-3 py-1 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                          : "px-3 py-1 rounded-full text-white/80 hover:text-white disabled:opacity-45 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
                       }
                     >
                       {option.label}
@@ -11837,14 +10993,12 @@ export default function PopStudio() {
                     }
                   >
                     <InfinityIcon
-                      className={
-                        isFetchingAutoDj
-                          ? "w-3.5 h-3.5 animate-pulse shrink-0"
-                          : "w-3.5 h-3.5 shrink-0"
-                      }
+                      className="w-3.5 h-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="hidden lg:inline">Auto-DJ</span>
+                    <span className="hidden lg:inline">
+                      {isFetchingAutoDj ? "Auto-DJ…" : "Auto-DJ"}
+                    </span>
                   </button>
 
                   <button
@@ -12097,8 +11251,6 @@ export default function PopStudio() {
         hosts={hosts}
         hostFormat={studioSettings.hostFormat}
         banterMode={banterMode}
-        autoDjEnabled={autoDjEnabled}
-        loopEnabled={loopEnabled}
         activeHostSlot={activeHostSlot}
         activeHostName={activeHostName}
         turns={turns}
@@ -12125,11 +11277,28 @@ export default function PopStudio() {
           setIsJCardOpen(true);
         }}
         onTogglePlayPause={() => void handleTogglePlayPause()}
-        onPreviousTrack={handlePreviousTrack}
-        onSkip={handleSkip}
-        onJumpToTrack={handleJumpToTrack}
         onSeek={handleSeek}
         onToggleMute={toggleMute}
+      />
+
+      <PreBoothTimerModal
+        open={isPreBoothTimerOpen}
+        showName={effectiveShowName}
+        trackCount={tracks.length}
+        selectedMinutes={studyMinutes}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
+        onSelectMinutes={handleSelectStudyMinutes}
+        onStartWithTimer={handleConfirmPreBoothTimer}
+        onSkipTimer={handleSkipPreBoothTimer}
+      />
+
+      <StudyRewardModal
+        reward={rewardPopupData}
+        isSignedIn={Boolean(authUser)}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
+        onOpenShop={handleOpenShop}
+        onOpenStreaks={handleOpenStreaks}
+        onClose={() => setRewardPopupData(null)}
       />
         </>
       )}

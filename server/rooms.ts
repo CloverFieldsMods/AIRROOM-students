@@ -7,13 +7,13 @@ import { sanitizeHostDuo } from "../src/lib/hosts.ts";
 import { sanitizeStudioSettings } from "../src/lib/studioSettings.ts";
 import { lookupPlaylist } from "./itunes.ts";
 import { generateBanterScript } from "./llm.ts";
+import { enrichTracksWithYoutube, lookupYoutubeMatch } from "./youtube.ts";
 import type {
   BanterMode,
   BanterTurn,
   LiveRoomState,
   PlaybackPhase,
   PressingVariant,
-  PublicRoomCheckIn,
   PublicRoomSummary,
   ShareSnapshotPayload,
   Track,
@@ -25,7 +25,8 @@ const MAX_SNAPSHOTS = 400;
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
 export const PUBLIC_COMMONS_ROOM_ID = "campus-study-booth";
 const COMMONS_BREAK_MS = 10_000;
-const COMMONS_TRACK_MS = 32_000;
+const FALLBACK_FULL_SONG_SEC = 210;
+const FALLBACK_PREVIEW_SEC = 30;
 const COMMONS_SEED_QUERY = [
   "Frank Ocean - Pink + White",
   "Clairo - Sofia",
@@ -116,6 +117,9 @@ function sanitizeTrackList(rawTracks: unknown): Track[] {
             .slice(0, 6)
         : undefined,
       matched: Boolean(preview || t.youtubeId),
+      ...(typeof t.durationSec === "number" && Number.isFinite(t.durationSec) && t.durationSec > 0
+        ? { durationSec: Math.min(3600, Math.round(t.durationSec)) }
+        : {}),
       ...(typeof t.requestNote === "string" && t.requestNote.trim()
         ? { requestNote: t.requestNote.trim().slice(0, 140) }
         : {}),
@@ -241,28 +245,6 @@ function sanitizeTurnsList(raw: unknown): BanterTurn[] {
   return out;
 }
 
-function sanitizeCheckIns(raw: unknown): PublicRoomCheckIn[] {
-  if (!Array.isArray(raw)) return [];
-  const out: PublicRoomCheckIn[] = [];
-  for (const item of raw.slice(-24)) {
-    if (!item || typeof item !== "object") continue;
-    const row = item as Partial<PublicRoomCheckIn>;
-    const alias = typeof row.alias === "string" ? row.alias.trim().slice(0, 32) : "";
-    const focusGoal = typeof row.focusGoal === "string" ? row.focusGoal.trim().slice(0, 90) : "";
-    if (!alias && !focusGoal) continue;
-    out.push({
-      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, 24) : generateShortId(8),
-      alias: alias || "Student",
-      focusGoal: focusGoal || "Deep focus session",
-      createdAt:
-        typeof row.createdAt === "number" && Number.isFinite(row.createdAt)
-          ? row.createdAt
-          : Date.now(),
-    });
-  }
-  return out;
-}
-
 function sanitizeRoomPhase(raw: unknown): PlaybackPhase {
   if (
     raw === "loading-break" ||
@@ -347,10 +329,6 @@ function buildSanitizedRoomState(
       typeof patch.trackStartedAt === "number" && Number.isFinite(patch.trackStartedAt)
         ? patch.trackStartedAt
         : prev?.trackStartedAt,
-    checkIns:
-      patch.checkIns !== undefined
-        ? sanitizeCheckIns(patch.checkIns)
-        : prev?.checkIns ?? [],
     listenerCount,
     updatedAt: Date.now(),
   };
@@ -452,13 +430,19 @@ async function runCommonsBroadcastStep(isInitialJoin = false): Promise<void> {
     }
     const now = Date.now();
     const count = room.clients.size;
+    const activeTrack = room.state.tracks[room.state.currentIndex] ?? room.state.tracks[0];
+    const trackDurationSec = activeTrack?.youtubeId
+      ? activeTrack.durationSec && activeTrack.durationSec > 45
+        ? activeTrack.durationSec
+        : FALLBACK_FULL_SONG_SEC
+      : FALLBACK_PREVIEW_SEC;
     room.lastActivityAt = now;
     room.state = {
       ...room.state,
       phase: "playing-track",
       isPlaying: true,
       currentTime: 0,
-      duration: 30,
+      duration: trackDurationSec,
       trackStartedAt: now,
       activeTurnIndex: -1,
       statusLine:
@@ -482,7 +466,7 @@ async function runCommonsBroadcastStep(isInitialJoin = false): Promise<void> {
         updatedAt: Date.now(),
       };
       void runCommonsBroadcastStep(false);
-    }, COMMONS_TRACK_MS);
+    }, trackDurationSec * 1000 + 2500);
     commonsCycleTimer.unref?.();
   }, COMMONS_BREAK_MS);
   commonsCycleTimer.unref?.();
@@ -500,12 +484,13 @@ export async function ensureCampusPublicBoothReady(): Promise<RoomRecord | null>
   commonsInitPromise = (async () => {
     try {
       const playlist = await lookupPlaylist(COMMONS_SEED_QUERY);
-      const playableTracks = sanitizeTrackList(playlist.tracks).filter(
+      const baseTracks = sanitizeTrackList(playlist.tracks).filter(
         (t) => Boolean(t.preview || t.youtubeId),
       );
-      if (playableTracks.length === 0) {
+      if (baseTracks.length === 0) {
         return null;
       }
+      const playableTracks = await enrichTracksWithYoutube(baseTracks, baseTracks.length);
 
       const hosts = sanitizeHostDuo(undefined);
       const settings = sanitizeStudioSettings({
@@ -513,14 +498,15 @@ export async function ensureCampusPublicBoothReady(): Promise<RoomRecord | null>
         banterLength: "short",
         stationFrequency: "99.3 FM",
         stationTagline: "Campus Study Commons · Ages 18-26",
-        customVibe: "Late-night campus study sprint, warm synth & indie focus tracks",
+        customVibePrompt: "Late-night campus study sprint, warm synth & indie focus tracks",
+        youtubeFullSongs: true,
       });
 
       let initialTurns: BanterTurn[] = [
         {
           host: hosts[0].name,
           slot: "A",
-          text: "Welcome to AIRROOM Campus Commons — pull up a chair, drop your focus goal, and lock in for this study block.",
+          text: "Welcome to AIRROOM Campus Commons — pull up a chair and lock in for this study block.",
         },
         {
           host: hosts[1].name,
@@ -569,7 +555,6 @@ export async function ensureCampusPublicBoothReady(): Promise<RoomRecord | null>
           isServerManaged: true,
           vibeTag: "Campus Study Commons · Ages 18–26",
           statusLine: "Open study booth · Join to tune in together",
-          checkIns: [],
         },
         0,
       );
@@ -651,7 +636,6 @@ export function listPublicRooms(): PublicRoomSummary[] {
       listenerCount: room.clients.size,
       isServerManaged: Boolean(room.state.isServerManaged),
       vibeTag: room.state.vibeTag,
-      checkInCount: room.state.checkIns?.length ?? 0,
       updatedAt: room.state.updatedAt,
     });
   }
@@ -868,27 +852,49 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         return;
       }
 
-      if (msg.type === "room:check-in") {
+      if (msg.type === "room:request-song") {
         if (!joinedRoom) return;
-        const rawAlias = typeof msg.alias === "string" ? msg.alias.trim().slice(0, 32) : "";
-        const rawGoal = typeof msg.focusGoal === "string" ? msg.focusGoal.trim().slice(0, 90) : "";
-        if (!rawAlias && !rawGoal) return;
-        const nextEntry: PublicRoomCheckIn = {
-          id: generateShortId(8),
-          alias: rawAlias || "Student",
-          focusGoal: rawGoal || "Study sprint",
-          createdAt: Date.now(),
-        };
-        const existingCheckIns = joinedRoom.state.checkIns ?? [];
-        const updatedCheckIns = [...existingCheckIns, nextEntry].slice(-24);
+        const sanitized = sanitizeTrackList([msg.track])[0];
+        if (!sanitized) return;
+
+        let enrichedTrack: Track = sanitized;
+        if (!enrichedTrack.youtubeId) {
+          try {
+            const yt = await lookupYoutubeMatch(sanitized.title, sanitized.artist);
+            if (yt.videoId) {
+              enrichedTrack = {
+                ...sanitized,
+                youtubeId: yt.videoId,
+                youtubeCandidates: yt.candidates,
+                durationSec: yt.durationSec ?? sanitized.durationSec ?? null,
+                matched: true,
+              };
+            }
+          } catch {
+            // Keep preview fallback if YouTube lookup fails
+          }
+        }
+
+        if (!joinedRoom) return;
+        const prevTracks = joinedRoom.state.tracks;
+        const insertIndex = Math.min(
+          prevTracks.length,
+          Math.max(0, joinedRoom.state.currentIndex + 1),
+        );
+        const nextTracks = [...prevTracks];
+        nextTracks.splice(insertIndex, 0, enrichedTrack);
+        const trimmedTracks = nextTracks.slice(0, 50);
+
         joinedRoom.lastActivityAt = Date.now();
         joinedRoom.state = {
           ...joinedRoom.state,
-          checkIns: updatedCheckIns,
+          tracks: trimmedTracks,
+          statusLine: `Requested next: "${enrichedTrack.title}" by ${enrichedTrack.artist}`,
           listenerCount: joinedRoom.clients.size,
           updatedAt: Date.now(),
         };
         broadcastRoomState(joinedRoom);
+        return;
       }
     });
 

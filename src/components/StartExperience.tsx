@@ -116,7 +116,7 @@ function ParallaxMediaFrame({
   return (
     <div
       ref={frameRef}
-      className={`relative w-full ${aspectClassName} rounded-[28px] overflow-hidden border border-[var(--ps-border)] bg-[#E4DEF9] shadow-[0_24px_56px_-24px_rgba(24,20,56,0.22)]`}
+      className={`relative w-full ${aspectClassName} rounded-[28px] overflow-hidden border border-[var(--ps-border)] bg-[#EAE6DD] shadow-[0_24px_56px_-24px_rgba(23,25,32,0.18)]`}
     >
       {!failed ? (
         <motion.img
@@ -128,8 +128,8 @@ function ParallaxMediaFrame({
           className="w-full h-full object-cover will-change-transform"
         />
       ) : (
-        <div className="w-full h-full bg-gradient-to-br from-[#DCD4FB] via-[#ECE8FC] to-[#F9DFB8] flex flex-col items-center justify-center gap-3 p-6 text-center text-[#111318]">
-          <div className="w-14 h-14 rounded-2xl bg-white/80 flex items-center justify-center shadow-sm">
+        <div className="w-full h-full bg-gradient-to-br from-[#F0EFFA] via-[#F5F3EE] to-[#FCF3DF] flex flex-col items-center justify-center gap-3 p-6 text-center text-[#171920]">
+          <div className="w-14 h-14 rounded-2xl bg-white/85 flex items-center justify-center shadow-sm">
             {fallbackIcon}
           </div>
           <p className="font-display text-base font-semibold">{fallbackCaption}</p>
@@ -412,7 +412,7 @@ export default function StartExperience({
           </h1>
 
           <p className="text-base sm:text-lg text-[var(--ps-muted)] max-w-[62ch] leading-relaxed">
-            Drop in track titles, streaming links, or local audio files.{" "}
+            Drop in track titles or streaming links.{" "}
             {studioSettings.hostFormat === "solo"
               ? `${hosts[0].name} steps into the booth`
               : `${hosts[0].name} and ${hosts[1].name} step into the booth`}{" "}
@@ -468,7 +468,7 @@ export default function StartExperience({
               Type songs in any order. We pull the pressing.
             </h2>
             <p className="text-sm sm:text-base text-[var(--ps-muted)] leading-relaxed max-w-[54ch]">
-              Paste plain track names, Apple Music or Spotify links, or drag local MP3, WAV, and FLAC files directly into the crate. Artwork, release years, and playable streams align automatically.
+              Paste plain track names or Apple Music and Spotify links directly into the crate. Artwork, release years, and playable streams align automatically.
             </p>
           </div>
 
@@ -523,7 +523,7 @@ export default function StartExperience({
             fallbackIcon={<Disc3 className="w-6 h-6 text-[#111318]" aria-hidden="true" />}
             fallbackCaption="Vinyl Crate & Track Matching"
             sceneKicker="Scene 02 · The Record Crate"
-            sceneTitle="Sleeve art, Discogs pressings, and local audio files"
+            sceneTitle="Sleeve art, Discogs pressings, and instant mixes"
             prefersReducedMotion={prefersReducedMotion}
             aspectClassName="aspect-[16/9] lg:aspect-auto lg:h-full lg:min-h-[440px]"
           />
@@ -614,7 +614,7 @@ export default function StartExperience({
                   key={idx}
                   className={
                     teaserState === "playing" && !prefersReducedMotion
-                      ? "w-1 rounded-full bg-current opacity-85 animate-pulse"
+                      ? "w-1 rounded-full bg-current opacity-85 animate-bounce"
                       : "w-1 rounded-full bg-current opacity-30"
                   }
                   style={{
@@ -707,7 +707,7 @@ export default function StartExperience({
         </h2>
 
         <p className="text-sm sm:text-base text-[var(--ps-muted)] max-w-lg mx-auto leading-relaxed">
-          Queue a tracklist, drop your local audio folder, or let the studio curate a broadcast in seconds.
+          Queue a tracklist, pick a starter crate, or build your own collection for study sessions.
         </p>
 
         <div className="pt-2">

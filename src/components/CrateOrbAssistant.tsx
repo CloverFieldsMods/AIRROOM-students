@@ -1,37 +1,30 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
-  Compass,
   Disc3,
   Flame,
   Headphones,
   ListPlus,
   Moon,
   Play,
-  Plus,
   RefreshCw,
   Search,
+  ShoppingBag,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
   Sun,
   X,
 } from "lucide-react";
-import { curateOrbSmart, searchSongsSmart } from "../lib/apiClient";
 import { vinylSfx } from "../lib/sfx";
-import type { Track } from "../types";
-
-export type OrbMatchPillar = "age" | "artist" | "genre" | "sound" | "tempo";
-export type OrbTempoEnergy = "match" | "slow" | "mid" | "upbeat" | "high";
-export type OrbArtistDiscovery = "close" | "balanced" | "discover";
+import type { CollectedAlbum, Track } from "../types";
 
 interface CrateOrbAssistantProps {
   stationName: string;
   prefersReducedMotion: boolean;
+  collectedAlbums?: CollectedAlbum[];
   rundownSeeds?: string[];
   defaultOpen?: boolean;
   allowAppend?: boolean;
@@ -40,170 +33,107 @@ interface CrateOrbAssistantProps {
     meta: { note: string; stationTitle: string },
   ) => void;
   onAppendToRundown: (linesText: string, note: string) => void;
+  onOpenStore?: () => void;
 }
 
-type OrbStep = 1 | 2 | 3 | 4 | 5 | "results";
 type OrbVisualState = "idle" | "react" | "analyzing" | "ready";
+type OrbVibeId = "balanced" | "focus" | "cozy" | "upbeat" | "late-night";
 
-interface PickedFavorite {
+interface CollectionTrackEntry {
   key: string;
-  query: string;
+  track: Track;
+  albumTitle: string;
+}
+
+const VIBE_OPTIONS: Array<{
+  id: OrbVibeId;
   title: string;
-  artist: string;
-  art: string | null;
-}
-
-interface OrbDnaSummary {
-  ageLabel: string;
-  artistLabel: string;
-  genreLabel: string;
-  soundLabel: string;
-  tempoLabel?: string;
-}
-
-const ROUND_LABELS: Array<{ round: 1 | 2 | 3 | 4 | 5; name: string }> = [
-  { round: 1, name: "3 Anthems" },
-  { round: 2, name: "Scene" },
-  { round: 3, name: "Pace" },
-  { round: 4, name: "Wildcard" },
-  { round: 5, name: "Set Size" },
-];
-
-const QUICK_FAVORITE_SETS: Array<
-  Array<{ query: string; title: string; artist: string }>
-> = [
-  [
-    { query: "Dua Lipa - Illusion", title: "Illusion", artist: "Dua Lipa" },
-    { query: "Ellie Goulding - Close To Me", title: "Close To Me", artist: "Ellie Goulding" },
-    { query: "Lola Young - Conceited", title: "Conceited", artist: "Lola Young" },
-    { query: "Sabrina Carpenter - Espresso", title: "Espresso", artist: "Sabrina Carpenter" },
-    { query: "RAYE - Escapism.", title: "Escapism.", artist: "RAYE" },
-    { query: "Chappell Roan - Good Luck, Babe!", title: "Good Luck, Babe!", artist: "Chappell Roan" },
-  ],
-  [
-    { query: "Daft Punk - Get Lucky", title: "Get Lucky", artist: "Daft Punk" },
-    { query: "Sade - Smooth Operator", title: "Smooth Operator", artist: "Sade" },
-    { query: "Fleetwood Mac - Dreams", title: "Dreams", artist: "Fleetwood Mac" },
-    { query: "Frank Ocean - Pink + White", title: "Pink + White", artist: "Frank Ocean" },
-    { query: "Tame Impala - The Less I Know the Better", title: "The Less I Know the Better", artist: "Tame Impala" },
-    { query: "Jungle - Back On 74", title: "Back On 74", artist: "Jungle" },
-  ],
-  [
-    { query: "Stevie Wonder - Sir Duke", title: "Sir Duke", artist: "Stevie Wonder" },
-    { query: "Beach House - Space Song", title: "Space Song", artist: "Beach House" },
-    { query: "Men I Trust - Show Me How", title: "Show Me How", artist: "Men I Trust" },
-    { query: "SZA - Snooze", title: "Snooze", artist: "SZA" },
-    { query: "Olivia Dean - Dive", title: "Dive", artist: "Olivia Dean" },
-    { query: "Kaytranada - 10%", title: "10%", artist: "Kaytranada" },
-  ],
-];
-
-const SCENE_CARDS = [
+  hint: string;
+  keywords: RegExp;
+  icon: typeof Sparkles;
+}> = [
   {
-    id: "Main Character / Baddie",
-    title: "Main Character",
-    prompt: "Walking in like you own the room",
-    icon: Flame,
-  },
-  {
-    id: "Upbeat & Sunny",
-    title: "Windows Down",
-    prompt: "Bright skies & zero stress",
-    icon: Sun,
-  },
-  {
-    id: "Getting Ready / Nail Salon",
-    title: "Getting Ready",
-    prompt: "Mirror check, nails & confidence",
+    id: "balanced",
+    title: "Balanced Mix",
+    hint: "Even blend across your shelf",
+    keywords: /.*/,
     icon: Sparkles,
   },
   {
-    id: "Chill & Cozy",
-    title: "Cozy Recharge",
-    prompt: "Warm drink, soft lighting",
+    id: "focus",
+    title: "Deep Focus",
+    hint: "Steady, low-distraction flow",
+    keywords:
+      /ambient|lofi|lo-fi|instrumental|jazz|classical|chill|electronic|indie|study|soft|dream|acoustic/i,
     icon: Headphones,
   },
   {
-    id: "Late-Night Focus",
-    title: "Midnight Drive",
-    prompt: "Neon streets & locked-in groove",
+    id: "cozy",
+    title: "Calm & Cozy",
+    hint: "Warm acoustic, R&B & soul",
+    keywords:
+      /soul|r&b|neo-soul|folk|acoustic|jazz|ballad|warm|slow|rain|coffee|soft|mellow|lounge/i,
+    icon: Sun,
+  },
+  {
+    id: "upbeat",
+    title: "Upbeat Flow",
+    hint: "Bright hooks & steady energy",
+    keywords:
+      /pop|dance|funk|disco|house|electronic|rock|indie|sun|summer|groove|party|upbeat/i,
+    icon: Flame,
+  },
+  {
+    id: "late-night",
+    title: "Late-Night Desk",
+    hint: "Moody midnight groove",
+    keywords:
+      /r&b|synth|electronic|alternative|dark|night|midnight|moon|space|shadow|after|dream|noir/i,
     icon: Moon,
   },
-  {
-    id: "Moody / Heartbreak",
-    title: "Heartbreak Arc",
-    prompt: "Feelings turned all the way up",
-    icon: Disc3,
-  },
 ];
 
-const TEMPO_CARDS: Array<{
-  id: OrbTempoEnergy;
-  title: string;
-  hint: string;
-  bars: number;
-}> = [
-  { id: "match", title: "Match My Songs", hint: "Read my 3 picks", bars: 3 },
-  { id: "slow", title: "Slow Sway", hint: "60–95 BPM · mellow", bars: 1 },
-  { id: "mid", title: "Easy Strut", hint: "95–116 BPM · steady", bars: 2 },
-  { id: "upbeat", title: "Upbeat Bounce", hint: "114–134 BPM · pop pulse", bars: 3 },
-  { id: "high", title: "Full Rush", hint: "128+ BPM · dance floor", bars: 4 },
-];
+function normalizeKeyPart(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-const STYLE_CARDS = [
-  {
-    id: "Same Sound & Scene",
-    title: "Clone the Vibe",
-    hint: "Stay tight to my 3 picks",
-  },
-  {
-    id: "Fresh & Modern",
-    title: "2020s Wave",
-    hint: "Current hits & rising stars",
-  },
-  {
-    id: "Hidden Gems",
-    title: "Deep Crate Gems",
-    hint: "Under-the-radar finds",
-  },
-  {
-    id: "Smooth R&B / Soul",
-    title: "Velvet R&B / Soul",
-    hint: "Warm bass & smooth vocals",
-  },
-];
+function makeTrackKey(title: string, artist: string): string {
+  return `${normalizeKeyPart(title)}::${normalizeKeyPart(artist)}`;
+}
 
-const DISCOVERY_OPTIONS: Array<{ id: OrbArtistDiscovery; label: string }> = [
-  { id: "close", label: "More of my artists" },
-  { id: "balanced", label: "Balanced blend" },
-  { id: "discover", label: "Surprise me (new)" },
-];
+function parseNumericYear(raw?: string): number | null {
+  if (!raw) return null;
+  const match = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  if (!match) return null;
+  const y = Number.parseInt(match[1], 10);
+  return Number.isFinite(y) ? y : null;
+}
 
-const PILLAR_OPTIONS: Array<{ id: OrbMatchPillar; label: string }> = [
-  { id: "age", label: "Track Age" },
-  { id: "artist", label: "Artist" },
-  { id: "genre", label: "Genre" },
-  { id: "tempo", label: "Tempo" },
-  { id: "sound", label: "Sound" },
-];
-
-const SET_SIZE_CARDS = [
-  { count: 5, label: "5 tracks", hint: "Quick spin · ~17m" },
-  { count: 8, label: "8 tracks", hint: "Coffee break · ~27m" },
-  { count: 12, label: "12 tracks", hint: "Mini broadcast · ~40m" },
-  { count: 16, label: "16 tracks", hint: "Deep session · ~54m" },
-  { count: 20, label: "20 tracks", hint: "Full headliner · ~68m" },
-];
-
-const ANALYSIS_STAGES = [
-  "Reading original release years & BPM…",
-  "Mapping related artists & scene neighbors…",
-  "Scanning live mood playlists & genres…",
-  "Locking your 3 picks & sequencing the show…",
-];
+function sequenceWithArtistSpacing(tracks: Track[]): Track[] {
+  if (tracks.length <= 2) return tracks;
+  const remaining = [...tracks];
+  const ordered: Track[] = [];
+  while (remaining.length > 0) {
+    const prevArtist =
+      ordered.length > 0
+        ? normalizeKeyPart(ordered[ordered.length - 1].artist)
+        : "";
+    const nextIdx = remaining.findIndex(
+      (t) => normalizeKeyPart(t.artist) !== prevArtist,
+    );
+    const pickIdx = nextIdx >= 0 ? nextIdx : 0;
+    ordered.push(remaining.splice(pickIdx, 1)[0]);
+  }
+  return ordered;
+}
 
 function AuroraOrbGlyph({
-  size = 46,
+  size = 44,
   orbState = "idle",
   pulseKey = 0,
   reducedMotion = false,
@@ -239,52 +169,24 @@ function AuroraOrbGlyph({
           : busy
             ? { scale: [1, 1.07, 0.99, 1.05, 1] }
             : reacting
-              ? { scale: [1, 1.17, 0.97, 1] }
+              ? { scale: [1, 1.14, 0.98, 1] }
               : { scale: 1 }
       }
       transition={
         busy
           ? { duration: 2.0, repeat: Infinity, ease: "easeInOut" }
-          : { duration: 0.55, ease: "easeOut" }
+          : { duration: 0.45, ease: "easeOut" }
       }
       aria-hidden="true"
     >
       {!reducedMotion && pulseKey > 0 && (
-        <>
-          <motion.span
-            key={`r1-${pulseKey}`}
-            initial={{ opacity: 0.8, scale: 0.85 }}
-            animate={{ opacity: 0, scale: 1.75 }}
-            transition={{ duration: 0.72, ease: "easeOut" }}
-            className="pointer-events-none absolute inset-0 rounded-full border border-cyan-300/75"
-          />
-          <motion.span
-            key={`r2-${pulseKey}`}
-            initial={{ opacity: 0.65, scale: 0.88 }}
-            animate={{ opacity: 0, scale: 1.95 }}
-            transition={{ duration: 0.9, delay: 0.08, ease: "easeOut" }}
-            className="pointer-events-none absolute inset-0 rounded-full border border-pink-400/60"
-          />
-        </>
-      )}
-
-      {!reducedMotion && busy && (
-        <>
-          <motion.span
-            animate={{ rotate: 360 }}
-            transition={{ duration: 4.2, repeat: Infinity, ease: "linear" }}
-            className="pointer-events-none absolute -inset-2 rounded-full border border-dashed border-cyan-300/60"
-          >
-            <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.95)]" />
-          </motion.span>
-          <motion.span
-            animate={{ rotate: -360 }}
-            transition={{ duration: 6.4, repeat: Infinity, ease: "linear" }}
-            className="pointer-events-none absolute -inset-3.5 rounded-full border border-dotted border-pink-400/50"
-          >
-            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-pink-400 shadow-[0_0_8px_rgba(244,114,182,0.95)]" />
-          </motion.span>
-        </>
+        <motion.span
+          key={`r1-${pulseKey}`}
+          initial={{ opacity: 0.75, scale: 0.85 }}
+          animate={{ opacity: 0, scale: 1.7 }}
+          transition={{ duration: 0.65, ease: "easeOut" }}
+          className="pointer-events-none absolute inset-0 rounded-full border border-cyan-300/70"
+        />
       )}
 
       <span
@@ -292,9 +194,9 @@ function AuroraOrbGlyph({
           !reducedMotion ? "aurora-orb-halo" : ""
         }`}
         style={{
-          opacity: busy || orbState === "ready" ? 0.95 : 0.68,
+          opacity: busy || orbState === "ready" ? 0.9 : 0.62,
           background:
-            "radial-gradient(circle at 30% 25%, rgba(0,229,255,0.45), transparent 55%), radial-gradient(circle at 75% 35%, rgba(168,85,247,0.45), transparent 55%), radial-gradient(circle at 40% 80%, rgba(255,59,127,0.45), transparent 60%)",
+            "radial-gradient(circle at 30% 25%, rgba(0,229,255,0.42), transparent 55%), radial-gradient(circle at 75% 35%, rgba(168,85,247,0.42), transparent 55%), radial-gradient(circle at 40% 80%, rgba(255,59,127,0.42), transparent 60%)",
         }}
       />
 
@@ -306,7 +208,7 @@ function AuroraOrbGlyph({
           background:
             "radial-gradient(circle at 22% 18%, #073245 0%, #09132E 44%, #1A0E33 72%, #470B25 100%)",
           boxShadow:
-            "inset 0 1px 2px rgba(255,255,255,0.34), inset 0 -5px 10px rgba(4,4,16,0.75), 0 6px 18px -4px rgba(10,16,42,0.5)",
+            "inset 0 1px 2px rgba(255,255,255,0.34), inset 0 -5px 10px rgba(4,4,16,0.75), 0 6px 18px -4px rgba(10,16,42,0.45)",
         }}
       >
         <div
@@ -330,7 +232,6 @@ function AuroraOrbGlyph({
             <clipPath id={clipId}>
               <circle cx="50" cy="50" r="49" />
             </clipPath>
-
             <linearGradient
               id={cyanGradId}
               x1="15"
@@ -343,7 +244,6 @@ function AuroraOrbGlyph({
               <stop offset="50%" stopColor="#00B4FF" stopOpacity="0.82" />
               <stop offset="100%" stopColor="#2EE6A6" stopOpacity="0.55" />
             </linearGradient>
-
             <linearGradient
               id={violetGradId}
               x1="25"
@@ -356,7 +256,6 @@ function AuroraOrbGlyph({
               <stop offset="55%" stopColor="#6366F1" stopOpacity="0.82" />
               <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.72" />
             </linearGradient>
-
             <linearGradient
               id={roseGradId}
               x1="20"
@@ -369,7 +268,6 @@ function AuroraOrbGlyph({
               <stop offset="55%" stopColor="#FB7185" stopOpacity="0.8" />
               <stop offset="100%" stopColor="#F472B6" stopOpacity="0.45" />
             </linearGradient>
-
             <linearGradient
               id={aquaWispyId}
               x1="8"
@@ -382,7 +280,6 @@ function AuroraOrbGlyph({
               <stop offset="50%" stopColor="#7DD3FC" stopOpacity="0.88" />
               <stop offset="100%" stopColor="#A78BFA" stopOpacity="0.55" />
             </linearGradient>
-
             <radialGradient id={coreGradId} cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#FFFFFF" stopOpacity="1" />
               <stop offset="28%" stopColor="#FFFFFF" stopOpacity="0.96" />
@@ -390,7 +287,6 @@ function AuroraOrbGlyph({
               <stop offset="78%" stopColor="#F472B6" stopOpacity="0.22" />
               <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
             </radialGradient>
-
             <radialGradient id={rimGradId} cx="50%" cy="50%" r="50%">
               <stop offset="58%" stopColor="#030712" stopOpacity="0" />
               <stop offset="86%" stopColor="#030712" stopOpacity="0.34" />
@@ -410,13 +306,7 @@ function AuroraOrbGlyph({
                   fill={`url(#${roseGradId})`}
                   opacity="0.9"
                 />
-                <path
-                  d="M48 50 C30 56, 20 82, 46 84 C68 85, 74 62, 48 50 Z"
-                  fill="#FF4D8D"
-                  opacity="0.45"
-                />
               </g>
-
               <g
                 className={`${!reducedMotion ? "aurora-petal-b" : ""} ${
                   !reducedMotion ? speedClass : ""
@@ -427,13 +317,7 @@ function AuroraOrbGlyph({
                   fill={`url(#${violetGradId})`}
                   opacity="0.88"
                 />
-                <path
-                  d="M50 50 C34 22, 68 12, 74 42 C78 62, 60 66, 50 50 Z"
-                  fill="#818CF8"
-                  opacity="0.52"
-                />
               </g>
-
               <g
                 className={`${!reducedMotion ? "aurora-petal-a" : ""} ${
                   !reducedMotion ? speedClass : ""
@@ -445,7 +329,6 @@ function AuroraOrbGlyph({
                   opacity="0.92"
                 />
               </g>
-
               <g
                 className={`${!reducedMotion ? "aurora-petal-b" : ""} ${
                   !reducedMotion ? speedClass : ""
@@ -458,7 +341,6 @@ function AuroraOrbGlyph({
                 />
               </g>
             </g>
-
             <circle
               cx="50"
               cy="50"
@@ -468,7 +350,6 @@ function AuroraOrbGlyph({
                 !reducedMotion && busy ? "aurora-core-busy" : ""
               }`}
             />
-
             <circle cx="50" cy="50" r="50" fill={`url(#${rimGradId})`} />
             <circle
               cx="50"
@@ -488,443 +369,332 @@ function AuroraOrbGlyph({
 export default function CrateOrbAssistant({
   stationName,
   prefersReducedMotion,
-  rundownSeeds = [],
+  collectedAlbums = [],
   defaultOpen = false,
   allowAppend = true,
   onApplyTracks,
   onAppendToRundown,
+  onOpenStore,
 }: CrateOrbAssistantProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [step, setStep] = useState<OrbStep>(1);
+  const [view, setView] = useState<"setup" | "results">("setup");
 
-  // Round 1: 3 Anthem Slots
-  const [selectedFavorites, setSelectedFavorites] = useState<PickedFavorite[]>([]);
-  const [favSearchQuery, setFavSearchQuery] = useState("");
-  const [favSearchResults, setFavSearchResults] = useState<Track[]>([]);
-  const [isSearchingFavs, setIsSearchingFavs] = useState(false);
-  const [favDropdownOpen, setFavDropdownOpen] = useState(false);
-  const [quickSetIndex, setQuickSetIndex] = useState(0);
-  const favSearchBoxRef = useRef<HTMLDivElement | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [chipOffset, setChipOffset] = useState(0);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
-  // Round 2: Scene / Vibe
-  const [selectedMood, setSelectedMood] = useState<string>("Upbeat & Sunny");
-  const [customMood, setCustomMood] = useState<string>("");
-
-  // Round 3: Pace / Tempo
-  const [tempoEnergy, setTempoEnergy] = useState<OrbTempoEnergy>("match");
-
-  // Round 4: Crate Strategy & Artist Wildcard
-  const [selectedFlavor, setSelectedFlavor] = useState<string>("Same Sound & Scene");
-  const [customFlavor, setCustomFlavor] = useState<string>("");
-  const [artistDiscovery, setArtistDiscovery] =
-    useState<OrbArtistDiscovery>("balanced");
-
-  // Round 5: Set Size & optional DNA tuning
+  const [selectedVibe, setSelectedVibe] = useState<OrbVibeId>("balanced");
   const [trackCount, setTrackCount] = useState<number>(8);
-  const [showTuning, setShowTuning] = useState(false);
-  const [matchPillars, setMatchPillars] = useState<OrbMatchPillar[]>([
-    "age",
-    "artist",
-    "genre",
-    "tempo",
-    "sound",
-  ]);
 
-  // Orb reaction & auto-advance timer
   const [orbPulseKey, setOrbPulseKey] = useState(0);
   const [isReacting, setIsReacting] = useState(false);
-  const [analysisStageIndex, setAnalysisStageIndex] = useState(0);
-  const autoAdvanceRef = useRef<number | null>(null);
 
-  // Results
-  const [isCurating, setIsCurating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [curatedTracks, setCuratedTracks] = useState<Track[]>([]);
-  const [curatedNote, setCuratedNote] = useState<string>("");
-  const [curatedTitle, setCuratedTitle] = useState<string>("");
-  const [curatedDna, setCuratedDna] = useState<OrbDnaSummary | null>(null);
+  const [curatedNote, setCuratedNote] = useState("");
+  const [curatedTitle, setCuratedTitle] = useState("");
   const [failedArtIds, setFailedArtIds] = useState<Record<string, boolean>>({});
   const [appendedNotice, setAppendedNotice] = useState(false);
-  const [excludedHistory, setExcludedHistory] = useState<string[]>([]);
+  const [excludedKeys, setExcludedKeys] = useState<string[]>([]);
 
-  const effectiveMood = customMood.trim() || selectedMood || "Easygoing mix";
-  const effectiveFlavor =
-    customFlavor.trim() || selectedFlavor || "Same Sound & Scene";
-  const quickSuggestions =
-    QUICK_FAVORITE_SETS[quickSetIndex % QUICK_FAVORITE_SETS.length];
+  // Flatten and deduplicate tracks strictly from the user's Record Shelf collection
+  const collectionTracks = useMemo<CollectionTrackEntry[]>(() => {
+    const orderedAlbums = [...collectedAlbums].sort(
+      (a, b) => a.shelfOrder - b.shelfOrder,
+    );
+    const seen = new Set<string>();
+    const list: CollectionTrackEntry[] = [];
 
-  const clearPendingAdvance = () => {
-    if (autoAdvanceRef.current !== null) {
-      window.clearTimeout(autoAdvanceRef.current);
-      autoAdvanceRef.current = null;
+    for (const album of orderedAlbums) {
+      for (const rawTrack of album.tracks) {
+        if (!rawTrack.title?.trim()) continue;
+        const enriched: Track = {
+          ...rawTrack,
+          album: rawTrack.album?.trim() || album.title,
+          year: rawTrack.year?.trim() || album.year,
+          genre: rawTrack.genre?.trim() || album.genre,
+          art: rawTrack.art || album.art || null,
+        };
+        const key = makeTrackKey(enriched.title, enriched.artist);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({
+          key,
+          track: enriched,
+          albumTitle: album.title,
+        });
+      }
     }
-  };
+    return list;
+  }, [collectedAlbums]);
 
-  useEffect(() => {
-    return () => clearPendingAdvance();
-  }, []);
-
-  const triggerOrbReact = (roundStepIndex?: number) => {
-    setOrbPulseKey((k) => k + 1);
-    setIsReacting(true);
-    if (typeof roundStepIndex === "number") {
-      vinylSfx.playQuizTap(roundStepIndex);
-    } else {
-      vinylSfx.playSoftSwitch();
+  const collectionByKey = useMemo(() => {
+    const map = new Map<string, CollectionTrackEntry>();
+    for (const entry of collectionTracks) {
+      map.set(entry.key, entry);
     }
-  };
+    return map;
+  }, [collectionTracks]);
 
-  const advanceToRound = (nextRound: OrbStep, delayMs = 240) => {
-    clearPendingAdvance();
-    if (delayMs <= 0 || prefersReducedMotion) {
-      setStep(nextRound);
-      return;
+  // Prune selected anchors if collection changes
+  const validSelectedAnchors = useMemo(
+    () =>
+      selectedKeys
+        .map((key) => collectionByKey.get(key))
+        .filter((entry): entry is CollectionTrackEntry => Boolean(entry)),
+    [selectedKeys, collectionByKey],
+  );
+
+  // Search strictly within the user's collection
+  const matchingCollectionTracks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return collectionTracks
+      .filter(
+        (entry) =>
+          entry.track.title.toLowerCase().includes(q) ||
+          entry.track.artist.toLowerCase().includes(q) ||
+          entry.albumTitle.toLowerCase().includes(q) ||
+          entry.track.genre.toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [collectionTracks, searchQuery]);
+
+  // Quick-pick chips sourced strictly from the user's collection
+  const collectionChips = useMemo(() => {
+    if (collectionTracks.length === 0) return [];
+    const total = collectionTracks.length;
+    const count = Math.min(6, total);
+    const step = total <= count ? 1 : Math.max(1, Math.floor(total / count));
+    const start = (chipOffset * 3) % total;
+    const picked: CollectionTrackEntry[] = [];
+    const used = new Set<string>();
+
+    for (let i = 0; i < total && picked.length < count; i++) {
+      const idx = (start + i * step) % total;
+      const item = collectionTracks[idx];
+      if (!used.has(item.key)) {
+        used.add(item.key);
+        picked.push(item);
+      }
     }
-    autoAdvanceRef.current = window.setTimeout(() => {
-      autoAdvanceRef.current = null;
-      setStep(nextRound);
-    }, delayMs);
-  };
+    return picked;
+  }, [collectionTracks, chipOffset]);
+
+  const effectiveTargetCount = useMemo(() => {
+    if (collectionTracks.length === 0) return 0;
+    return Math.min(trackCount, collectionTracks.length);
+  }, [trackCount, collectionTracks.length]);
 
   useEffect(() => {
     if (!isReacting) return;
-    const timer = window.setTimeout(() => setIsReacting(false), 620);
+    const timer = window.setTimeout(() => setIsReacting(false), 520);
     return () => window.clearTimeout(timer);
   }, [isReacting, orbPulseKey]);
 
   useEffect(() => {
-    if (!isCurating) {
-      setAnalysisStageIndex(0);
-      return;
-    }
-    const interval = window.setInterval(() => {
-      setAnalysisStageIndex((prev) => (prev + 1) % ANALYSIS_STAGES.length);
-    }, 1150);
-    return () => window.clearInterval(interval);
-  }, [isCurating]);
-
-  useEffect(() => {
-    const query = favSearchQuery.trim();
-    if (!isOpen || step !== 1 || query.length < 2) {
-      setFavSearchResults([]);
-      setIsSearchingFavs(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setIsSearchingFavs(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const found = await searchSongsSmart(query, 6, controller.signal);
-        if (!controller.signal.aborted) {
-          setFavSearchResults(found);
-          setFavDropdownOpen(true);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setFavSearchResults([]);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsSearchingFavs(false);
-        }
-      }
-    }, 220);
-
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [favSearchQuery, isOpen, step]);
-
-  useEffect(() => {
-    if (!favDropdownOpen) return;
+    if (!dropdownOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (
-        favSearchBoxRef.current &&
-        !favSearchBoxRef.current.contains(e.target as Node)
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
       ) {
-        setFavDropdownOpen(false);
+        setDropdownOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [favDropdownOpen]);
+  }, [dropdownOpen]);
 
-  const orbState: OrbVisualState = isCurating
-    ? "analyzing"
-    : isReacting
-      ? "react"
-      : step === "results"
-        ? "ready"
-        : "idle";
-
-  const getOrbHostLine = (): string => {
-    if (isCurating) return ANALYSIS_STAGES[analysisStageIndex];
-    if (step === "results") {
-      return `Ready — your ${curatedTracks.length}-track set is locked in with all your picks.`;
-    }
-    if (step === 1) {
-      if (selectedFavorites.length === 0) {
-        return "Round 1: Drop up to 3 anthems you never skip right now.";
-      }
-      if (selectedFavorites.length === 1) {
-        return `Nice start with ${selectedFavorites[0].title}. Pick 2 more or jump straight in!`;
-      }
-      if (selectedFavorites.length === 2) {
-        return `${selectedFavorites[0].title} + ${selectedFavorites[1].title} — room for 1 more wildcard.`;
-      }
-      return "All 3 slots locked! Ready for the scene round.";
-    }
-    if (step === 2) {
-      return customMood.trim()
-        ? `Got it — "${customMood.trim()}" energy. Hit Next when ready.`
-        : "Round 2: Tap a scene card and I'll jump straight to tempo.";
-    }
-    if (step === 3) {
-      return "Round 3: Tap how fast the room should move.";
-    }
-    if (step === 4) {
-      return "Round 4: Pick your crate direction and how adventurous to get.";
-    }
-    return "Final round: Choose your show length and press Build Mix.";
+  const triggerOrbReact = (toneIndex = 0) => {
+    setOrbPulseKey((k) => k + 1);
+    setIsReacting(true);
+    vinylSfx.playQuizTap(toneIndex);
   };
 
-  const addPickedFavorite = (fav: PickedFavorite) => {
-    const nextLength = selectedFavorites.some((item) => item.key === fav.key)
-      ? selectedFavorites.length - 1
-      : Math.min(3, selectedFavorites.length + 1);
-    triggerOrbReact(Math.max(0, nextLength - 1));
-    setSelectedFavorites((prev) => {
-      const existing = prev.find((item) => item.key === fav.key);
-      if (existing) {
-        return prev.filter((item) => item.key !== fav.key);
+  const toggleAnchorKey = (key: string) => {
+    setSelectedKeys((prev) => {
+      if (prev.includes(key)) {
+        triggerOrbReact(0);
+        return prev.filter((k) => k !== key);
       }
-      if (prev.length >= 3) {
-        return [...prev.slice(1), fav];
-      }
-      return [...prev, fav];
+      const next = prev.length >= 3 ? [...prev.slice(1), key] : [...prev, key];
+      triggerOrbReact(Math.min(2, next.length - 1));
+      return next;
     });
   };
 
-  const handleSelectSearchTrack = (track: Track) => {
-    const key = `${track.title.toLowerCase()}::${track.artist.toLowerCase()}`;
-    addPickedFavorite({
-      key,
-      query: `${track.artist} - ${track.title}`,
-      title: track.title,
-      artist: track.artist,
-      art: track.art,
-    });
-    setFavSearchQuery("");
-    setFavSearchResults([]);
-    setFavDropdownOpen(false);
-  };
+  const buildCollectionMix = (options?: {
+    isRemix?: boolean;
+    vibeOverride?: OrbVibeId;
+    countOverride?: number;
+  }): { tracks: Track[]; note: string; stationTitle: string } | null => {
+    if (collectionTracks.length === 0) return null;
 
-  const handleManualAddFavorite = () => {
-    const raw = favSearchQuery.trim();
-    if (!raw) return;
-    const parts = raw.split(/\s+-\s+|\s+by\s+/i);
-    const artist = parts.length > 1 ? parts[0].trim() : "Custom pick";
-    const title = parts.length > 1 ? parts.slice(1).join(" - ").trim() : raw;
-    addPickedFavorite({
-      key: raw.toLowerCase(),
-      query: raw,
-      title,
-      artist,
-      art: null,
-    });
-    setFavSearchQuery("");
-    setFavSearchResults([]);
-    setFavDropdownOpen(false);
-  };
+    const vibeId = options?.vibeOverride ?? selectedVibe;
+    const vibe = VIBE_OPTIONS.find((v) => v.id === vibeId) ?? VIBE_OPTIONS[0];
+    const requested = options?.countOverride ?? trackCount;
+    const targetCount = Math.max(1, Math.min(requested, collectionTracks.length));
 
-  const handleImportFromRundown = () => {
-    if (rundownSeeds.length === 0) return;
-    triggerOrbReact(2);
-    const imported: PickedFavorite[] = rundownSeeds.slice(0, 3).map((line) => {
-      const parts = line.split(/\s+-\s+|\s+by\s+/i);
-      const artist = parts.length > 1 ? parts[0].trim() : "From rundown";
-      const title = parts.length > 1 ? parts.slice(1).join(" - ").trim() : line;
-      return {
-        key: line.toLowerCase(),
-        query: line,
-        title,
-        artist,
-        art: null,
-      };
-    });
-    setSelectedFavorites(imported);
-  };
-
-  const handleToggleQuickChip = (chip: {
-    query: string;
-    title: string;
-    artist: string;
-  }) => {
-    const chipKey = `${chip.title.toLowerCase()}::${chip.artist.toLowerCase()}`;
-    const alreadyPicked = selectedFavorites.some(
-      (item) =>
-        item.key === chipKey ||
-        item.query.toLowerCase() === chip.query.toLowerCase(),
+    const anchorSet = new Set(validSelectedAnchors.map((a) => a.key));
+    const anchorArtists = new Set(
+      validSelectedAnchors.map((a) => normalizeKeyPart(a.track.artist)),
     );
-    if (alreadyPicked) {
-      triggerOrbReact(0);
-      setSelectedFavorites((prev) =>
-        prev.filter(
-          (item) =>
-            item.key !== chipKey &&
-            item.query.toLowerCase() !== chip.query.toLowerCase(),
-        ),
-      );
-      return;
-    }
-    addPickedFavorite({
-      key: chipKey,
-      query: chip.query,
-      title: chip.title,
-      artist: chip.artist,
-      art: null,
-    });
-  };
+    const anchorGenres = new Set(
+      validSelectedAnchors
+        .map((a) => a.track.genre.toLowerCase())
+        .filter(Boolean),
+    );
+    const anchorYears = validSelectedAnchors
+      .map((a) => parseNumericYear(a.track.year))
+      .filter((y): y is number => y !== null);
+    const medianYear =
+      anchorYears.length > 0
+        ? anchorYears.sort((a, b) => a - b)[Math.floor(anchorYears.length / 2)]
+        : null;
 
-  const handleRemoveFavorite = (key: string) => {
-    triggerOrbReact();
-    setSelectedFavorites((prev) => prev.filter((item) => item.key !== key));
-  };
-
-  const handleTogglePillar = (pillar: OrbMatchPillar) => {
-    triggerOrbReact();
-    setMatchPillars((prev) => {
-      if (prev.includes(pillar)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((p) => p !== pillar);
-      }
-      return [...prev, pillar];
-    });
-  };
-
-  const handleAdjustCount = (delta: number) => {
-    triggerOrbReact();
-    setTrackCount((prev) => Math.max(3, Math.min(25, prev + delta)));
-  };
-
-  const isTrackFavoriteMatch = (track: Track): boolean => {
-    const normTrackTitle = track.title
-      .toLowerCase()
-      .replace(/\s*\([^)]*\)/g, "")
-      .trim();
-    return selectedFavorites.some((f) => {
-      const fTitle = f.title
-        .toLowerCase()
-        .replace(/\s*\([^)]*\)/g, "")
-        .trim();
-      return (
-        normTrackTitle === fTitle ||
-        normTrackTitle.includes(fTitle) ||
-        fTitle.includes(normTrackTitle)
-      );
-    });
-  };
-
-  const runCurate = async (isPickAgain = false) => {
-    clearPendingAdvance();
-    triggerOrbReact(4);
-    setIsCurating(true);
-    setError(null);
-    setAppendedNotice(false);
-
-    const nextExclude = isPickAgain
-      ? Array.from(
-          new Set([
-            ...excludedHistory,
-            ...curatedTracks
-              .filter((t) => !isTrackFavoriteMatch(t))
-              .map((t) => `${t.artist} - ${t.title}`),
-          ]),
-        ).slice(-35)
+    const prevNonAnchorKeys = options?.isRemix
+      ? curatedTracks
+          .map((t) => makeTrackKey(t.title, t.artist))
+          .filter((k) => !anchorSet.has(k))
       : [];
+    const nextExclude = new Set(
+      options?.isRemix
+        ? [...excludedKeys, ...prevNonAnchorKeys].slice(-30)
+        : [],
+    );
 
-    if (!isPickAgain) {
-      setExcludedHistory([]);
+    const scoredPool = collectionTracks
+      .filter((entry) => !anchorSet.has(entry.key))
+      .map((entry) => {
+        let score = Math.random() * 8;
+        const blob = `${entry.track.title} ${entry.track.genre} ${entry.albumTitle}`.toLowerCase();
+
+        if (vibeId !== "balanced" && vibe.keywords.test(blob)) {
+          score += 14;
+        }
+        if (
+          entry.track.genre &&
+          anchorGenres.has(entry.track.genre.toLowerCase())
+        ) {
+          score += 10;
+        }
+        if (anchorArtists.has(normalizeKeyPart(entry.track.artist))) {
+          score += 6;
+        }
+        if (medianYear !== null) {
+          const y = parseNumericYear(entry.track.year);
+          if (y !== null) {
+            const diff = Math.abs(y - medianYear);
+            if (diff <= 6) score += 8 - diff;
+          }
+        }
+        if (nextExclude.has(entry.key)) {
+          score -= 22;
+        }
+        return { entry, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const anchorTracks = validSelectedAnchors.map((a) => a.track);
+    const remainingNeeded = Math.max(0, targetCount - anchorTracks.length);
+
+    // Spread picks across artists/albums first before doubling up
+    const pickedOthers: Track[] = [];
+    const artistCounts = new Map<string, number>();
+    for (const a of anchorTracks) {
+      const ak = normalizeKeyPart(a.artist);
+      artistCounts.set(ak, (artistCounts.get(ak) ?? 0) + 1);
     }
 
-    try {
-      const data = await curateOrbSmart({
-        favoriteSongs: selectedFavorites.map((f) => f.query),
-        mood: effectiveMood,
-        mixFlavor: effectiveFlavor,
-        tempoEnergy,
-        artistDiscovery,
-        count: trackCount,
-        stationName,
-        excludeTitles: nextExclude,
-        matchPillars,
-      });
+    for (const { entry } of scoredPool) {
+      if (pickedOthers.length >= remainingNeeded) break;
+      const ak = normalizeKeyPart(entry.track.artist);
+      if ((artistCounts.get(ak) ?? 0) >= 2) continue;
+      artistCounts.set(ak, (artistCounts.get(ak) ?? 0) + 1);
+      pickedOthers.push(entry.track);
+    }
 
-      if (isPickAgain) {
-        setExcludedHistory(nextExclude);
+    if (pickedOthers.length < remainingNeeded) {
+      const pickedSet = new Set(
+        pickedOthers.map((t) => makeTrackKey(t.title, t.artist)),
+      );
+      for (const { entry } of scoredPool) {
+        if (pickedOthers.length >= remainingNeeded) break;
+        if (pickedSet.has(entry.key)) continue;
+        pickedSet.add(entry.key);
+        pickedOthers.push(entry.track);
       }
-      setCuratedTracks(data.tracks);
-      setCuratedNote(
-        data.note || `Curated ${data.tracks.length} tracks around your picks.`,
-      );
-      setCuratedTitle(data.stationTitle || "Aurora Crate");
-      setCuratedDna(data.dnaSummary ?? null);
-      setFailedArtIds({});
-      setStep("results");
-      setOrbPulseKey((k) => k + 1);
-      setIsReacting(true);
-      vinylSfx.playQuizReveal();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Aurora Orb hit a snag while curating.",
-      );
-    } finally {
-      setIsCurating(false);
     }
+
+    const sequenced = sequenceWithArtistSpacing([
+      ...anchorTracks,
+      ...pickedOthers,
+    ]).slice(0, targetCount);
+
+    const stationTitle = `${vibe.title} · ${stationName || "Study"}`.slice(0, 64);
+    const note =
+      validSelectedAnchors.length > 0
+        ? `Picked ${sequenced.length} songs from your collection around ${validSelectedAnchors
+            .map((a) => a.track.title)
+            .join(", ")}.`
+        : `Picked ${sequenced.length} songs from your Record Shelf for ${vibe.title.toLowerCase()}.`;
+
+    if (options?.isRemix) {
+      setExcludedKeys(Array.from(nextExclude));
+    } else {
+      setExcludedKeys([]);
+    }
+
+    return { tracks: sequenced, note, stationTitle };
   };
 
-  const handleResetToStepOne = () => {
-    clearPendingAdvance();
-    triggerOrbReact();
-    setError(null);
-    setExcludedHistory([]);
-    setStep(1);
+  const handlePreviewMix = (isRemix = false) => {
+    const built = buildCollectionMix({ isRemix });
+    if (!built) return;
+    triggerOrbReact(3);
+    setCuratedTracks(built.tracks);
+    setCuratedNote(built.note);
+    setCuratedTitle(built.stationTitle);
+    setFailedArtIds({});
+    setAppendedNotice(false);
+    setView("results");
+    vinylSfx.playQuizReveal();
   };
 
-  const handleUseTracks = () => {
-    if (curatedTracks.length === 0) return;
-    onApplyTracks(curatedTracks, {
-      note: curatedNote,
-      stationTitle: curatedTitle,
+  const handleQuickSpinCollection = () => {
+    const built = buildCollectionMix({ isRemix: true });
+    if (!built) return;
+    triggerOrbReact(4);
+    onApplyTracks(built.tracks, {
+      note: built.note,
+      stationTitle: built.stationTitle,
     });
   };
 
-  const handleAddToRundown = () => {
-    if (curatedTracks.length === 0) return;
-    const linesText = curatedTracks
-      .map((track) => `${track.artist} - ${track.title}`)
-      .join("\n");
-    onAppendToRundown(linesText, curatedNote);
-    setAppendedNotice(true);
-  };
+  const orbState: OrbVisualState = isReacting
+    ? "react"
+    : view === "results"
+      ? "ready"
+      : "idle";
 
   const stepVariants = prefersReducedMotion
     ? { initial: { opacity: 1 }, animate: { opacity: 1 }, exit: { opacity: 1 } }
     : {
         initial: { opacity: 0, y: 6 },
         animate: { opacity: 1, y: 0 },
-        exit: { opacity: 0, y: -5 },
+        exit: { opacity: 0, y: -4 },
       };
 
-  const numericRound = step === "results" ? 6 : step;
+  const anchorKeySet = useMemo(
+    () => new Set(validSelectedAnchors.map((a) => a.key)),
+    [validSelectedAnchors],
+  );
 
   return (
     <div className="liquid-glass-surface rounded-[26px] overflow-hidden">
-      {/* Lavender Bento Quiz Banner Header */}
+      {/* Header Banner */}
       <div className="bento-lavender px-4 py-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
@@ -933,1161 +703,602 @@ export default function CrateOrbAssistant({
             setIsOpen((prev) => !prev);
           }}
           aria-expanded={isOpen}
-          className="flex items-center gap-3 min-w-0 flex-1 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111318] rounded-2xl"
+          className="flex items-center gap-3 min-w-0 flex-1 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171920] rounded-2xl"
         >
           <AuroraOrbGlyph
-            size={44}
+            size={42}
             orbState={orbState}
             pulseKey={orbPulseKey}
             reducedMotion={prefersReducedMotion}
           />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="font-display text-sm sm:text-[15px] font-semibold">
-                Aurora Orb · Sound Quiz
+                Aurora Orb · Collection Mixer
               </span>
-              <span className="text-[11px] opacity-75">
-                5 quick rounds
+              <span className="text-[11px] font-mono tabular-nums opacity-75">
+                {collectionTracks.length} in shelf
               </span>
             </div>
             <p className="text-xs opacity-80 truncate">
-              {isOpen
-                ? getOrbHostLine()
-                : "Play a 30-second music quiz and let the Aurora Orb build your Study Booth tracks."}
+              {collectionTracks.length === 0
+                ? "Collect albums in the Record Store so Aurora Orb can mix from your library."
+                : "Picks only from songs in your collection—choose a vibe or hit Quick Shuffle."}
             </p>
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            triggerOrbReact();
-            setIsOpen((prev) => !prev);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111318] hover:bg-[#242836] text-white text-xs font-semibold whitespace-nowrap shrink-0 shadow-sm transition-colors"
-        >
-          <span>{isOpen ? "Hide Quiz" : "Play Sound Quiz"}</span>
-          <ChevronDown
-            className={`w-3.5 h-3.5 opacity-80 transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-            aria-hidden="true"
-          />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {collectionTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={handleQuickSpinCollection}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/85 hover:bg-white text-[#171920] text-xs font-semibold whitespace-nowrap shadow-sm transition-colors"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Quick Shuffle</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              triggerOrbReact();
+              setIsOpen((prev) => !prev);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#171920] hover:bg-[#25304A] text-white text-xs font-semibold whitespace-nowrap shadow-sm transition-colors"
+          >
+            <span>{isOpen ? "Hide" : "Customize"}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                isOpen ? "rotate-180" : ""
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </div>
 
       <AnimatePresence initial={false}>
         {isOpen && (
           <motion.div
             key="orb-body"
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+            initial={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { opacity: 0, height: 0 }
+            }
             animate={
               prefersReducedMotion
                 ? { opacity: 1 }
                 : { opacity: 1, height: "auto" }
             }
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, height: 0 }
+            }
+            transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             className="overflow-hidden"
           >
             <div className="p-4 sm:p-5 space-y-4">
-              {/* Interactive 5-Round Progress Track */}
-              {!isCurating && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div
-                    className="flex items-center gap-1.5 flex-1 min-w-[14rem]"
-                    role="tablist"
-                    aria-label="Sound Quiz Rounds"
-                  >
-                    {ROUND_LABELS.map((item) => {
-                      const isCurrent = step === item.round;
-                      const isDone = numericRound > item.round;
-                      return (
-                        <button
-                          key={item.round}
-                          type="button"
-                          onClick={() => {
-                            clearPendingAdvance();
-                            triggerOrbReact(item.round - 1);
-                            setError(null);
-                            setStep(item.round);
-                          }}
-                          className="group flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-md py-1"
-                        >
-                          <div
-                            className={`h-1.5 rounded-full transition-colors ${
-                              isCurrent
-                                ? "bg-[var(--ps-accent)]"
-                                : isDone
-                                  ? "bg-[#9E8CF9]"
-                                  : "bg-[var(--ps-border)] group-hover:bg-[var(--ps-accent)]/40"
-                            }`}
-                          />
-                          <div className="mt-1 flex items-center gap-1 text-[10px] font-medium truncate">
-                            <span
-                              className={`font-mono tabular-nums ${
-                                isCurrent
-                                  ? "text-[var(--ps-ink)] font-semibold"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {item.round}
-                            </span>
-                            <span
-                              className={`hidden sm:inline truncate ${
-                                isCurrent
-                                  ? "text-[var(--ps-ink)] font-semibold"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {item.name}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
+              {collectionTracks.length === 0 ? (
+                <div className="rounded-2xl liquid-glass-subtle p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[var(--ps-ink)]">
+                      Your Record Shelf is empty
+                    </p>
+                    <p className="text-xs text-[var(--ps-muted)]">
+                      Aurora Orb only shows and picks songs from your collection. Collect albums in the Record Store or pick a Starter Crate to get started.
+                    </p>
                   </div>
-
-                  {step !== 1 && (
+                  {onOpenStore && (
                     <button
                       type="button"
-                      onClick={handleResetToStepOne}
-                      className="text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
+                      onClick={onOpenStore}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
                     >
-                      Restart
+                      <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Browse Record Store</span>
                     </button>
                   )}
                 </div>
-              )}
-
-              <AnimatePresence mode="wait">
-                {isCurating ? (
-                  <motion.div
-                    key="analyzing"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-                    className="py-7 flex flex-col items-center justify-center text-center gap-4"
-                  >
-                    <AuroraOrbGlyph
-                      size={88}
-                      orbState="analyzing"
-                      pulseKey={orbPulseKey}
-                      reducedMotion={prefersReducedMotion}
-                    />
-                    <div className="space-y-1.5 max-w-sm">
-                      <p className="font-display text-sm font-semibold text-[var(--ps-ink)]">
-                        Spinning up {trackCount} tracks…
-                      </p>
-                      <div className="h-5 flex items-center justify-center overflow-hidden">
-                        <AnimatePresence mode="wait">
-                          <motion.p
-                            key={analysisStageIndex}
-                            initial={
-                              prefersReducedMotion
-                                ? { opacity: 1 }
-                                : { opacity: 0, y: 6 }
-                            }
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={
-                              prefersReducedMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, y: -6 }
-                            }
-                            transition={{
-                              duration: prefersReducedMotion ? 0 : 0.22,
-                            }}
-                            className="text-xs font-medium text-[var(--ps-accent)]"
-                          >
-                            {ANALYSIS_STAGES[analysisStageIndex]}
-                          </motion.p>
-                        </AnimatePresence>
-                      </div>
-                      <p className="text-[11px] text-[var(--ps-muted)]">
-                        {effectiveMood} · {effectiveFlavor}
-                      </p>
-                    </div>
-                  </motion.div>
-                ) : step === 1 ? (
-                  <motion.div
-                    key="round-1"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-                    className="space-y-3.5"
-                  >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                          Drop 3 anthems you never skip
-                        </p>
-                        <p className="text-xs text-[var(--ps-muted)]">
-                          All 3 stay in your mix—and shape every track around them.
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono tabular-nums text-[var(--ps-muted)]">
-                        {selectedFavorites.length}/3 slots
-                      </span>
-                    </div>
-
-                    {/* Search Bar */}
-                    <div ref={favSearchBoxRef} className="relative">
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1 min-w-0">
-                          <Search
-                            className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                            aria-hidden="true"
-                          />
-                          <input
-                            type="text"
-                            value={favSearchQuery}
-                            onChange={(e) => setFavSearchQuery(e.target.value)}
-                            onFocus={() => {
-                              if (favSearchResults.length > 0) {
-                                setFavDropdownOpen(true);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                if (favSearchResults.length > 0) {
-                                  handleSelectSearchTrack(favSearchResults[0]);
-                                } else {
-                                  handleManualAddFavorite();
-                                }
-                              } else if (e.key === "Escape") {
-                                setFavDropdownOpen(false);
-                              }
-                            }}
-                            placeholder="Search song or artist (e.g. Dua Lipa, Lola Young, Espresso)..."
-                            aria-label="Search for favorite songs"
-                            className="w-full rounded-2xl liquid-glass-subtle pl-8 pr-3 py-2.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                          />
-                        </div>
-                        {favSearchQuery.trim() && (
-                          <button
-                            type="button"
-                            onClick={handleManualAddFavorite}
-                            className="inline-flex items-center gap-1 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
-                          >
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Add</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {favDropdownOpen &&
-                        (isSearchingFavs || favSearchResults.length > 0) && (
-                          <div
-                            role="listbox"
-                            aria-label="Song search suggestions"
-                            className="absolute left-0 right-0 z-30 mt-1.5 rounded-2xl liquid-glass-surface shadow-xl max-h-56 overflow-y-auto studio-scroll divide-y divide-[var(--ps-border)]"
-                          >
-                            {isSearchingFavs && favSearchResults.length === 0 ? (
-                              <p className="px-3.5 py-2.5 text-xs text-[var(--ps-muted)]">
-                                Searching catalog…
-                              </p>
-                            ) : (
-                              favSearchResults.map((track) => {
-                                const key = `${track.title.toLowerCase()}::${track.artist.toLowerCase()}`;
-                                const already = selectedFavorites.some(
-                                  (f) => f.key === key,
-                                );
-                                return (
-                                  <button
-                                    key={track.id}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={already}
-                                    onClick={() => handleSelectSearchTrack(track)}
-                                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-black/[0.03] transition-colors"
-                                  >
-                                    <div className="w-8 h-8 rounded-xl overflow-hidden liquid-glass-subtle shrink-0 flex items-center justify-center">
-                                      {track.art ? (
-                                        <img
-                                          src={track.art}
-                                          alt=""
-                                          referrerPolicy="no-referrer"
-                                          className="w-full h-full object-cover"
-                                        />
-                                      ) : (
-                                        <Disc3
-                                          className="w-4 h-4 text-[var(--ps-muted)]"
-                                          aria-hidden="true"
-                                        />
-                                      )}
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
-                                        {track.title}
-                                      </p>
-                                      <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                        {track.artist}
-                                        {track.year ? ` · ${track.year}` : ""}
-                                      </p>
-                                    </div>
-                                    <span className="text-[11px] font-semibold text-[var(--ps-ink)] shrink-0">
-                                      {already ? "Locked" : "+ Slot"}
-                                    </span>
-                                  </button>
-                                );
-                              })
-                            )}
-                          </div>
-                        )}
-                    </div>
-
-                    {/* 3 Tactile Pastel Bento Anthem Slots */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {[0, 1, 2].map((slotIdx) => {
-                        const fav = selectedFavorites[slotIdx];
-                        const slotBentoClass =
-                          slotIdx === 0
-                            ? "bento-amber"
-                            : slotIdx === 1
-                              ? "bento-sky"
-                              : "bento-mint";
-                        if (!fav) {
-                          return (
-                            <div
-                              key={`empty-${slotIdx}`}
-                              className="flex items-center gap-2.5 rounded-2xl border border-dashed border-[var(--ps-border)] liquid-glass-subtle px-3 py-2.5 text-[var(--ps-muted)]"
-                            >
-                              <span className="w-6 h-6 rounded-full liquid-glass-control flex items-center justify-center text-[11px] font-mono tabular-nums shrink-0">
-                                {slotIdx + 1}
-                              </span>
-                              <span className="text-[11px]">Empty anthem slot</span>
-                            </div>
-                          );
-                        }
-                        return (
-                          <motion.div
-                            key={fav.key}
-                            initial={
-                              prefersReducedMotion
-                                ? false
-                                : { opacity: 0, scale: 0.94 }
-                            }
-                            animate={{ opacity: 1, scale: 1 }}
-                            transition={{ duration: 0.18 }}
-                            className={`flex items-center gap-2 rounded-2xl ${slotBentoClass} px-2.5 py-2 min-w-0`}
-                          >
-                            <div className="w-7 h-7 rounded-xl overflow-hidden bg-white/50 shrink-0 flex items-center justify-center">
-                              {fav.art ? (
-                                <img
-                                  src={fav.art}
-                                  alt=""
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <Disc3
-                                  className="w-3.5 h-3.5 opacity-80"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[11px] font-semibold truncate">
-                                {fav.title}
-                              </p>
-                              <p className="text-[10px] opacity-75 truncate">
-                                {fav.artist}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveFavorite(fav.key)}
-                              aria-label={`Remove ${fav.title}`}
-                              className="w-6 h-6 rounded-full bg-white/45 hover:bg-white/75 flex items-center justify-center text-[#111318] shrink-0 transition-colors"
-                            >
-                              <X className="w-3 h-3" aria-hidden="true" />
-                            </button>
-                          </motion.div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Quick Draft Deck */}
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-[var(--ps-muted)]">
-                          Quick draft deck
-                        </span>
-                        <div className="flex items-center gap-3">
-                          {rundownSeeds.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleImportFromRundown}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-ink)] hover:underline whitespace-nowrap shrink-0"
-                            >
-                              <ListPlus className="w-3 h-3" aria-hidden="true" />
-                              <span>Pull from rundown</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerOrbReact();
-                              setQuickSetIndex((prev) => prev + 1);
-                            }}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Shuffle className="w-3 h-3" aria-hidden="true" />
-                            <span>Shuffle deck</span>
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {quickSuggestions.map((chip) => {
-                          const chipKey = `${chip.title.toLowerCase()}::${chip.artist.toLowerCase()}`;
-                          const isPicked = selectedFavorites.some(
-                            (item) =>
-                              item.key === chipKey ||
-                              item.query.toLowerCase() ===
-                                chip.query.toLowerCase(),
-                          );
-                          return (
-                            <button
-                              key={chip.query}
-                              type="button"
-                              onClick={() => handleToggleQuickChip(chip)}
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                                isPicked
-                                  ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
-                                  : "liquid-glass-control text-[var(--ps-ink)]"
-                              }`}
-                            >
-                              {isPicked && (
-                                <Check className="w-3 h-3" aria-hidden="true" />
-                              )}
-                              <span>
-                                {chip.artist} — {chip.title}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerOrbReact(0);
-                          setSelectedFavorites([]);
-                          advanceToRound(2, 0);
-                        }}
-                        className="text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Skip songs
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerOrbReact(1);
-                          advanceToRound(2, 0);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <span>
-                          {selectedFavorites.length === 3
-                            ? "Lock 3 & Play"
-                            : selectedFavorites.length > 0
-                              ? `Continue (${selectedFavorites.length})`
-                              : "Next Round"}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : step === 2 ? (
-                  <motion.div
-                    key="round-2"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-                    className="space-y-3"
-                  >
-                    <div>
-                      <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                        Where are we spinning this right now?
-                      </p>
-                      <p className="text-xs text-[var(--ps-muted)]">
-                        Tap a scene card to jump ahead—or write your own moment below.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {SCENE_CARDS.map((card) => {
-                        const Icon = card.icon;
-                        const active =
-                          !customMood.trim() && selectedMood === card.id;
-                        return (
-                          <button
-                            key={card.id}
-                            type="button"
-                            onClick={() => {
-                              triggerOrbReact(1);
-                              setSelectedMood(card.id);
-                              setCustomMood("");
-                              advanceToRound(3, 250);
-                            }}
-                            className={`text-left px-3.5 py-3 rounded-2xl border transition-all active:scale-[0.98] ${
-                              active
-                                ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                                : "liquid-glass-control border-[var(--ps-border)] text-[var(--ps-ink)]"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 text-xs font-semibold leading-tight">
-                              <Icon
-                                className="w-3.5 h-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span className="truncate">{card.title}</span>
-                            </div>
-                            <div
-                              className={`text-[11px] mt-1 leading-tight ${
-                                active
-                                  ? "text-[var(--ps-accent-ink)]/85"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {card.prompt}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={customMood}
-                        onChange={(e) => setCustomMood(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && customMood.trim()) {
-                            e.preventDefault();
-                            triggerOrbReact(1);
-                            advanceToRound(3, 0);
-                          }
-                        }}
-                        placeholder="Or write a custom scene (e.g. nail salon, rooftop pregame, rainy coffee)..."
-                        aria-label="Custom mood or scene"
-                        className="flex-1 min-w-0 rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      />
-                      {customMood.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerOrbReact(1);
-                            advanceToRound(3, 0);
-                          }}
-                          className="inline-flex items-center gap-1 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0"
-                        >
-                          <span>Go</span>
-                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearPendingAdvance();
-                          vinylSfx.playSoftSwitch();
-                          setStep(1);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Back</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerOrbReact(1);
-                          advanceToRound(3, 0);
-                        }}
-                        className="text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Next round →
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : step === 3 ? (
-                  <motion.div
-                    key="round-3"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-                    className="space-y-3"
-                  >
-                    <div>
-                      <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                        This or that: how fast should the room move?
-                      </p>
-                      <p className="text-xs text-[var(--ps-muted)]">
-                        Tap a pace card to lock your energy and move on.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {TEMPO_CARDS.map((option) => {
-                        const active = tempoEnergy === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            onClick={() => {
-                              triggerOrbReact(2);
-                              setTempoEnergy(option.id);
-                              advanceToRound(4, 250);
-                            }}
-                            className={`text-left px-3.5 py-3 rounded-2xl border transition-all active:scale-[0.98] ${
-                              active
-                                ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                                : "liquid-glass-control border-[var(--ps-border)] text-[var(--ps-ink)]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold leading-tight truncate">
-                                {option.title}
-                              </span>
-                              <span
-                                className="flex items-end gap-0.5 h-3 shrink-0"
-                                aria-hidden="true"
-                              >
-                                {[1, 2, 3, 4].map((lvl) => (
-                                  <span
-                                    key={lvl}
-                                    style={{ height: `${lvl * 25}%` }}
-                                    className={`w-1 rounded-sm ${
-                                      lvl <= option.bars
-                                        ? active
-                                          ? "bg-[var(--ps-accent-ink)]"
-                                          : "bg-[var(--ps-accent)]"
-                                        : active
-                                          ? "bg-[var(--ps-accent-ink)]/30"
-                                          : "bg-[var(--ps-border)]"
-                                    }`}
-                                  />
-                                ))}
-                              </span>
-                            </div>
-                            <div
-                              className={`text-[11px] mt-1 leading-tight ${
-                                active
-                                  ? "text-[var(--ps-accent-ink)]/85"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {option.hint}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearPendingAdvance();
-                          vinylSfx.playSoftSwitch();
-                          setStep(2);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Back</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerOrbReact(2);
-                          advanceToRound(4, 0);
-                        }}
-                        className="text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Next round →
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : step === 4 ? (
-                  <motion.div
-                    key="round-4"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-                    className="space-y-3"
-                  >
-                    <div>
-                      <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                        How wild should the Orb get?
-                      </p>
-                      <p className="text-xs text-[var(--ps-muted)]">
-                        Pick a crate direction and decide how many new artists to sneak in.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      {STYLE_CARDS.map((option) => {
-                        const active =
-                          !customFlavor.trim() && selectedFlavor === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            onClick={() => {
-                              triggerOrbReact(3);
-                              setSelectedFlavor(option.id);
-                              setCustomFlavor("");
-                            }}
-                            className={`text-left px-3.5 py-3 rounded-2xl border transition-all active:scale-[0.98] ${
-                              active
-                                ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                                : "liquid-glass-control border-[var(--ps-border)] text-[var(--ps-ink)]"
-                            }`}
-                          >
-                            <div className="text-xs font-semibold leading-tight">
-                              {option.title}
-                            </div>
-                            <div
-                              className={`text-[11px] mt-0.5 leading-tight ${
-                                active
-                                  ? "text-[var(--ps-accent-ink)]/85"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {option.hint}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Artist Wildcard Capsule Switch */}
-                    <div className="space-y-1.5">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
-                        <Compass className="w-3 h-3" aria-hidden="true" />
-                        <span>Artist wildcard</span>
-                      </span>
-                      <div className="grid grid-cols-3 gap-1 p-1 rounded-full obsidian-dock">
-                        {DISCOVERY_OPTIONS.map((opt) => {
-                          const active = artistDiscovery === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                triggerOrbReact(3);
-                                setArtistDiscovery(opt.id);
-                              }}
-                              aria-pressed={active}
-                              className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors truncate ${
-                                active
-                                  ? "bg-white text-[#111318] shadow-sm"
-                                  : "text-white/75 hover:text-white"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={customFlavor}
-                      onChange={(e) => setCustomFlavor(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          triggerOrbReact(3);
-                          advanceToRound(5, 0);
-                        }
+              ) : (
+                <AnimatePresence mode="wait">
+                  {view === "setup" ? (
+                    <motion.div
+                      key="orb-setup"
+                      initial={stepVariants.initial}
+                      animate={stepVariants.animate}
+                      exit={stepVariants.exit}
+                      transition={{
+                        duration: prefersReducedMotion ? 0 : 0.16,
                       }}
-                      placeholder="Or name a specific sound/era (e.g. UK alt-pop, 90s neo-soul)..."
-                      aria-label="Custom sound or era"
-                      className="w-full rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                    />
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearPendingAdvance();
-                          vinylSfx.playSoftSwitch();
-                          setStep(3);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Back</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerOrbReact(3);
-                          advanceToRound(5, 0);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <span>Final Round</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : step === 5 ? (
-                  <motion.div
-                    key="round-5"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-                    className="space-y-3"
-                  >
-                    <div>
-                      <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                        Final round: how long is this show?
-                      </p>
-                      <p className="text-xs text-[var(--ps-muted)]">
-                        Pick your set length—your 3 picks are guaranteed inside.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {SET_SIZE_CARDS.map((card) => {
-                        const active = trackCount === card.count;
-                        return (
-                          <button
-                            key={card.count}
-                            type="button"
-                            onClick={() => {
-                              triggerOrbReact(4);
-                              setTrackCount(card.count);
-                            }}
-                            className={`text-left px-3.5 py-3 rounded-2xl border transition-all active:scale-[0.98] ${
-                              active
-                                ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                                : "liquid-glass-control border-[var(--ps-border)] text-[var(--ps-ink)]"
-                            }`}
-                          >
-                            <div className="text-xs font-semibold font-mono tabular-nums leading-tight">
-                              {card.label}
-                            </div>
-                            <div
-                              className={`text-[11px] mt-0.5 leading-tight ${
-                                active
-                                  ? "text-[var(--ps-accent-ink)]/85"
-                                  : "text-[var(--ps-muted)]"
-                              }`}
-                            >
-                              {card.hint}
-                            </div>
-                          </button>
-                        );
-                      })}
-
-                      <div className="flex items-center justify-between rounded-2xl liquid-glass-subtle px-2.5 py-2">
-                        <button
-                          type="button"
-                          onClick={() => handleAdjustCount(-1)}
-                          disabled={trackCount <= 3}
-                          aria-label="Decrease track count"
-                          className="w-7 h-7 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-40"
-                        >
-                          -
-                        </button>
-                        <div className="text-center">
-                          <div className="text-xs font-mono font-semibold tabular-nums text-[var(--ps-ink)]">
-                            {trackCount}
-                          </div>
-                          <div className="text-[10px] text-[var(--ps-muted)]">
-                            Custom
-                          </div>
+                      className="space-y-4"
+                    >
+                      {/* 1. Vibe Selection */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--ps-ink)]">
+                            1. Pick a study vibe
+                          </span>
+                          <span className="text-[11px] text-[var(--ps-muted)]">
+                            1 tap
+                          </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAdjustCount(1)}
-                          disabled={trackCount >= 25}
-                          aria-label="Increase track count"
-                          className="w-7 h-7 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-40"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Optional collapsed DNA rule tuning */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          vinylSfx.playSoftSwitch();
-                          setShowTuning((prev) => !prev);
-                        }}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors"
-                      >
-                        <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-                        <span>
-                          {showTuning
-                            ? "Hide matching weights"
-                            : "Tune matching weights (Age · Artist · Genre · Tempo · Sound)"}
-                        </span>
-                      </button>
-
-                      {showTuning && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {PILLAR_OPTIONS.map((pillar) => {
-                            const active = matchPillars.includes(pillar.id);
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                          {VIBE_OPTIONS.map((vibe) => {
+                            const Icon = vibe.icon;
+                            const active = selectedVibe === vibe.id;
                             return (
                               <button
-                                key={pillar.id}
+                                key={vibe.id}
                                 type="button"
-                                onClick={() => handleTogglePillar(pillar.id)}
+                                onClick={() => {
+                                  triggerOrbReact(1);
+                                  setSelectedVibe(vibe.id);
+                                }}
                                 aria-pressed={active}
-                                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                className={`text-left px-3 py-2.5 rounded-2xl border transition-all active:scale-[0.98] ${
                                   active
-                                    ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
-                                    : "liquid-glass-control text-[var(--ps-muted)]"
+                                    ? "bg-[var(--ps-accent)] border-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
+                                    : "liquid-glass-control border-[var(--ps-border)] text-[var(--ps-ink)]"
                                 }`}
                               >
-                                {active && (
-                                  <Check className="w-3 h-3" aria-hidden="true" />
-                                )}
-                                <span>{pillar.label}</span>
+                                <div className="flex items-center gap-1.5 text-xs font-semibold leading-tight">
+                                  <Icon
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">{vibe.title}</span>
+                                </div>
+                                <div
+                                  className={`text-[10px] mt-1 leading-tight line-clamp-1 ${
+                                    active
+                                      ? "text-[var(--ps-accent-ink)]/85"
+                                      : "text-[var(--ps-muted)]"
+                                  }`}
+                                >
+                                  {vibe.hint}
+                                </div>
                               </button>
                             );
                           })}
                         </div>
-                      )}
-                    </div>
-
-                    {error && (
-                      <div
-                        role="alert"
-                        className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--ps-ink)]"
-                      >
-                        {error}
                       </div>
-                    )}
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearPendingAdvance();
-                          vinylSfx.playSoftSwitch();
-                          setError(null);
-                          setStep(4);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Back</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => runCurate(false)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                        <span>Build Mix</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : (
-                  <motion.div
-                    key="results"
-                    initial={stepVariants.initial}
-                    animate={stepVariants.animate}
-                    exit={stepVariants.exit}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
-                    className="space-y-3"
-                  >
-                    <div>
-                      <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
-                        {curatedTitle}
-                      </p>
-                      <p className="text-xs text-[var(--ps-muted)]">
-                        {curatedNote}
-                      </p>
-                      {curatedDna && (
-                        <p className="mt-1.5 text-[11px] text-[var(--ps-muted)] leading-relaxed">
-                          <span className="font-medium text-[var(--ps-ink)]">
-                            Era:
-                          </span>{" "}
-                          {curatedDna.ageLabel}
-                          {" · "}
-                          <span className="font-medium text-[var(--ps-ink)]">
-                            Artists:
-                          </span>{" "}
-                          {curatedDna.artistLabel}
-                          {" · "}
-                          <span className="font-medium text-[var(--ps-ink)]">
-                            Genre:
-                          </span>{" "}
-                          {curatedDna.genreLabel}
-                          {curatedDna.tempoLabel ? (
-                            <>
-                              {" · "}
-                              <span className="font-medium text-[var(--ps-ink)]">
-                                Tempo:
-                              </span>{" "}
-                              {curatedDna.tempoLabel}
-                            </>
-                          ) : null}
-                          {" · "}
-                          <span className="font-medium text-[var(--ps-ink)]">
-                            Sound:
-                          </span>{" "}
-                          {curatedDna.soundLabel}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="max-h-56 overflow-y-auto studio-scroll rounded-2xl liquid-glass-subtle divide-y divide-[var(--ps-border)] px-3 py-1">
-                      {curatedTracks.map((track, idx) => {
-                        const artFailed = Boolean(failedArtIds[track.id]);
-                        const isPickedAnchor = isTrackFavoriteMatch(track);
-                        return (
-                          <motion.div
-                            key={track.id}
-                            initial={
-                              prefersReducedMotion
-                                ? false
-                                : { opacity: 0, x: -6 }
-                            }
-                            animate={{ opacity: 1, x: 0 }}
-                            transition={{
-                              duration: prefersReducedMotion ? 0 : 0.18,
-                              delay: prefersReducedMotion
-                                ? 0
-                                : Math.min(idx * 0.03, 0.25),
-                            }}
-                            className="flex items-center gap-2.5 py-2.5"
-                          >
-                            <span className="w-5 text-[11px] font-mono tabular-nums text-[var(--ps-muted)] text-right shrink-0">
-                              {idx + 1}
+                      {/* 2. Optional Anchor Songs (Strictly from Collection) */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--ps-ink)]">
+                            2. Must-play songs from your shelf{" "}
+                            <span className="font-normal text-[var(--ps-muted)]">
+                              (optional, up to 3)
                             </span>
-                            <div className="w-8 h-8 rounded-xl overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
-                              {track.art && !artFailed ? (
-                                <img
-                                  src={track.art}
-                                  alt=""
-                                  referrerPolicy="no-referrer"
-                                  onError={() =>
-                                    setFailedArtIds((prev) => ({
-                                      ...prev,
-                                      [track.id]: true,
-                                    }))
-                                  }
-                                  className="w-full h-full object-cover"
-                                />
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
+                            {validSelectedAnchors.length}/3
+                          </span>
+                        </div>
+
+                        <div ref={searchBoxRef} className="relative">
+                          <div className="relative">
+                            <Search
+                              className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                              aria-hidden="true"
+                            />
+                            <input
+                              type="text"
+                              value={searchQuery}
+                              onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setDropdownOpen(true);
+                              }}
+                              onFocus={() => {
+                                if (searchQuery.trim()) setDropdownOpen(true);
+                              }}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === "Enter" &&
+                                  matchingCollectionTracks.length > 0
+                                ) {
+                                  e.preventDefault();
+                                  toggleAnchorKey(
+                                    matchingCollectionTracks[0].key,
+                                  );
+                                  setSearchQuery("");
+                                  setDropdownOpen(false);
+                                } else if (e.key === "Escape") {
+                                  setDropdownOpen(false);
+                                }
+                              }}
+                              placeholder="Filter songs or artists in your collection…"
+                              aria-label="Filter songs in your collection"
+                              className="w-full rounded-2xl liquid-glass-subtle pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            />
+                          </div>
+
+                          {dropdownOpen && searchQuery.trim().length > 0 && (
+                            <div
+                              role="listbox"
+                              aria-label="Matching collection songs"
+                              className="absolute left-0 right-0 z-30 mt-1.5 rounded-2xl liquid-glass-surface shadow-xl max-h-52 overflow-y-auto studio-scroll divide-y divide-[var(--ps-border)]"
+                            >
+                              {matchingCollectionTracks.length === 0 ? (
+                                <p className="px-3.5 py-2.5 text-xs text-[var(--ps-muted)]">
+                                  No songs in your collection match &ldquo;
+                                  {searchQuery.trim()}&rdquo;.
+                                </p>
                               ) : (
-                                <Disc3
-                                  className="w-4 h-4 text-[var(--ps-muted)]"
-                                  aria-hidden="true"
-                                />
+                                matchingCollectionTracks.map((entry) => {
+                                  const picked = anchorKeySet.has(entry.key);
+                                  return (
+                                    <button
+                                      key={entry.key}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={picked}
+                                      onClick={() => {
+                                        toggleAnchorKey(entry.key);
+                                        setSearchQuery("");
+                                        setDropdownOpen(false);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-black/[0.03] transition-colors"
+                                    >
+                                      <div className="w-7 h-7 rounded-lg overflow-hidden liquid-glass-subtle shrink-0 flex items-center justify-center">
+                                        {entry.track.art ? (
+                                          <img
+                                            src={entry.track.art}
+                                            alt=""
+                                            referrerPolicy="no-referrer"
+                                            className="w-full h-full object-cover"
+                                          />
+                                        ) : (
+                                          <Disc3
+                                            className="w-3.5 h-3.5 text-[var(--ps-muted)]"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                          {entry.track.title}
+                                        </p>
+                                        <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                          {entry.track.artist} ·{" "}
+                                          {entry.albumTitle}
+                                        </p>
+                                      </div>
+                                      <span className="text-[11px] font-semibold text-[var(--ps-ink)] shrink-0">
+                                        {picked ? "Picked" : "+ Lock"}
+                                      </span>
+                                    </button>
+                                  );
+                                })
                               )}
                             </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
-                                {track.title}
-                              </p>
-                              <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                {track.artist}
-                                {track.year ? ` · ${track.year}` : ""}
-                                {track.genre ? ` · ${track.genre}` : ""}
-                                {isPickedAnchor ? (
-                                  <span className="text-[var(--ps-ink)] font-semibold">
-                                    {" · Your pick"}
-                                  </span>
-                                ) : null}
-                              </p>
+                          )}
+                        </div>
+
+                        {validSelectedAnchors.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {validSelectedAnchors.map((entry) => (
+                              <span
+                                key={entry.key}
+                                className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-medium"
+                              >
+                                <span className="truncate max-w-[180px]">
+                                  {entry.track.title}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleAnchorKey(entry.key)}
+                                  aria-label={`Remove ${entry.track.title}`}
+                                  className="w-4 h-4 rounded-full bg-white/20 hover:bg-white/35 flex items-center justify-center shrink-0"
+                                >
+                                  <X className="w-2.5 h-2.5" aria-hidden="true" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {collectionChips.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-[var(--ps-muted)]">
+                                From your Record Shelf
+                              </span>
+                              {collectionTracks.length > 6 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerOrbReact();
+                                    setChipOffset((prev) => prev + 1);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors"
+                                >
+                                  <Shuffle
+                                    className="w-3 h-3"
+                                    aria-hidden="true"
+                                  />
+                                  <span>More from shelf</span>
+                                </button>
+                              )}
                             </div>
-                          </motion.div>
-                        );
-                      })}
-                    </div>
-
-                    {error && (
-                      <div
-                        role="alert"
-                        className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--ps-ink)]"
-                      >
-                        {error}
-                      </div>
-                    )}
-
-                    {appendedNotice && (
-                      <p className="text-xs font-medium text-[var(--ps-ink)]">
-                        Added {curatedTracks.length} tracks to your Show Rundown Sheet below.
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            setStep(5);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                        >
-                          <SlidersHorizontal
-                            className="w-3.5 h-3.5"
-                            aria-hidden="true"
-                          />
-                          <span>Adjust</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => runCurate(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Remix</span>
-                        </button>
+                            <div className="flex flex-wrap gap-1.5">
+                              {collectionChips.map((entry) => {
+                                const picked = anchorKeySet.has(entry.key);
+                                return (
+                                  <button
+                                    key={entry.key}
+                                    type="button"
+                                    onClick={() => toggleAnchorKey(entry.key)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap max-w-full ${
+                                      picked
+                                        ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                        : "liquid-glass-control text-[var(--ps-ink)]"
+                                    }`}
+                                  >
+                                    {picked && (
+                                      <Check
+                                        className="w-3 h-3 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span className="truncate max-w-[210px]">
+                                      {entry.track.artist} —{" "}
+                                      {entry.track.title}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {allowAppend && (
+                      {/* 3. Mix Size & Launch */}
+                      <div className="pt-2 border-t border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium text-[var(--ps-muted)] mr-1">
+                            Length:
+                          </span>
+                          {[5, 8, 12, 16]
+                            .filter(
+                              (n, idx) =>
+                                idx === 0 || n <= collectionTracks.length + 3,
+                            )
+                            .map((size) => {
+                              const labelCount = Math.min(
+                                size,
+                                collectionTracks.length,
+                              );
+                              const active = trackCount === size;
+                              return (
+                                <button
+                                  key={size}
+                                  type="button"
+                                  onClick={() => {
+                                    triggerOrbReact();
+                                    setTrackCount(size);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold tabular-nums transition-colors ${
+                                    active
+                                      ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                      : "liquid-glass-control text-[var(--ps-ink)]"
+                                  }`}
+                                >
+                                  {labelCount}
+                                </button>
+                              );
+                            })}
+                          {collectionTracks.length > 4 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerOrbReact();
+                                setTrackCount(collectionTracks.length);
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold tabular-nums transition-colors ${
+                                trackCount >= collectionTracks.length
+                                  ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                  : "liquid-glass-control text-[var(--ps-ink)]"
+                              }`}
+                            >
+                              All ({collectionTracks.length})
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={handleAddToRundown}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                            onClick={() => handlePreviewMix(false)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
                           >
-                            <ListPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Add to Rundown</span>
+                            <Sparkles
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Preview ({effectiveTargetCount})</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={handleUseTracks}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Play
-                            className="w-3.5 h-3.5 fill-current"
-                            aria-hidden="true"
-                          />
-                          <span>Use These Tracks</span>
-                        </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const built = buildCollectionMix({
+                                isRemix: false,
+                              });
+                              if (!built) return;
+                              triggerOrbReact(4);
+                              onApplyTracks(built.tracks, {
+                                note: built.note,
+                                stationTitle: built.stationTitle,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                          >
+                            <Play
+                              className="w-3.5 h-3.5 fill-current"
+                              aria-hidden="true"
+                            />
+                            <span>Spin Mix</span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="orb-results"
+                      initial={stepVariants.initial}
+                      animate={stepVariants.animate}
+                      exit={stepVariants.exit}
+                      transition={{
+                        duration: prefersReducedMotion ? 0 : 0.18,
+                      }}
+                      className="space-y-3"
+                    >
+                      <div>
+                        <p className="font-display text-base font-semibold text-[var(--ps-ink)]">
+                          {curatedTitle}
+                        </p>
+                        <p className="text-xs text-[var(--ps-muted)]">
+                          {curatedNote}
+                        </p>
+                      </div>
+
+                      <div className="max-h-56 overflow-y-auto studio-scroll rounded-2xl liquid-glass-subtle divide-y divide-[var(--ps-border)] px-3 py-1">
+                        {curatedTracks.map((track, idx) => {
+                          const artFailed = Boolean(failedArtIds[track.id]);
+                          const isAnchor = anchorKeySet.has(
+                            makeTrackKey(track.title, track.artist),
+                          );
+                          return (
+                            <div
+                              key={`${track.id}-${idx}`}
+                              className="flex items-center gap-2.5 py-2"
+                            >
+                              <span className="w-5 text-[11px] font-mono tabular-nums text-[var(--ps-muted)] text-right shrink-0">
+                                {idx + 1}
+                              </span>
+                              <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
+                                {track.art && !artFailed ? (
+                                  <img
+                                    src={track.art}
+                                    alt=""
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedArtIds((prev) => ({
+                                        ...prev,
+                                        [track.id]: true,
+                                      }))
+                                    }
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3
+                                    className="w-4 h-4 text-[var(--ps-muted)]"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                  {track.title}
+                                </p>
+                                <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                  {track.artist}
+                                  {track.album ? ` · ${track.album}` : ""}
+                                  {isAnchor ? (
+                                    <span className="text-[var(--ps-ink)] font-semibold">
+                                      {" · Your pick"}
+                                    </span>
+                                  ) : null}
+                                </p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {appendedNotice && (
+                        <p className="text-xs font-medium text-[var(--ps-ink)]">
+                          Added {curatedTracks.length} collection tracks to your
+                          tracklist below.
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              vinylSfx.playSoftSwitch();
+                              setView("setup");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                          >
+                            <SlidersHorizontal
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewMix(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                          >
+                            <RefreshCw
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Remix</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {allowAppend && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const linesText = curatedTracks
+                                  .map((t) => `${t.artist} - ${t.title}`)
+                                  .join("\n");
+                                onAppendToRundown(linesText, curatedNote);
+                                setAppendedNotice(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                            >
+                              <ListPlus
+                                className="w-3.5 h-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Add to List</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onApplyTracks(curatedTracks, {
+                                note: curatedNote,
+                                stationTitle: curatedTitle,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                          >
+                            <Play
+                              className="w-3.5 h-3.5 fill-current"
+                              aria-hidden="true"
+                            />
+                            <span>Use This Mix</span>
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              )}
             </div>
           </motion.div>
         )}
