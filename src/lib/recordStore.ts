@@ -1,3 +1,4 @@
+import { sanitizeMilestoneStamps } from "./courses";
 import { sanitizePortableTracks } from "./savedStations";
 import type {
   AlbumPressingSpec,
@@ -967,6 +968,9 @@ export function sanitizeCollectedAlbum(
         : 0,
     personalNote:
       typeof raw.personalNote === "string" ? raw.personalNote.slice(0, 500) : "",
+    ...(Array.isArray(raw.milestoneStamps)
+      ? { milestoneStamps: sanitizeMilestoneStamps(raw.milestoneStamps) }
+      : {}),
     purchasedAtMs:
       typeof raw.purchasedAtMs === "number" && Number.isFinite(raw.purchasedAtMs)
         ? raw.purchasedAtMs

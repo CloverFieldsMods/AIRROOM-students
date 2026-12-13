@@ -714,16 +714,16 @@ export default function CrateOrbAssistant({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-display text-sm sm:text-[15px] font-semibold">
-                Aurora Orb · Collection Mixer
+                Aurora Orb
               </span>
               <span className="text-[11px] font-mono tabular-nums opacity-75">
-                {collectionTracks.length} in shelf
+                {collectionTracks.length} tracks
               </span>
             </div>
             <p className="text-xs opacity-80 truncate">
               {collectionTracks.length === 0
-                ? "Collect albums in the Record Store so Aurora Orb can mix from your library."
-                : "Picks only from songs in your collection—choose a vibe or hit Quick Shuffle."}
+                ? "Collect albums in Store"
+                : "Mix from your shelf"}
             </p>
           </div>
         </button>
@@ -785,10 +785,10 @@ export default function CrateOrbAssistant({
                 <div className="rounded-2xl liquid-glass-subtle p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                      Your Record Shelf is empty
+                      Shelf is empty
                     </p>
                     <p className="text-xs text-[var(--ps-muted)]">
-                      Aurora Orb only shows and picks songs from your collection. Collect albums in the Record Store or pick a Starter Crate to get started.
+                      Collect albums in Store to mix.
                     </p>
                   </div>
                   {onOpenStore && (
@@ -819,10 +819,7 @@ export default function CrateOrbAssistant({
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-[var(--ps-ink)]">
-                            1. Pick a study vibe
-                          </span>
-                          <span className="text-[11px] text-[var(--ps-muted)]">
-                            1 tap
+                            1. Study Vibe
                           </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">

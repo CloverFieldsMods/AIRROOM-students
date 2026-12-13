@@ -1,21 +1,29 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Coins, Lock, Play, Radio, Timer, X } from "lucide-react";
+import { Coins, Play, Radio, Timer, Users, X } from "lucide-react";
 import {
   MAX_STUDY_MINUTES,
   MIN_STUDY_MINUTES,
   STUDY_TIMER_PRESETS,
+  calculateCoopBonusCoins,
   calculateStudyCoins,
   clampStudyMinutes,
 } from "../lib/studentShop";
+import type { StudentCourse } from "../types";
+import CourseTagPicker from "./CourseTagPicker";
 
 interface PreBoothTimerModalProps {
   open: boolean;
   showName: string;
   trackCount: number;
   selectedMinutes: number;
+  courses: readonly StudentCourse[];
+  selectedCourseId: string | null;
+  coopPeerCount?: number;
   prefersReducedMotion: boolean;
   onSelectMinutes: (minutes: number) => void;
+  onSelectCourse: (courseId: string | null) => void;
+  onAddCourse: (title: string, examDateIso: string | null) => void;
   onStartWithTimer: () => void;
   onSkipTimer: () => void;
 }
@@ -25,8 +33,13 @@ export default function PreBoothTimerModal({
   showName,
   trackCount,
   selectedMinutes,
+  courses,
+  selectedCourseId,
+  coopPeerCount = 0,
   prefersReducedMotion,
   onSelectMinutes,
+  onSelectCourse,
+  onAddCourse,
   onStartWithTimer,
   onSkipTimer,
 }: PreBoothTimerModalProps) {
@@ -48,7 +61,9 @@ export default function PreBoothTimerModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onSkipTimer]);
 
-  const rewardPreview = calculateStudyCoins(selectedMinutes);
+  const baseReward = calculateStudyCoins(selectedMinutes);
+  const coopBonus = calculateCoopBonusCoins(selectedMinutes, coopPeerCount);
+  const rewardPreview = baseReward + coopBonus;
 
   const handleCustomCommit = () => {
     const parsed = Number.parseInt(customDraft, 10);
@@ -127,14 +142,28 @@ export default function PreBoothTimerModal({
               </span>
             </div>
 
+            <CourseTagPicker
+              courses={courses}
+              selectedCourseId={selectedCourseId}
+              onSelectCourse={onSelectCourse}
+              onAddCourse={onAddCourse}
+            />
+
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--ps-ink)]">
-                  Choose duration
+                  Duration
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
+                  {coopBonus > 0 && (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                      <Users className="w-3 h-3" aria-hidden="true" />
+                      <span>+{coopBonus}c Co-Op</span>
+                      <span>·</span>
+                    </span>
+                  )}
                   <Coins className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>+{rewardPreview} coins · 2/min</span>
+                  <span>+{rewardPreview}c</span>
                 </span>
               </div>
 
@@ -219,28 +248,13 @@ export default function PreBoothTimerModal({
                 </div>
               )}
 
-              <p className="text-xs text-[var(--ps-muted)] leading-relaxed flex items-start gap-2">
-                <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Starting a timer turns on Focus Lock and awards {rewardPreview} coins when you finish. Or skip straight to listening anytime.
-                </span>
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
                 onClick={onStartWithTimer}
                 className="w-full py-2.5 px-5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                <span>
-                  Start{" "}
-                  {selectedMinutes === 25
-                    ? "25m Pomodoro"
-                    : `${selectedMinutes}m Focus Block`}{" "}
-                  &amp; Enter Booth
-                </span>
+                <span>Start Focus · {selectedMinutes}m</span>
               </button>
 
               <button
@@ -248,7 +262,7 @@ export default function PreBoothTimerModal({
                 onClick={onSkipTimer}
                 className="w-full py-2.5 px-5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] hover:opacity-90 transition-opacity whitespace-nowrap"
               >
-                Skip Timer · Just Listen in Booth
+                Just Listen
               </button>
             </div>
           </motion.div>

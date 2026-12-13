@@ -150,6 +150,7 @@ service cloud.firestore {
           'tasteProfile',
           'dailyStoreState',
           'streakState',
+          'courses',
           'hasPickedStarterPlaylist',
           'createdAt',
           'updatedAt'
@@ -177,6 +178,11 @@ service cloud.firestore {
         && (!('tasteProfile' in data) || (data.tasteProfile is map && data.tasteProfile.size() <= 8))
         && (!('dailyStoreState' in data) || isValidDailyStoreState(data.dailyStoreState))
         && (!('streakState' in data) || isValidStreakState(data.streakState))
+        && (!('courses' in data) || (
+          data.courses is list
+          && data.courses.size() <= 24
+          && (data.courses.size() == 0 || data.courses[0] is map)
+        ))
         && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -196,7 +202,17 @@ service cloud.firestore {
           'durationMinutes',
           'coinsEarned',
           'status',
-          'completedAt'
+          'completedAt',
+          'courseId',
+          'courseTitle',
+          'examDateIso',
+          'albumId',
+          'albumTitle',
+          'albumArtist',
+          'coopRoomId',
+          'coopPeerCount',
+          'coopBonusCoins',
+          'startedHour'
         ])
         && data.uid is string
         && data.uid.size() > 0
@@ -207,12 +223,30 @@ service cloud.firestore {
         && data.durationMinutes <= 180
         && data.coinsEarned is int
         && data.coinsEarned >= 0
-        && data.coinsEarned <= 360
+        && data.coinsEarned <= 405
         && data.status is string
         && data.status.size() <= 20
         && data.status in ['completed', 'abandoned']
-        && ((data.status == 'completed' && data.coinsEarned == data.durationMinutes * 2)
-            || (data.status == 'abandoned' && data.coinsEarned == 0))
+        && (!('courseId' in data) || data.courseId == null || (data.courseId is string && data.courseId.size() <= 64))
+        && (!('courseTitle' in data) || data.courseTitle == null || (data.courseTitle is string && data.courseTitle.size() <= 80))
+        && (!('examDateIso' in data) || data.examDateIso == null || (data.examDateIso is string && data.examDateIso.size() == 10))
+        && (!('albumId' in data) || data.albumId == null || (data.albumId is string && data.albumId.size() <= 128))
+        && (!('albumTitle' in data) || data.albumTitle == null || (data.albumTitle is string && data.albumTitle.size() <= 160))
+        && (!('albumArtist' in data) || data.albumArtist == null || (data.albumArtist is string && data.albumArtist.size() <= 160))
+        && (!('coopRoomId' in data) || data.coopRoomId == null || (data.coopRoomId is string && data.coopRoomId.size() <= 24))
+        && (!('coopPeerCount' in data) || data.coopPeerCount == null || (data.coopPeerCount is int && data.coopPeerCount >= 0 && data.coopPeerCount <= 64))
+        && (!('coopBonusCoins' in data) || (data.coopBonusCoins is int && data.coopBonusCoins >= 0 && data.coopBonusCoins <= 45))
+        && (!('startedHour' in data) || (data.startedHour is int && data.startedHour >= 0 && data.startedHour <= 23))
+        && (
+          (data.status == 'abandoned' && data.coinsEarned == 0)
+          || (
+            data.status == 'completed'
+            && (
+              ((!('coopBonusCoins' in data) || data.coopBonusCoins == 0) && data.coinsEarned == data.durationMinutes * 2)
+              || ('coopBonusCoins' in data && data.coopBonusCoins > 0 && 'coopPeerCount' in data && data.coopPeerCount is int && data.coopPeerCount >= 1 && data.coinsEarned == (data.durationMinutes * 2) + data.coopBonusCoins)
+            )
+          )
+        )
         && data.completedAt is timestamp;
     }
 
@@ -308,6 +342,7 @@ service cloud.firestore {
           'isPinned',
           'shelfOrder',
           'personalNote',
+          'milestoneStamps',
           'purchasedAt',
           'updatedAt'
         ])
@@ -362,6 +397,11 @@ service cloud.firestore {
         && data.shelfOrder <= 100000
         && data.personalNote is string
         && data.personalNote.size() <= 500
+        && (!('milestoneStamps' in data) || (
+          data.milestoneStamps is list
+          && data.milestoneStamps.size() <= 30
+          && (data.milestoneStamps.size() == 0 || data.milestoneStamps[0] is map)
+        ))
         && data.purchasedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -396,14 +436,15 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Complete study session, credit earned coins, and update daily streak progress
+          // Action 1: Complete study session, credit earned coins (base + optional Co-Op bonus), and update daily streak progress
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalStudyMinutes', 'completedSessions', 'streakState', 'updatedAt'])
             && incoming().coins > existing().coins
-            && (incoming().coins - existing().coins) <= 360
+            && (incoming().coins - existing().coins) <= 405
             && (incoming().totalStudyMinutes - existing().totalStudyMinutes) >= 5
             && (incoming().totalStudyMinutes - existing().totalStudyMinutes) <= 180
-            && (incoming().coins - existing().coins) == (incoming().totalStudyMinutes - existing().totalStudyMinutes) * 2
+            && (incoming().coins - existing().coins) >= (incoming().totalStudyMinutes - existing().totalStudyMinutes) * 2
+            && (incoming().coins - existing().coins) <= ((incoming().totalStudyMinutes - existing().totalStudyMinutes) * 2) + 45
             && incoming().completedSessions == existing().completedSessions + 1
             && (
               !('streakState' in incoming())
@@ -466,6 +507,10 @@ service cloud.firestore {
                 && incoming().streakState.claimedMilestoneIds.size() == existing().streakState.claimedMilestoneIds.size() + 1
                 && incoming().streakState.claimedMilestoneIds.hasAll(existing().streakState.claimedMilestoneIds))
             )
+          )
+          // Action 9: Manage student course & exam tags
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['courses', 'updatedAt'])
           )
         );
 
@@ -577,6 +622,7 @@ service cloud.firestore {
                 'shelfOrder',
                 'personalNote',
                 'pressing',
+                'milestoneStamps',
                 'updatedAt'
               ])
             )

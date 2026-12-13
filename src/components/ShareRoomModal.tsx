@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Copy, Link2, Lock, Radio, Users, X } from "lucide-react";
+import { Check, Copy, Link2, Radio, Users, X } from "lucide-react";
 import { vinylSfx } from "../lib/sfx";
 
 interface ShareRoomModalProps {
@@ -8,7 +8,6 @@ interface ShareRoomModalProps {
   showName: string;
   portableTrackCount: number;
   liveRoomId: string | null;
-  liveRoomIsPublic?: boolean;
   liveListenerCount: number;
   isCreatingRoom: boolean;
   onStartLiveRoom: (options?: { isPublic?: boolean; vibeTag?: string }) => Promise<string | null>;
@@ -22,7 +21,6 @@ export default function ShareRoomModal({
   showName,
   portableTrackCount,
   liveRoomId,
-  liveRoomIsPublic = false,
   liveListenerCount,
   isCreatingRoom,
   onStartLiveRoom,
@@ -34,8 +32,10 @@ export default function ShareRoomModal({
   const [activeTab, setActiveTab] = useState<"live" | "snapshot">("live");
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
   const [isGeneratingSnapshot, setIsGeneratingSnapshot] = useState(false);
-  const [copiedTarget, setCopiedTarget] = useState<"live" | "snapshot" | null>(null);
-  const [vibeTag, setVibeTag] = useState("Quiet study sprint");
+  const [copiedTarget, setCopiedTarget] = useState<"live" | "code" | "snapshot" | null>(
+    null,
+  );
+  const [vibeTag, setVibeTag] = useState("");
 
   const liveRoomUrl =
     liveRoomId && typeof window !== "undefined"
@@ -58,10 +58,13 @@ export default function ShareRoomModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  const copyUrl = async (url: string, target: "live" | "snapshot") => {
+  const copyText = async (
+    value: string,
+    target: "live" | "code" | "snapshot",
+  ) => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
+        await navigator.clipboard.writeText(value);
       }
       setCopiedTarget(target);
       window.setTimeout(() => {
@@ -75,7 +78,7 @@ export default function ShareRoomModal({
   const handleStartAndCopyRoom = async () => {
     vinylSfx.playSoftSwitch();
     if (liveRoomUrl) {
-      await copyUrl(liveRoomUrl, "live");
+      await copyText(liveRoomUrl, "live");
       return;
     }
     const id = await onStartLiveRoom({
@@ -84,7 +87,7 @@ export default function ShareRoomModal({
     });
     if (id && typeof window !== "undefined") {
       const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(id)}`;
-      await copyUrl(url, "live");
+      await copyText(url, "live");
     }
   };
 
@@ -94,7 +97,7 @@ export default function ShareRoomModal({
     try {
       const url = await onCreateSnapshotLink();
       setSnapshotUrl(url);
-      await copyUrl(url, "snapshot");
+      await copyText(url, "snapshot");
     } finally {
       setIsGeneratingSnapshot(false);
     }
@@ -134,10 +137,10 @@ export default function ShareRoomModal({
                     id="share-room-title"
                     className="font-display text-base sm:text-lg font-semibold truncate"
                   >
-                    Share Study Session
+                    Co-Op Study Table
                   </h2>
                   <p className="text-xs text-[var(--ps-muted)] truncate">
-                    {showName} · {portableTrackCount} shareable tracks
+                    {showName} · {portableTrackCount} tracks
                   </p>
                 </div>
               </div>
@@ -166,7 +169,7 @@ export default function ShareRoomModal({
                       : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white whitespace-nowrap shrink-0"
                   }
                 >
-                  Private Study Link
+                  Co-Op Table
                 </button>
                 <button
                   type="button"
@@ -180,68 +183,82 @@ export default function ShareRoomModal({
                       : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white whitespace-nowrap shrink-0"
                   }
                 >
-                  Playlist Snapshot
+                  Deck Snapshot
                 </button>
               </div>
 
               {activeTab === "live" ? (
-                <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
+                <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold">Private Synced Study Room</p>
-                    {liveRoomId && (
+                    <p className="text-sm font-semibold">Invite-Only Co-Op Desk</p>
+                    {liveRoomId ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
                         <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                        {liveListenerCount} in booth{liveRoomIsPublic ? " · Private" : ""}
+                        <span>{liveListenerCount} at table</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-mono text-[var(--ps-accent)] font-semibold">
+                        +25% Co-Op Bonus
                       </span>
                     )}
                   </div>
 
-                  <p className="text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Invite a study partner with a private link so both desks stay synchronized on the same track without public directory listing.
-                  </p>
-
                   {!liveRoomId && (
-                    <div className="space-y-2.5 pt-1">
-                      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-ink)]/[0.03] px-3 py-2.5 opacity-80">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold flex items-center gap-1.5">
-                            <Lock className="w-3 h-3 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                            <span>List in Public Study Booth</span>
-                          </p>
-                          <p className="text-[11px] text-[var(--ps-muted)]">
-                            Public campus rooms are locked — Coming Soon
-                          </p>
-                        </div>
-                        <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[var(--ps-muted)] shrink-0">
-                          Locked
-                        </span>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-[var(--ps-muted)] mb-1">
-                          Study topic / session note (optional)
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={48}
-                          value={vibeTag}
-                          onChange={(e) => setVibeTag(e.target.value)}
-                          placeholder="e.g. Organic chem review · quiet synth"
-                          className="w-full rounded-xl bg-white dark:bg-white/5 border border-[var(--ps-border)] px-3 py-2 text-xs text-[var(--ps-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]/40"
-                        />
-                      </div>
+                    <div>
+                      <label
+                        htmlFor="coop-table-topic-input"
+                        className="block text-[11px] font-medium text-[var(--ps-muted)] mb-1"
+                      >
+                        Table Focus Note (optional)
+                      </label>
+                      <input
+                        id="coop-table-topic-input"
+                        type="text"
+                        maxLength={48}
+                        value={vibeTag}
+                        onChange={(e) => setVibeTag(e.target.value)}
+                        placeholder="e.g. Organic Chem · Quiet Synth"
+                        className="w-full rounded-xl bg-white dark:bg-white/5 border border-[var(--ps-border)] px-3 py-2 text-xs text-[var(--ps-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]/40"
+                      />
                     </div>
                   )}
 
-                  {liveRoomUrl && (
-                    <div className="flex items-center gap-2 rounded-xl bg-[var(--ps-ink)]/[0.04] px-3 py-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={liveRoomUrl}
-                        aria-label="Private study room URL"
-                        className="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--ps-ink)] focus:outline-none"
-                      />
+                  {liveRoomId && (
+                    <div className="space-y-2">
+                      <div className="rounded-xl bg-[var(--ps-ink)]/[0.05] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <span className="block text-[10px] font-mono uppercase tracking-wider text-[var(--ps-muted)]">
+                            Table Code
+                          </span>
+                          <span className="font-mono text-lg font-bold tracking-widest text-[var(--ps-ink)]">
+                            {liveRoomId}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void copyText(liveRoomId, "code")}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)]"
+                        >
+                          {copiedTarget === "code" ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{copiedTarget === "code" ? "Copied" : "Copy Code"}</span>
+                        </button>
+                      </div>
+
+                      {liveRoomUrl && (
+                        <div className="flex items-center gap-2 rounded-xl bg-[var(--ps-ink)]/[0.04] px-3 py-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={liveRoomUrl}
+                            aria-label="Co-Op study table URL"
+                            className="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--ps-ink)] focus:outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -253,7 +270,7 @@ export default function ShareRoomModal({
                           onClick={onStopLiveRoom}
                           className="px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-red-600 dark:text-red-400 whitespace-nowrap shrink-0"
                         >
-                          End Private Room
+                          Close Table
                         </button>
                         <button
                           type="button"
@@ -265,7 +282,7 @@ export default function ShareRoomModal({
                           ) : (
                             <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
-                          <span>{copiedTarget === "live" ? "Copied Invite Link" : "Copy Invite Link"}</span>
+                          <span>{copiedTarget === "live" ? "Link Copied" : "Copy Invite Link"}</span>
                         </button>
                       </>
                     ) : (
@@ -278,8 +295,8 @@ export default function ShareRoomModal({
                         <Radio className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
                           {isCreatingRoom
-                            ? "Starting Room…"
-                            : "Start Private Room & Copy Link"}
+                            ? "Opening…"
+                            : "Open Co-Op Table & Copy Link"}
                         </span>
                       </button>
                     )}
@@ -287,10 +304,7 @@ export default function ShareRoomModal({
                 </div>
               ) : (
                 <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
-                  <p className="text-sm font-semibold">Saved Snapshot Link</p>
-                  <p className="text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Generates a clean permanent link containing your exact tracklist, host duo, custom pressing picks, and booth theme so anyone can launch their own copy anytime.
-                  </p>
+                  <p className="text-sm font-semibold">Saved Deck Snapshot</p>
 
                   {snapshotUrl && (
                     <div className="flex items-center gap-2 rounded-xl bg-[var(--ps-ink)]/[0.04] px-3 py-2">
@@ -318,10 +332,10 @@ export default function ShareRoomModal({
                       )}
                       <span>
                         {isGeneratingSnapshot
-                          ? "Creating Link…"
+                          ? "Creating…"
                           : copiedTarget === "snapshot"
-                            ? "Copied Snapshot Link"
-                            : "Create & Copy Snapshot Link"}
+                            ? "Copied"
+                            : "Copy Snapshot Link"}
                       </span>
                     </button>
                   </div>

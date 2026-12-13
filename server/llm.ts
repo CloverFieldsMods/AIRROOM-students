@@ -11,6 +11,8 @@ import type {
   HostPersona,
   Track,
   TransitionBridgeContext,
+  WeeklyWrappedAiInsights,
+  WeeklyWrappedSummary,
 } from "../src/types.ts";
 
 let cachedAi: GoogleGenAI | null = null;
@@ -3554,5 +3556,115 @@ Return ONLY JSON.`;
     stationTitle,
     soundSignature,
     usedAi: false,
+  };
+}
+
+export async function generateWeeklyWrappedInsights(
+  summary: WeeklyWrappedSummary,
+): Promise<WeeklyWrappedAiInsights> {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("Gemini API key is not configured for Weekly Wrapped analytics.");
+  }
+
+  const promptPayload = {
+    weekRangeLabel: summary.weekRangeLabel,
+    totalMinutes: summary.totalMinutes,
+    previousWeekMinutes: summary.previousWeekMinutes,
+    totalSessions: summary.totalSessions,
+    coinsEarned: summary.coinsEarned,
+    coopMinutes: summary.coopMinutes,
+    coopSessions: summary.coopSessions,
+    currentStreak: summary.currentStreak,
+    peakWindowLabel: summary.peakWindowLabel,
+    topCourse: summary.topCourse,
+    courses: summary.courses.slice(0, 6),
+    topAlbum: summary.topAlbum
+      ? {
+          title: summary.topAlbum.title,
+          artist: summary.topAlbum.artist,
+          minutes: summary.topAlbum.minutes,
+        }
+      : null,
+    dailyBuckets: summary.dailyBuckets.map((d) => ({
+      day: d.dayLabel,
+      minutes: d.minutes,
+      sessions: d.sessions,
+    })),
+    upcomingExams: summary.upcomingExams.slice(0, 4),
+  };
+
+  const prompt = `Analyze this student's real 7-day AIRROOM study record and write crisp, warm, insightful editorial copy for their Weekly Wrapped deck.
+Keep every field grounded strictly in the provided numbers—never invent courses, albums, or metrics not in the JSON.
+Tone: thoughtful campus radio liner notes—warm, concise, motivating, never corporate or overly hype.
+
+Study summary JSON:
+${JSON.stringify(promptPayload)}
+
+Field requirements:
+- headline: max 9 words summarizing their week.
+- archetypeTitle: 2–3 words naming their study style (e.g. "Night Owl Archivist", "Steady Vinyl Scholar", "Exam Week Sprinter").
+- archetypeTagline: 1 short crisp sentence (max 16 words) describing why that fits their pattern.
+- momentumNote: 1–2 short sentences interpreting their minutes vs last week, streak, or Co-Op blocks.
+- examStrategyTip: 1 concrete next-step suggestion based on their upcomingExams or course mix.
+- soundtrackReflection: 1 short sentence linking their top spinning vinyl/soundtrack (or quiet deck if none) to their study rhythm.
+- nextWeekGoal: 1 actionable numeric target for next week (max 14 words).`;
+
+  const response = await getAi().models.generateContent({
+    model: "gemini-4-hydrogen",
+    contents: prompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          headline: { type: Type.STRING },
+          archetypeTitle: { type: Type.STRING },
+          archetypeTagline: { type: Type.STRING },
+          momentumNote: { type: Type.STRING },
+          examStrategyTip: { type: Type.STRING },
+          soundtrackReflection: { type: Type.STRING },
+          nextWeekGoal: { type: Type.STRING },
+        },
+        required: [
+          "headline",
+          "archetypeTitle",
+          "archetypeTagline",
+          "momentumNote",
+          "examStrategyTip",
+          "soundtrackReflection",
+          "nextWeekGoal",
+        ],
+      },
+    },
+  });
+
+  const text = (response.text ?? "").trim();
+  if (!text) {
+    throw new Error("Empty response from AI study analytics.");
+  }
+
+  let parsed: Partial<WeeklyWrappedAiInsights>;
+  try {
+    parsed = JSON.parse(text) as Partial<WeeklyWrappedAiInsights>;
+  } catch {
+    throw new Error("Could not parse Weekly Wrapped AI response.");
+  }
+
+  const clean = (val: unknown, max: number, label: string): string => {
+    if (typeof val !== "string" || !val.trim()) {
+      throw new Error(`Missing ${label} in Weekly Wrapped AI response.`);
+    }
+    return val.trim().replace(/\s+/g, " ").slice(0, max);
+  };
+
+  return {
+    headline: clean(parsed.headline, 96, "headline"),
+    archetypeTitle: clean(parsed.archetypeTitle, 48, "archetypeTitle"),
+    archetypeTagline: clean(parsed.archetypeTagline, 120, "archetypeTagline"),
+    momentumNote: clean(parsed.momentumNote, 220, "momentumNote"),
+    examStrategyTip: clean(parsed.examStrategyTip, 200, "examStrategyTip"),
+    soundtrackReflection: clean(parsed.soundtrackReflection, 180, "soundtrackReflection"),
+    nextWeekGoal: clean(parsed.nextWeekGoal, 110, "nextWeekGoal"),
   };
 }

@@ -169,21 +169,18 @@ export default function CoinShopView({
         <>
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-medium text-[var(--ps-muted)]">
-                Student Progression · {unlockedCount} of {totalCount} upgrades unlocked
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ps-muted)]">
+                Upgrades · {unlockedCount}/{totalCount}
               </p>
-              <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-                Studio Cosmetics &amp; Upgrades
+              <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
+                Cosmetics &amp; Upgrades
               </h1>
-              <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-                Complete timed study sessions in the Study Booth to earn 2 coins per minute. Unlock new music decks, visual themes, and AI radio tools.
-              </p>
             </div>
 
             <div className="liquid-glass-surface rounded-2xl px-4 py-3 flex items-center gap-5 shrink-0">
               <div>
                 <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                  Coin Balance
+                  Balance
                 </p>
                 <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1.5">
                   <Coins className="w-4 h-4 text-amber-500" aria-hidden="true" />
@@ -193,7 +190,7 @@ export default function CoinShopView({
               <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
               <div>
                 <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                  Focus Logged
+                  Focus
                 </p>
                 <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
                   {profile.totalStudyMinutes}m
@@ -203,36 +200,33 @@ export default function CoinShopView({
           </div>
 
           {!isSignedIn && (
-            <div className="rounded-2xl liquid-glass-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs sm:text-sm text-[var(--ps-ink)]">
-                <span className="font-semibold">Guest Mode active.</span>{" "}
-                <span className="text-[var(--ps-muted)]">
-                  Sign in with Google to save your coin balance, collection, and study history to the cloud.
-                </span>
-              </div>
+            <div className="rounded-2xl liquid-glass-surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-[var(--ps-muted)]">
+                <strong className="text-[var(--ps-ink)]">Guest Mode</strong> · Sign in to sync coins
+              </span>
               <button
                 type="button"
                 onClick={onSignIn}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sign in with Google</span>
+                <span>Sign In</span>
               </button>
             </div>
           )}
 
           {isFocusLocked && (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 font-medium">
                 <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                Study timer is active. Purchases and deck switching are locked until your session completes.
+                <span>Timer active · Unlocks at 00:00</span>
               </span>
               <button
                 type="button"
                 onClick={onOpenBooth}
                 className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap shrink-0"
               >
-                Return to Timer
+                Booth
               </button>
             </div>
           )}
@@ -349,9 +343,6 @@ export default function CoinShopView({
                   <h2 className="mt-0.5 font-display text-base font-semibold text-[var(--ps-ink)]">
                     {item.title}
                   </h2>
-                  <p className="mt-1.5 text-xs text-[var(--ps-muted)] leading-relaxed">
-                    {item.description}
-                  </p>
                 </div>
               </div>
 
@@ -434,7 +425,7 @@ export default function CoinShopView({
 
         {sessions.length === 0 ? (
           <p className="text-xs text-[var(--ps-muted)] py-2">
-            No completed study blocks yet. Start a focus timer in the Study Booth to earn your first coins.
+            No sessions yet.
           </p>
         ) : (
           <div className="divide-y divide-[var(--ps-border)]">

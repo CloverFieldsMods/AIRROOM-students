@@ -189,6 +189,25 @@ export interface StudioSettings {
   sfxSweepEnabled: boolean;
   youtubeFullSongs: boolean;
   localWeatherInBreaks: boolean;
+  headphoneSafetyEnabled: boolean;
+}
+
+export interface CoopTimerState {
+  phase: StudyTimerPhase;
+  durationMinutes: number;
+  remainingSec: number;
+  endsAtMs: number | null;
+  courseTitle?: string | null;
+  updatedAt: number;
+}
+
+export interface CoopParticipant {
+  participantId: string;
+  label: string;
+  courseTag: string | null;
+  role: "host" | "listener";
+  status: "focusing" | "paused" | "idle";
+  joinedAt: number;
 }
 
 export interface ShareSnapshotPayload {
@@ -224,6 +243,8 @@ export interface LiveRoomState {
   isServerManaged?: boolean;
   vibeTag?: string;
   trackStartedAt?: number;
+  coopTimer?: CoopTimerState | null;
+  participants?: CoopParticipant[];
   updatedAt: number;
 }
 
@@ -397,6 +418,24 @@ export interface ShopItem {
   badgeText?: string;
 }
 
+export interface StudentCourse {
+  id: string;
+  code: string;
+  title: string;
+  examDateIso: string | null;
+  colorIndex: number;
+  createdAtMs: number;
+}
+
+export interface SleeveMilestoneStamp {
+  id: string;
+  stampedAtMs: number;
+  durationMinutes: number;
+  courseTitle: string;
+  examDateIso: string | null;
+  isCoOp?: boolean;
+}
+
 export interface StudySessionRecord {
   id: string;
   uid: string;
@@ -404,6 +443,16 @@ export interface StudySessionRecord {
   coinsEarned: number;
   status: "completed" | "abandoned";
   completedAtMs: number;
+  courseId?: string | null;
+  courseTitle?: string | null;
+  examDateIso?: string | null;
+  albumId?: string | null;
+  albumTitle?: string | null;
+  albumArtist?: string | null;
+  coopRoomId?: string | null;
+  coopPeerCount?: number;
+  coopBonusCoins?: number;
+  startedHour?: number | null;
 }
 
 export interface StudentTasteProfile {
@@ -491,6 +540,7 @@ export interface CollectedAlbum {
   isPinned: boolean;
   shelfOrder: number;
   personalNote: string;
+  milestoneStamps?: SleeveMilestoneStamp[];
   purchasedAtMs: number;
 }
 
@@ -537,6 +587,80 @@ export interface StudentProfile {
   dailyStoreState: DailyStoreState;
   streakState: StudyStreakState;
   hasPickedStarterPlaylist: boolean;
+  courses: StudentCourse[];
 }
+
+export type AmbientChannelId =
+  | "rain"
+  | "coffee-shop"
+  | "vinyl-crackle"
+  | "library"
+  | "fireplace";
+
+export interface AmbientChannelState {
+  enabled: boolean;
+  volume: number;
+}
+
+export interface AmbientMixerConfig {
+  enabled: boolean;
+  masterVolume: number;
+  channels: Record<AmbientChannelId, AmbientChannelState>;
+}
+
+export interface WeeklyCourseBreakdownItem {
+  courseTitle: string;
+  minutes: number;
+  sessions: number;
+  examDateIso: string | null;
+  daysUntilExam: number | null;
+}
+
+export interface WeeklyDayBucket {
+  dateKey: string;
+  dayLabel: string;
+  minutes: number;
+  sessions: number;
+}
+
+export interface WeeklyWrappedSummary {
+  weekRangeLabel: string;
+  totalMinutes: number;
+  previousWeekMinutes: number;
+  totalSessions: number;
+  coinsEarned: number;
+  coopMinutes: number;
+  coopSessions: number;
+  currentStreak: number;
+  peakWindowLabel: string;
+  peakHour: number | null;
+  topCourse: WeeklyCourseBreakdownItem | null;
+  courses: WeeklyCourseBreakdownItem[];
+  topAlbum: {
+    title: string;
+    artist: string;
+    art: string | null;
+    minutes: number;
+    sessions: number;
+  } | null;
+  dailyBuckets: WeeklyDayBucket[];
+  upcomingExams: Array<{
+    courseTitle: string;
+    examDateIso: string;
+    daysLeft: number;
+  }>;
+}
+
+export interface WeeklyWrappedAiInsights {
+  headline: string;
+  archetypeTitle: string;
+  archetypeTagline: string;
+  momentumNote: string;
+  examStrategyTip: string;
+  soundtrackReflection: string;
+  nextWeekGoal: string;
+}
+
+
 
 

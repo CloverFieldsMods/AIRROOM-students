@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Check,
   CheckCircle2,
   Coins,
   Flame,
   Gift,
   ShoppingBag,
   Sparkles,
+  Stamp,
+  Users,
   X,
 } from "lucide-react";
 
@@ -79,17 +82,26 @@ export function AnimatedCoinNumber({
 
 export interface StudyRewardPopupData {
   earnedCoins: number;
+  coopBonusCoins?: number;
   previousBalance: number;
   newBalance: number;
   durationMinutes: number;
   streakDays: number;
   hasNewMilestone: boolean;
+  courseTitle?: string | null;
+  examDateIso?: string | null;
+  stampTargetAlbum?: {
+    id: string;
+    title: string;
+    artist: string;
+  } | null;
 }
 
 interface StudyRewardModalProps {
   reward: StudyRewardPopupData | null;
   isSignedIn: boolean;
   prefersReducedMotion: boolean;
+  onStampAlbumMilestone?: (reward: StudyRewardPopupData) => Promise<boolean>;
   onOpenShop: () => void;
   onOpenStreaks: () => void;
   onClose: () => void;
@@ -108,10 +120,17 @@ export default function StudyRewardModal({
   reward,
   isSignedIn,
   prefersReducedMotion,
+  onStampAlbumMilestone,
   onOpenShop,
   onOpenStreaks,
   onClose,
 }: StudyRewardModalProps) {
+  const [stampState, setStampState] = useState<"idle" | "saving" | "stamped">("idle");
+
+  useEffect(() => {
+    setStampState("idle");
+  }, [reward]);
+
   useEffect(() => {
     if (!reward) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -120,6 +139,13 @@ export default function StudyRewardModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [reward, onClose]);
+
+  const handleConfirmStamp = async () => {
+    if (!reward || !onStampAlbumMilestone || stampState !== "idle") return;
+    setStampState("saving");
+    const ok = await onStampAlbumMilestone(reward);
+    setStampState(ok ? "stamped" : "idle");
+  };
 
   return (
     <AnimatePresence>
@@ -209,7 +235,10 @@ export default function StudyRewardModal({
 
               <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>Focus Session Complete · {reward.durationMinutes} min</span>
+                <span>
+                  Focus Complete · {reward.durationMinutes}m
+                  {reward.courseTitle ? ` · ${reward.courseTitle}` : ""}
+                </span>
               </div>
 
               <h2
@@ -240,16 +269,55 @@ export default function StudyRewardModal({
                   coins
                 </span>
               </motion.div>
+
+              {(reward.coopBonusCoins ?? 0) > 0 && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Includes +{reward.coopBonusCoins}c Co-Op Table Bonus</span>
+                </p>
+              )}
             </div>
+
+            {/* Ask before stamping milestone onto Vinyl Back Sleeve */}
+            {reward.stampTargetAlbum && onStampAlbumMilestone && (
+              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-ink)]/[0.03] p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                    Stamp {reward.durationMinutes}m
+                    {reward.courseTitle ? ` · ${reward.courseTitle}` : ""} onto sleeve?
+                  </p>
+                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                    Back jacket of {reward.stampTargetAlbum.title}
+                  </p>
+                </div>
+
+                {stampState === "stamped" ? (
+                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold shrink-0">
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Stamped</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={stampState === "saving"}
+                    onClick={() => void handleConfirmStamp()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] hover:border-[var(--ps-accent)] shrink-0 transition-colors"
+                  >
+                    <Stamp className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
+                    <span>{stampState === "saving" ? "Stamping…" : "Stamp Sleeve"}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Animated Balance Counter Card */}
             <div className="rounded-2xl liquid-glass-subtle p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-[var(--ps-muted)]">
-                  Updated Coin Balance
+                  Balance
                 </span>
                 <span className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-300 font-semibold">
-                  +{reward.earnedCoins.toLocaleString()} added
+                  +{reward.earnedCoins.toLocaleString()}c
                 </span>
               </div>
 
@@ -277,12 +345,10 @@ export default function StudyRewardModal({
               <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ps-ink)]">
                   <Flame className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                  <span>
-                    {reward.streakDays}d study streak logged
-                  </span>
+                  <span>{reward.streakDays}d streak</span>
                 </span>
                 <span className="text-[var(--ps-muted)]">
-                  {isSignedIn ? "Synced to cloud" : "Saved in Guest mode"}
+                  {isSignedIn ? "Synced" : "Saved locally"}
                 </span>
               </div>
             </div>
@@ -311,7 +377,7 @@ export default function StudyRewardModal({
                   className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Visit Record Store</span>
+                  <span>Store</span>
                 </button>
               )}
 
@@ -320,7 +386,7 @@ export default function StudyRewardModal({
                 onClick={onClose}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
               >
-                <span>Back to Study Booth</span>
+                <span>Done</span>
               </button>
             </div>
           </motion.div>

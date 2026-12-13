@@ -178,15 +178,12 @@ export default function ChooseTracksView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium text-[var(--ps-muted)]">
-            Study Booth · Soundtrack Picker
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ps-muted)]">
+            Study Booth
           </p>
-          <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-            Choose Your Study Mix
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
+            Choose Tracks
           </h1>
-          <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            Spin a full album from your Record Shelf in one tap, or let Aurora Orb mix songs straight from your collection.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -233,19 +230,14 @@ export default function ChooseTracksView({
 
       {/* Option 1: Aurora Orb Collection Mixer */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles
-              className="w-4 h-4 text-[var(--ps-accent)]"
-              aria-hidden="true"
-            />
-            <h2 className="font-display text-base font-semibold text-[var(--ps-ink)]">
-              Aurora Orb Collection Mixer
-            </h2>
-          </div>
-          <span className="text-xs text-[var(--ps-muted)]">
-            Only uses songs you own
-          </span>
+        <div className="flex items-center gap-2">
+          <Sparkles
+            className="w-4 h-4 text-[var(--ps-accent)]"
+            aria-hidden="true"
+          />
+          <h2 className="font-display text-base font-semibold text-[var(--ps-ink)]">
+            Aurora Orb
+          </h2>
         </div>
 
         <CrateOrbAssistant
@@ -267,14 +259,9 @@ export default function ChooseTracksView({
           <div>
             <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
               {collectedAlbums.length > 0
-                ? "Your Record Shelf"
-                : "Starter Study Crates"}
+                ? "Record Shelf"
+                : "Starter Crates"}
             </h2>
-            <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-              {collectedAlbums.length > 0
-                ? "Click Play on any album to start right away, or expand an album to cherry-pick tracks."
-                : "Pick a quick starter crate below or collect albums in the Record Store."}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -457,7 +444,7 @@ export default function ChooseTracksView({
                         <div className="pt-2 border-t border-[var(--ps-border)] space-y-2">
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="text-[var(--ps-muted)]">
-                              Select tracks for a custom mix
+                              Pick tracks
                             </span>
                             <button
                               type="button"
@@ -557,7 +544,7 @@ export default function ChooseTracksView({
         ) : (
           <div className="rounded-2xl liquid-glass-subtle p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="text-xs text-[var(--ps-muted)]">
-              No albums collected on your Record Shelf yet — browse the Record Store to add albums for your study sessions.
+              No albums on shelf yet.
             </div>
             <button
               type="button"

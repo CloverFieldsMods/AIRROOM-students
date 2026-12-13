@@ -52,6 +52,10 @@
           "type": "boolean",
           "description": "Whether the student has completed their one-time free starter playlist setup after first sign-up."
         },
+        "courses": {
+          "type": "array",
+          "description": "Bounded list (up to 24) of student courses and upcoming exam target dates."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -77,7 +81,7 @@
     },
     "StudySession": {
       "title": "StudySession",
-      "description": "Record of a finished or abandoned timed study session.",
+      "description": "Record of a finished or abandoned timed study session with optional course tag, soundtrack album, and Co-Op study table metadata.",
       "type": "object",
       "properties": {
         "uid": {
@@ -92,13 +96,60 @@
         },
         "coinsEarned": {
           "type": "integer",
-          "description": "Coins awarded on completion (0 if abandoned)."
+          "description": "Coins awarded on completion including optional Co-Op study bonus (0 if abandoned)."
         },
         "status": {
           "type": "string",
           "enum": ["completed", "abandoned"],
           "maxLength": 20,
           "description": "Terminal status of the study session."
+        },
+        "courseId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional tagged course identifier."
+        },
+        "courseTitle": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional tagged course title/code."
+        },
+        "examDateIso": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Optional YYYY-MM-DD exam target date."
+        },
+        "albumId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional album collection/shelf identifier active during study."
+        },
+        "albumTitle": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional album title spun during study."
+        },
+        "albumArtist": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional album artist spun during study."
+        },
+        "coopRoomId": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional 6-char Co-Op study table code."
+        },
+        "coopPeerCount": {
+          "type": "integer",
+          "description": "Optional count of peers studying at the table."
+        },
+        "coopBonusCoins": {
+          "type": "integer",
+          "description": "Optional Co-Op study bonus coins awarded (0-45)."
+        },
+        "startedHour": {
+          "type": "integer",
+          "description": "Local hour of day (0-23) when the study block completed."
         },
         "completedAt": {
           "type": "string",
@@ -262,6 +313,10 @@
           "type": "string",
           "maxLength": 500,
           "description": "Student's personal liner notes."
+        },
+        "milestoneStamps": {
+          "type": "array",
+          "description": "Bounded list (up to 30) of stamped course study milestones on the back sleeve."
         },
         "purchasedAt": {
           "type": "string",

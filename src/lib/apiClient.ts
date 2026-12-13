@@ -17,6 +17,8 @@ import type {
   StudentTasteProfile,
   Track,
   TransitionBridgeContext,
+  WeeklyWrappedAiInsights,
+  WeeklyWrappedSummary,
 } from "../types";
 
 function sanitizeApiBase(raw: string | undefined): string | null {
@@ -1073,3 +1075,25 @@ export async function fetchAlbumEditionSmart(params: {
   return data.album;
 }
 
+export async function fetchWeeklyWrappedInsightsSmart(
+  summary: WeeklyWrappedSummary,
+  signal?: AbortSignal,
+): Promise<WeeklyWrappedAiInsights> {
+  if (!hasBackendApi()) {
+    throw new Error("Weekly Wrapped AI analytics require an active server connection.");
+  }
+  const res = await fetch(apiUrl("/api/weekly-wrapped"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ summary }),
+    signal,
+  });
+  const data = (await res.json()) as {
+    insights?: WeeklyWrappedAiInsights;
+    error?: string;
+  };
+  if (!res.ok || !data.insights) {
+    throw new Error(data.error || "Could not load AI study analytics.");
+  }
+  return data.insights;
+}

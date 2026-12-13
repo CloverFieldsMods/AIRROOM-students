@@ -7,7 +7,11 @@ import path from "node:path";
 import { fetchAllowlistedPreviewAudio } from "./audioProxy.ts";
 import { lookupDiscArtMetadata } from "./discogs.ts";
 import { lookupPlaylist, lookupTrack, searchTracksCatalog } from "./itunes.ts";
-import { generateAutoDjTrackQueries, generateBanterScript } from "./llm.ts";
+import {
+  generateAutoDjTrackQueries,
+  generateBanterScript,
+  generateWeeklyWrappedInsights,
+} from "./llm.ts";
 import { curateOrbCrate } from "./orbCurate.ts";
 import {
   fetchAlbumEditionDetails,
@@ -42,6 +46,7 @@ import type {
   StudentTasteProfile,
   Track,
   TransitionBridgeContext,
+  WeeklyWrappedSummary,
 } from "../src/types.ts";
 
 export interface PopStudioServerOptions {
@@ -1144,6 +1149,32 @@ export async function createPopStudioServer(
       const message =
         error instanceof Error ? error.message : "Failed to load album edition.";
       res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/weekly-wrapped", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { summary?: WeeklyWrappedSummary };
+      const summary = body.summary;
+      if (
+        !summary ||
+        typeof summary !== "object" ||
+        typeof summary.totalMinutes !== "number" ||
+        typeof summary.totalSessions !== "number" ||
+        !Array.isArray(summary.dailyBuckets)
+      ) {
+        res.status(400).json({ error: "Valid weekly study summary is required." });
+        return;
+      }
+      const insights = await generateWeeklyWrappedInsights(summary);
+      res.json({ insights });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not generate Weekly Wrapped AI insights.";
+      const status = /not configured/i.test(message) ? 503 : 500;
+      res.status(status).json({ error: message });
     }
   });
 

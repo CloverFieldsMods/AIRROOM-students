@@ -141,6 +141,15 @@ export function calculateStudyCoins(durationMinutes: number): number {
   return clampStudyMinutes(durationMinutes) * COINS_PER_STUDY_MINUTE;
 }
 
+export function calculateCoopBonusCoins(
+  durationMinutes: number,
+  coopPeerCount: number,
+): number {
+  if (!Number.isFinite(coopPeerCount) || coopPeerCount < 1) return 0;
+  const cleanMinutes = clampStudyMinutes(durationMinutes);
+  return Math.min(45, Math.max(5, Math.round(cleanMinutes * 0.5)));
+}
+
 export function getShopItemById(id: ShopItemId): ShopItem | undefined {
   return STUDENT_SHOP_CATALOG.find((item) => item.id === id);
 }

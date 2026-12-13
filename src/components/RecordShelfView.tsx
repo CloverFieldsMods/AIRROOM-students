@@ -13,7 +13,9 @@ import {
   RotateCw,
   Search,
   ShoppingBag,
+  Sparkles,
   Square,
+  Users,
   X,
 } from "lucide-react";
 import { fetchAlbumEditionSmart, lookupDiscArtSmart } from "../lib/apiClient";
@@ -23,6 +25,7 @@ import {
   PRESSING_TIER_ORDER,
   buildFiveTierPressingVariants,
   classifyPressingTier,
+  getLocalDateKey,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
   sortUnlockedPressingTiers,
@@ -58,6 +61,7 @@ interface RecordShelfViewProps {
     },
   ) => void;
   onOpenStore: () => void;
+  onOpenWrapped?: () => void;
 }
 
 function chunkIntoRows<T>(items: T[], rowSize: number): T[][] {
@@ -80,6 +84,7 @@ export default function RecordShelfView({
   onSelectAlbumPressing,
   onEnrichPartialAlbumMeta,
   onOpenStore,
+  onOpenWrapped,
 }: RecordShelfViewProps) {
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
@@ -290,36 +295,49 @@ export default function RecordShelfView({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[var(--ps-muted)]">
-            Your Collection · 1 free playlist (max 50 tracks) · Unlimited shelf editions
+            Shelf · Unlimited
           </p>
           <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-            Personal Record Shelf
+            Record Shelf
           </h1>
-          <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            Pin up to 4 favorites to your display stand, reorder your shelf rows, jot liner notes on the back sleeve, or load any album straight into the Study Booth.
-          </p>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <div className="liquid-glass-surface rounded-2xl px-4 py-2.5 flex items-center gap-4">
-            <div>
-              <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                Collected
-              </p>
-              <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
-                {albums.length} / ∞
-              </p>
-            </div>
-            <div className="h-7 w-px bg-[var(--ps-border)]" aria-hidden="true" />
-            <div>
-              <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                Pinned Stand
-              </p>
-              <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
-                {pinnedAlbums.length} / {MAX_PINNED_SHELF_ALBUMS}
-              </p>
+          <div className="walnut-grain rounded-2xl p-1.5">
+            <div className="brushed-aluminum rounded-xl px-4 py-2 flex items-center gap-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                  Collected
+                </p>
+                <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums">
+                  {albums.length} / ∞
+                </p>
+              </div>
+              <div className="h-7 w-px bg-current/20" aria-hidden="true" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                  On Stand
+                </p>
+                <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums">
+                  {pinnedAlbums.length} / {MAX_PINNED_SHELF_ALBUMS}
+                </p>
+              </div>
             </div>
           </div>
+
+          {onOpenWrapped && (
+            <button
+              type="button"
+              onClick={() => {
+                vinylSfx.playSoftSwitch();
+                onOpenWrapped();
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
+              <span>Wrapped</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -336,9 +354,7 @@ export default function RecordShelfView({
       {isFocusLocked && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center gap-2 font-medium">
           <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-          <span>
-            Focus timer is active. You can still inspect your record sleeves, while switching albums in the Study Booth unlocks at 00:00.
-          </span>
+          <span>Timer active · Album switching unlocks at 00:00</span>
         </div>
       )}
 
@@ -351,13 +367,10 @@ export default function RecordShelfView({
           <div className="w-16 h-16 mx-auto rounded-3xl bento-lavender flex items-center justify-center">
             <Disc3 className="w-8 h-8" aria-hidden="true" />
           </div>
-          <div className="space-y-1.5 max-w-md mx-auto">
+          <div className="space-y-1 max-w-md mx-auto">
             <h2 className="font-display text-xl font-semibold text-[var(--ps-ink)]">
-              Your shelf is waiting for its first pressing
+              No albums collected
             </h2>
-            <p className="text-xs sm:text-sm text-[var(--ps-muted)] leading-relaxed">
-              Finish a 25-minute Pomodoro in the Study Booth to earn 50 study coins—enough to collect your first permanent album edition in the AIRROOM Record Store.
-            </p>
           </div>
           <button
             type="button"
@@ -366,26 +379,26 @@ export default function RecordShelfView({
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 transition-colors"
           >
             <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Browse Today&apos;s Record Store</span>
+            <span>Browse Store</span>
           </button>
         </div>
       ) : (
         <div className="space-y-8">
-          {/* Top Pinned Display Stand */}
+          {/* Smoked Glass & Walnut Easel Display Stand */}
           {pinnedAlbums.length > 0 && (
             <section
               aria-label="Pinned display stand"
-              className="liquid-glass-surface rounded-[28px] p-5 sm:p-6 space-y-4"
+              className="walnut-grain rounded-[28px] p-4 sm:p-6 space-y-4"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 text-[#FCFBF8]">
                 <div className="flex items-center gap-2">
-                  <Pin className="w-4 h-4 text-amber-500" aria-hidden="true" />
-                  <h2 className="font-display text-base font-semibold text-[var(--ps-ink)]">
+                  <Pin className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                  <h2 className="font-display text-base font-semibold">
                     On Display
                   </h2>
                 </div>
-                <span className="text-xs text-[var(--ps-muted)] font-mono tabular-nums">
-                  {pinnedAlbums.length} of {MAX_PINNED_SHELF_ALBUMS} pinned
+                <span className="brushed-aluminum rounded-full px-3 py-0.5 text-[11px] font-semibold font-mono tabular-nums">
+                  {pinnedAlbums.length} / {MAX_PINNED_SHELF_ALBUMS}
                 </span>
               </div>
 
@@ -393,7 +406,7 @@ export default function RecordShelfView({
                 {pinnedAlbums.map((album) => (
                   <article
                     key={`pinned-${album.id}`}
-                    className="rounded-2xl liquid-glass-subtle p-4 flex flex-col justify-between gap-3"
+                    className="smoked-glass-cradle rounded-2xl p-4 flex flex-col justify-between gap-3 text-[#FCFBF8]"
                   >
                     <div className="flex flex-col items-center text-center gap-3">
                       <button
@@ -402,7 +415,7 @@ export default function RecordShelfView({
                           vinylSfx.playSoftSwitch();
                           setSelectedAlbumId(album.id);
                         }}
-                        className="focus-visible:outline-none"
+                        className="focus-visible:outline-none pt-1 transition-transform duration-200 hover:-translate-y-1"
                         aria-label={`Open sleeve viewer for ${album.title}`}
                       >
                         <VinylSleeveVisual
@@ -410,26 +423,31 @@ export default function RecordShelfView({
                           title={album.title}
                           artist={album.artist}
                           pressing={album.pressing}
+                          year={album.year}
+                          trackCount={album.trackCount}
                           size="md"
                           peek
                         />
                       </button>
+
+                      <div className="w-full h-1 rounded-full brushed-aluminum-rail opacity-85" aria-hidden="true" />
+
                       <div className="w-full min-w-0">
-                        <h3 className="font-display text-sm font-semibold text-[var(--ps-ink)] truncate">
+                        <h3 className="font-display text-sm font-semibold text-[#FCFBF8] truncate">
                           {album.title}
                         </h3>
-                        <p className="text-xs text-[var(--ps-muted)] truncate">
+                        <p className="text-xs text-white/75 truncate">
                           {album.artist}
                         </p>
-                        <p className="mt-0.5 text-[11px] font-mono tabular-nums text-[var(--ps-muted)] truncate">
+                        <p className="mt-0.5 text-[11px] font-mono tabular-nums text-white/60 truncate">
                           {album.isFullAlbum
-                            ? `${album.trackCount} tracks · ${album.pressing.editionLabel}`
-                            : `${album.trackCount}/${Math.max(album.trackCount, album.totalAlbumTracks)} tracks · ${album.pressing.editionLabel}`}
+                            ? `${album.trackCount}T · ${album.pressing.editionLabel}`
+                            : `${album.trackCount}/${Math.max(album.trackCount, album.totalAlbumTracks)}T · ${album.pressing.editionLabel}`}
                         </p>
                       </div>
                     </div>
 
-                    <div className="pt-2.5 border-t border-[var(--ps-border)] flex items-center justify-between gap-1.5">
+                    <div className="pt-2.5 border-t border-white/15 flex items-center justify-between gap-1.5">
                       <button
                         type="button"
                         disabled={isFocusLocked}
@@ -447,7 +465,7 @@ export default function RecordShelfView({
                           setSelectedAlbumId(album.id);
                         }}
                         aria-label={`Inspect sleeve for ${album.title}`}
-                        className="w-8 h-8 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-ink)] shrink-0"
+                        className="w-8 h-8 rounded-full brushed-aluminum flex items-center justify-center shrink-0"
                       >
                         <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -457,7 +475,7 @@ export default function RecordShelfView({
                         onClick={() => onTogglePin(album.id)}
                         aria-label={`Unpin ${album.title} from display stand`}
                         title="Unpin from display stand"
-                        className="w-8 h-8 rounded-full liquid-glass-control flex items-center justify-center text-amber-600 dark:text-amber-300 shrink-0"
+                        className="w-8 h-8 rounded-full smoked-glass flex items-center justify-center text-amber-300 shrink-0"
                       >
                         <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -468,11 +486,11 @@ export default function RecordShelfView({
             </section>
           )}
 
-          {/* Reorderable Shelf Rows */}
-          <section aria-label="Collected album shelf rows" className="space-y-5">
+          {/* Reorderable Walnut Wall Ledges */}
+          <section aria-label="Collected album shelf rows" className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-                All Shelf Rows
+                Wall Ledges
               </h2>
 
               {albums.length > 3 && (
@@ -498,13 +516,13 @@ export default function RecordShelfView({
                 No records on your shelf match &ldquo;{filterQuery}&rdquo;.
               </div>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-8">
                 {shelfRows.map((row, rowIdx) => (
                   <div
                     key={`shelf-row-${rowIdx}`}
-                    className="liquid-glass-surface rounded-[26px] p-5 pb-4 space-y-4"
+                    className="space-y-3"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-end">
                       {row.map((album) => {
                         const globalIndex = orderedAlbums.findIndex(
                           (item) => item.id === album.id,
@@ -516,36 +534,53 @@ export default function RecordShelfView({
                         return (
                           <article
                             key={album.id}
-                            className="flex flex-col justify-between gap-3 rounded-2xl liquid-glass-subtle p-4"
+                            className="flex flex-col"
                           >
-                            <div className="space-y-3">
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
-                                <span>#{String(globalIndex + 1).padStart(2, "0")}</span>
-                                <span>
-                                  {album.isFullAlbum
-                                    ? `${album.trackCount} tracks · Full`
-                                    : `${album.trackCount}/${Math.max(album.trackCount, album.totalAlbumTracks)} tracks · Partial`}
-                                </span>
-                              </div>
-
+                            {/* Sleeve Perched on Walnut Ledge */}
+                            <div className="px-3 pt-2 flex flex-col items-center">
                               <div
                                 onClick={() => {
                                   vinylSfx.playSoftSwitch();
                                   setSelectedAlbumId(album.id);
                                 }}
-                                className="flex justify-center py-1 cursor-pointer"
+                                className="cursor-pointer transition-transform duration-300 ease-out hover:-translate-y-1.5 -mb-0.5 z-10"
                               >
                                 <VinylSleeveVisual
                                   art={album.art}
                                   title={album.title}
                                   artist={album.artist}
                                   pressing={album.pressing}
-                                  size="sm"
+                                  year={album.year}
+                                  trackCount={album.trackCount}
+                                  size="md"
                                   peek
                                 />
                               </div>
+                            </div>
 
+                            {/* Individual Physical Walnut Shelf Ledge + Brushed Aluminum Retaining Lip */}
+                            <div className="relative">
+                              <div
+                                aria-hidden="true"
+                                className="h-[3px] mx-0.5 rounded-t-sm brushed-aluminum-rail"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="h-4 rounded-b-lg walnut-ledge"
+                              />
+                            </div>
+
+                            {/* Wall Nameplate Beneath Ledge */}
+                            <div className="mt-2.5 liquid-glass-surface rounded-2xl p-3 flex flex-col justify-between gap-2.5">
                               <div className="min-w-0">
+                                <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[var(--ps-muted)] mb-0.5">
+                                  <span>#{String(globalIndex + 1).padStart(2, "0")}</span>
+                                  <span>
+                                    {album.isFullAlbum
+                                      ? `${album.trackCount}T · Full`
+                                      : `${album.trackCount}/${Math.max(album.trackCount, album.totalAlbumTracks)}T`}
+                                  </span>
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -561,99 +596,93 @@ export default function RecordShelfView({
                                     {album.artist}
                                   </p>
                                 </button>
-                                <p className="mt-1 text-[11px] text-[var(--ps-muted)] truncate">
+                                <p className="mt-0.5 text-[11px] text-[var(--ps-muted)] truncate">
                                   {[album.genre, album.year].filter(Boolean).join(" · ")}
                                 </p>
                               </div>
-                            </div>
 
-                            <div className="pt-2.5 border-t border-[var(--ps-border)] flex items-center justify-between gap-1">
-                              <div className="flex items-center gap-1">
-                                {!isFiltering && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isFirst}
-                                      onClick={() => onReorderAlbum(album.id, "earlier")}
-                                      aria-label={`Move ${album.title} earlier on shelf`}
-                                      title="Move earlier"
-                                      className="w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-30"
-                                    >
-                                      <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isLast}
-                                      onClick={() => onReorderAlbum(album.id, "later")}
-                                      aria-label={`Move ${album.title} later on shelf`}
-                                      title="Move later"
-                                      className="w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-30"
-                                    >
-                                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={!album.isPinned && !canPinMore}
-                                  onClick={() => onTogglePin(album.id)}
-                                  aria-label={
-                                    album.isPinned
-                                      ? `Unpin ${album.title}`
-                                      : `Pin ${album.title} to display stand`
-                                  }
-                                  title={
-                                    album.isPinned
-                                      ? "Unpin from display stand"
-                                      : canPinMore
-                                        ? "Pin to display stand"
-                                        : `Display stand holds ${MAX_PINNED_SHELF_ALBUMS} pinned albums`
-                                  }
-                                  className={`w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center disabled:opacity-30 ${
-                                    album.isPinned
-                                      ? "text-amber-600 dark:text-amber-300"
-                                      : "text-[var(--ps-muted)]"
-                                  }`}
-                                >
-                                  {album.isPinned ? (
-                                    <PinOff className="w-3 h-3" aria-hidden="true" />
-                                  ) : (
-                                    <Pin className="w-3 h-3" aria-hidden="true" />
+                              <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-1">
+                                <div className="flex items-center gap-1">
+                                  {!isFiltering && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isFirst}
+                                        onClick={() => onReorderAlbum(album.id, "earlier")}
+                                        aria-label={`Move ${album.title} earlier on shelf`}
+                                        title="Move earlier"
+                                        className="w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-30"
+                                      >
+                                        <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isLast}
+                                        onClick={() => onReorderAlbum(album.id, "later")}
+                                        aria-label={`Move ${album.title} later on shelf`}
+                                        title="Move later"
+                                        className="w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-ink)] disabled:opacity-30"
+                                      >
+                                        <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                                      </button>
+                                    </>
                                   )}
-                                </button>
-                              </div>
+                                  <button
+                                    type="button"
+                                    disabled={!album.isPinned && !canPinMore}
+                                    onClick={() => onTogglePin(album.id)}
+                                    aria-label={
+                                      album.isPinned
+                                        ? `Unpin ${album.title}`
+                                        : `Pin ${album.title} to display stand`
+                                    }
+                                    title={
+                                      album.isPinned
+                                        ? "Unpin from display stand"
+                                        : canPinMore
+                                          ? "Pin to display stand"
+                                          : `Display stand holds ${MAX_PINNED_SHELF_ALBUMS} pinned albums`
+                                    }
+                                    className={`w-7 h-7 rounded-full liquid-glass-control flex items-center justify-center disabled:opacity-30 ${
+                                      album.isPinned
+                                        ? "text-amber-600 dark:text-amber-300"
+                                        : "text-[var(--ps-muted)]"
+                                    }`}
+                                  >
+                                    {album.isPinned ? (
+                                      <PinOff className="w-3 h-3" aria-hidden="true" />
+                                    ) : (
+                                      <Pin className="w-3 h-3" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                </div>
 
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    vinylSfx.playSoftSwitch();
-                                    setSelectedAlbumId(album.id);
-                                  }}
-                                  className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap"
-                                >
-                                  Sleeve
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isFocusLocked}
-                                  onClick={() => onLoadAlbumInBooth(album)}
-                                  className="px-2.5 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
-                                >
-                                  Booth
-                                </button>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      vinylSfx.playSoftSwitch();
+                                      setSelectedAlbumId(album.id);
+                                    }}
+                                    className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap"
+                                  >
+                                    Sleeve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isFocusLocked}
+                                    onClick={() => onLoadAlbumInBooth(album)}
+                                    className="px-2.5 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
+                                  >
+                                    Booth
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           </article>
                         );
                       })}
                     </div>
-
-                    {/* Physical Shelf Ledge Accent */}
-                    <div
-                      aria-hidden="true"
-                      className="h-1.5 rounded-full bg-gradient-to-r from-[#D9D2F4] via-[#E5DFFA] to-[#D9D2F4] dark:from-white/10 dark:via-white/20 dark:to-white/10"
-                    />
                   </div>
                 ))}
               </div>
@@ -689,29 +718,27 @@ export default function RecordShelfView({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-2xl liquid-glass-surface rounded-[28px] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
-              {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-[var(--ps-border)] flex items-center justify-between gap-3">
+              {/* Walnut Modal Header */}
+              <div className="walnut-grain px-6 py-4 flex items-center justify-between gap-3 text-[#FCFBF8]">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                  <p className="text-[11px] font-mono text-white/75">
                     {activeAlbum.source === "starter-playlist"
-                      ? "Starter Playlist Album"
+                      ? "Starter Shelf"
                       : activeAlbum.source === "single-tracks"
-                        ? "Single-Track Collection"
+                        ? "Tracks Collected"
                         : activeAlbum.source === "streak-milestone"
-                          ? "Streak Milestone Reward"
+                          ? "Milestone Reward"
                           : activeAlbum.source === "wildcard"
-                            ? "Wildcard Collection Edition"
-                            : "Daily Store Collection Edition"}{" "}
-                    · {activeAlbum.isFullAlbum ? "Full Album (All Pressings)" : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)} tracks`}
+                            ? "Custom Crate"
+                            : "Daily Bin"}{" "}
+                    · {activeAlbum.isFullAlbum ? "Full Album" : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)}T`}
                     {activeAlbum.pricePaid > 0
-                      ? ` · ${activeAlbum.pricePaid}c spent`
-                      : activeAlbum.source === "streak-milestone"
-                        ? " · Milestone reward"
-                        : " · Free starter"}
+                      ? ` · ${activeAlbum.pricePaid}c`
+                      : ""}
                   </p>
                   <h2
                     id="sleeve-viewer-title"
-                    className="font-display text-lg font-semibold text-[var(--ps-ink)] truncate"
+                    className="font-display text-lg font-semibold text-[#FCFBF8] truncate"
                   >
                     {activeAlbum.title}
                   </h2>
@@ -724,11 +751,11 @@ export default function RecordShelfView({
                       vinylSfx.playSoftSwitch();
                       setSleeveSide((prev) => (prev === "front" ? "back" : "front"));
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full smoked-glass text-xs font-semibold text-[#FCFBF8] whitespace-nowrap"
                   >
                     <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
-                      {sleeveSide === "front" ? "Flip to Back Sleeve" : "Flip to Front Cover"}
+                      {sleeveSide === "front" ? "Back Sleeve" : "Front Cover"}
                     </span>
                   </button>
 
@@ -736,361 +763,438 @@ export default function RecordShelfView({
                     type="button"
                     onClick={() => setSelectedAlbumId(null)}
                     aria-label="Close sleeve viewer"
-                    className="w-8 h-8 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                    className="w-8 h-8 rounded-full smoked-glass flex items-center justify-center text-white/80 hover:text-white"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              {/* Sleeve Body */}
-              <div className="p-6 overflow-y-auto studio-scroll space-y-5">
-                {sleeveSide === "front" ? (
-                  <div className="space-y-5">
-                    <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 py-2">
-                      <VinylSleeveVisual
-                        art={activeAlbum.art}
-                        title={activeAlbum.title}
-                        artist={activeAlbum.artist}
-                        pressing={activeAlbum.pressing}
-                        size="lg"
-                        peek
-                        spinning={Boolean(previewPlayingTrackId)}
-                      />
+              {/* 3D Gatefold / Jacket Sleeve Stage */}
+              <div className="p-6 overflow-y-auto studio-scroll">
+                <div className="vinyl-flip-scene">
+                  <div
+                    className={`vinyl-flip-card ${
+                      sleeveSide === "back" ? "is-flipped" : ""
+                    }`}
+                  >
+                    {/* FRONT JACKET FACE */}
+                    <div
+                      className={`vinyl-flip-face vinyl-flip-face-front space-y-5 ${
+                        sleeveSide === "back" ? "pointer-events-none" : ""
+                      }`}
+                    >
+                      <div className="smoked-glass rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-6 text-[#FCFBF8]">
+                        <VinylSleeveVisual
+                          art={activeAlbum.art}
+                          title={activeAlbum.title}
+                          artist={activeAlbum.artist}
+                          pressing={activeAlbum.pressing}
+                          year={activeAlbum.year}
+                          trackCount={activeAlbum.trackCount}
+                          size="lg"
+                          peek
+                          pulled
+                          spinning={Boolean(previewPlayingTrackId)}
+                        />
 
-                      <div className="flex-1 min-w-0 space-y-3 text-center sm:text-left">
-                        <div>
-                          <p className="text-lg font-semibold text-[var(--ps-ink)]">
-                            {activeAlbum.artist}
-                          </p>
-                          <p className="text-xs text-[var(--ps-muted)] font-mono tabular-nums mt-0.5">
-                            {[
-                              activeAlbum.genre,
-                              activeAlbum.year,
-                              activeAlbum.isFullAlbum
-                                ? `${activeAlbum.trackCount} tracks`
-                                : `${activeAlbum.trackCount} of ${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)} tracks owned`,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
+                        <div className="flex-1 min-w-0 space-y-3 text-center sm:text-left">
+                          <div>
+                            <p className="text-lg font-semibold text-[#FCFBF8]">
+                              {activeAlbum.artist}
+                            </p>
+                            <p className="text-xs text-white/75 font-mono tabular-nums mt-0.5">
+                              {[
+                                activeAlbum.genre,
+                                activeAlbum.year,
+                                activeAlbum.isFullAlbum
+                                  ? `${activeAlbum.trackCount} tracks`
+                                  : `${activeAlbum.trackCount} of ${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)} tracks owned`,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          </div>
+
+                          <div className="brushed-aluminum rounded-xl px-3.5 py-2.5 text-xs">
+                            <p className="font-semibold">
+                              {activeAlbum.pressing.editionLabel}
+                            </p>
+                            <p className="opacity-70 text-[11px]">
+                              {activeAlbum.isFullAlbum
+                                ? "Full album owned"
+                                : "Partial album"}
+                            </p>
+                          </div>
+
+                          {activeAlbum.personalNote && (
+                            <div className="rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-xs text-white/90 italic">
+                              &ldquo;{activeAlbum.personalNote}&rdquo;
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap justify-center sm:justify-start gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                vinylSfx.playSoftSwitch();
+                                setSleeveSide("back");
+                              }}
+                              className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-medium text-[#FCFBF8] transition-colors"
+                            >
+                              Flip to Tracklist &amp; Notes
+                            </button>
+                          </div>
                         </div>
+                      </div>
 
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5 space-y-1 text-xs">
-                          <p className="font-semibold text-[var(--ps-ink)]">
-                            Active Pressing: {activeAlbum.pressing.editionLabel}
+                      {/* Verified Discogs & Vault Pressing Progression */}
+                      {activeFiveTier && (
+                        <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
+                              Pressing Progression
+                            </h3>
+                            <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
+                              {activeUnlockedTiers.filter((t) => activeAvailableTiers.includes(t)).length} / {activeAvailableTiers.length} unlocked
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                            {PRESSING_TIER_ORDER.map((tier) => {
+                              const meta = PRESSING_TIER_META[tier];
+                              const tierVariants = activeFiveTier.byTier[tier];
+                              const variant = tierVariants[0];
+                              const hasRealVariant = Boolean(variant);
+                              const isUnlocked = hasRealVariant && activeUnlockedTiers.includes(tier);
+                              const activeTier = classifyPressingTier(activeAlbum.pressing);
+                              const isEquipped = hasRealVariant && activeTier === tier;
+                              const spec = variant
+                                ? pressingVariantToSpec(variant)
+                                : activeAlbum.pressing;
+
+                              return (
+                                <div
+                                  key={tier}
+                                  className={`rounded-xl p-2.5 flex flex-col justify-between gap-2 border transition-colors ${
+                                    !hasRealVariant
+                                      ? "border-dashed border-[var(--ps-border)] opacity-55"
+                                      : isEquipped
+                                        ? "border-[var(--ps-accent)] bg-[var(--ps-accent)]/10"
+                                        : isUnlocked
+                                          ? "border-[var(--ps-border)] bg-white/40 dark:bg-white/5"
+                                          : "border-dashed border-[var(--ps-border)] opacity-85"
+                                  }`}
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span
+                                        aria-hidden="true"
+                                        className="w-3.5 h-3.5 rounded-full border border-white/70 shadow-xs shrink-0"
+                                        style={{
+                                          background: !hasRealVariant
+                                            ? "transparent"
+                                            : tier === "liquid"
+                                              ? `radial-gradient(circle, #fff 0%, ${variant?.secondaryHex || "#38BDF8"} 85%)`
+                                              : variant?.primaryHex || "#16121F",
+                                        }}
+                                      />
+                                      <span className="text-[10px] font-mono tabular-nums text-[var(--ps-muted)]">
+                                        {!hasRealVariant
+                                          ? "None"
+                                          : isUnlocked
+                                            ? "Open"
+                                            : "Locked"}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                      {meta.shortLabel}
+                                    </p>
+                                    <p className="text-[10px] text-[var(--ps-muted)] line-clamp-2 leading-snug">
+                                      {hasRealVariant
+                                        ? variant.label
+                                        : "No verified pressing"}
+                                    </p>
+                                  </div>
+
+                                  {!hasRealVariant ? (
+                                    <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)]">
+                                      Not pressed
+                                    </span>
+                                  ) : isUnlocked ? (
+                                    <button
+                                      type="button"
+                                      disabled={isEquipped}
+                                      onClick={() => {
+                                        vinylSfx.playSoftSwitch();
+                                        onSelectAlbumPressing(activeAlbum, spec);
+                                      }}
+                                      className={`w-full py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                                        isEquipped
+                                          ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                          : "liquid-glass-control text-[var(--ps-ink)]"
+                                      }`}
+                                    >
+                                      {isEquipped ? "Playing" : "Equip"}
+                                    </button>
+                                  ) : (
+                                    <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)] inline-flex items-center justify-center gap-1">
+                                      <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                                      <span>In Store</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {activeFiveTier.all.length > 1 && (
+                            <div className="pt-2 border-t border-[var(--ps-border)] space-y-1.5">
+                              <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                                Verified editions ({activeFiveTier.all.length})
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeFiveTier.all.map((v) => {
+                                  const vTier = classifyPressingTier(v);
+                                  const vUnlocked = activeUnlockedTiers.includes(vTier);
+                                  const vSelected =
+                                    activeAlbum.pressing.editionLabel.toLowerCase() ===
+                                      v.label.toLowerCase() &&
+                                    activeAlbum.pressing.pressingType === v.pressingType;
+                                  return (
+                                    <button
+                                      key={v.id}
+                                      type="button"
+                                      disabled={!vUnlocked}
+                                      onClick={() => {
+                                        vinylSfx.playSoftSwitch();
+                                        onSelectAlbumPressing(
+                                          activeAlbum,
+                                          pressingVariantToSpec(v),
+                                        );
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                                        vSelected
+                                          ? "border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-semibold"
+                                          : vUnlocked
+                                            ? "border-[var(--ps-border)] liquid-glass-control text-[var(--ps-ink)]"
+                                            : "border-dashed border-[var(--ps-border)] text-[var(--ps-muted)] opacity-55"
+                                      }`}
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="w-2.5 h-2.5 rounded-full border border-white/70 shrink-0"
+                                        style={{
+                                          background:
+                                            v.pressingType === "liquid"
+                                              ? `radial-gradient(circle, #fff 0%, ${v.secondaryHex || "#38BDF8"} 85%)`
+                                              : v.primaryHex || "#16121F",
+                                        }}
+                                      />
+                                      <span className="truncate max-w-[200px]">{v.label}</span>
+                                      {v.vaultTag && (
+                                        <span className="text-[10px] opacity-75">· {v.vaultTag}</span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* BACK CARDBOARD SLEEVE FACE */}
+                    <div
+                      className={`vinyl-flip-face vinyl-flip-face-back sleeve-cardboard-back rounded-2xl p-5 space-y-5 ${
+                        sleeveSide === "front" ? "pointer-events-none" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3 border-b border-current/15 pb-3">
+                        <div className="min-w-0">
+                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] opacity-65">
+                            Back Jacket · 33⅓ RPM Stereo
                           </p>
-                          <p className="text-[var(--ps-muted)]">
+                          <h3 className="font-display text-base font-semibold truncate">
+                            {activeAlbum.title} — {activeAlbum.artist}
+                          </h3>
+                        </div>
+                        <span aria-hidden="true" className="inline-flex items-stretch gap-[1.5px] h-5 opacity-60 shrink-0">
+                          <span className="w-[1px] bg-current" />
+                          <span className="w-[2px] bg-current" />
+                          <span className="w-[1px] bg-current" />
+                          <span className="w-[1.5px] bg-current" />
+                          <span className="w-[2px] bg-current" />
+                          <span className="w-[1px] bg-current" />
+                          <span className="w-[2px] bg-current" />
+                        </span>
+                      </div>
+
+                      {/* Back Sleeve Tracklist */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold">
+                            Tracklist
+                          </h4>
+                          <span className="text-[11px] font-mono tabular-nums opacity-70">
                             {activeAlbum.isFullAlbum
-                              ? "Full album owned — all verified Discogs & vault pressings unlocked & playable."
-                              : "Partial album — visit the Record Store to buy remaining tracks or complete the full album."}
-                          </p>
+                              ? `${activeAlbum.tracks.length} tracks`
+                              : `${activeAlbum.tracks.length} / ${(activeCanonicalOffer?.tracks.length || activeAlbum.totalAlbumTracks)} owned`}
+                          </span>
                         </div>
 
-                        {activeAlbum.personalNote && (
-                          <div className="rounded-2xl border border-[var(--ps-border)] p-3 text-xs text-[var(--ps-ink)] italic">
-                            &ldquo;{activeAlbum.personalNote}&rdquo;
+                        <ul className="divide-y divide-current/10 rounded-xl border border-current/15 bg-black/[0.03] dark:bg-white/[0.03] px-3.5 py-1.5 max-h-56 overflow-y-auto studio-scroll">
+                          {(activeCanonicalOffer && activeCanonicalOffer.tracks.length > activeAlbum.tracks.length
+                            ? activeCanonicalOffer.tracks
+                            : activeAlbum.tracks
+                          ).map((track, idx) => {
+                            const isPlayingThis = previewPlayingTrackId === track.id;
+                            const owned =
+                              activeAlbum.isFullAlbum || isTrackOwnedInAlbum(activeAlbum, track);
+                            return (
+                              <li
+                                key={track.id}
+                                className="py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="w-5 text-[11px] font-mono tabular-nums opacity-65 shrink-0">
+                                    {String(idx + 1).padStart(2, "0")}
+                                  </span>
+                                  <span
+                                    className={`truncate font-medium ${
+                                      owned ? "" : "opacity-55"
+                                    }`}
+                                  >
+                                    {track.title}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {track.preview && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleTogglePreview(track.id, track.preview)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                                    >
+                                      {isPlayingThis ? (
+                                        <>
+                                          <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                          <span>Stop</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                          <span>Preview</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+
+                                  {owned ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                      <Check className="w-3 h-3" aria-hidden="true" />
+                                      <span>Owned</span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium opacity-65 whitespace-nowrap">
+                                      <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                                      <span>In Store</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+
+                      {/* Stamped Study Milestones */}
+                      {activeAlbum.milestoneStamps &&
+                        activeAlbum.milestoneStamps.length > 0 && (
+                          <div className="space-y-2 pt-1 border-t border-current/15">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-xs font-semibold">
+                                Stamped Sessions
+                              </h4>
+                              <span className="text-[11px] font-mono tabular-nums opacity-70">
+                                {activeAlbum.milestoneStamps.length}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {activeAlbum.milestoneStamps.map((stamp) => (
+                                <div
+                                  key={stamp.id}
+                                  className="rounded-xl border border-dashed border-current/35 bg-black/[0.04] dark:bg-white/[0.04] px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-semibold truncate">
+                                      {stamp.courseTitle}
+                                    </p>
+                                    <p className="font-mono text-[10px] opacity-70">
+                                      {getLocalDateKey(new Date(stamp.stampedAtMs))}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                                    {stamp.isCoOp && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-current/25 text-[9px] uppercase tracking-wider">
+                                        <Users className="w-2.5 h-2.5" aria-hidden="true" />
+                                        Co-Op
+                                      </span>
+                                    )}
+                                    <span className="font-semibold tabular-nums">
+                                      {stamp.durationMinutes}m
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
 
-                        <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
+                      {/* Personal Liner Notes Index Card */}
+                      <div className="space-y-2 pt-1 border-t border-current/15">
+                        <div className="flex items-center justify-between">
+                          <label
+                            htmlFor="album-liner-note-input"
+                            className="text-xs font-semibold"
+                          >
+                            Liner Notes
+                          </label>
+                          {noteSavedFlash && (
+                            <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                              Saved
+                            </span>
+                          )}
+                        </div>
+                        <textarea
+                          id="album-liner-note-input"
+                          rows={3}
+                          maxLength={500}
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          onBlur={handleCommitNote}
+                          placeholder="Jot notes or study memories for this record…"
+                          className="w-full rounded-xl border border-current/20 bg-white/55 dark:bg-black/25 px-3.5 py-2.5 text-xs placeholder:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] resize-none"
+                        />
+                        <div className="flex items-center justify-between text-[11px] opacity-75">
+                          <span className="font-mono tabular-nums">
+                            {noteDraft.length}/500
+                          </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              vinylSfx.playSoftSwitch();
-                              setSleeveSide("back");
-                            }}
-                            className="px-3.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                            onClick={handleCommitNote}
+                            className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)]"
                           >
-                            Read Tracklist &amp; Edit Liner Notes
+                            Save Note
                           </button>
                         </div>
                       </div>
                     </div>
-
-                    {/* Verified Discogs & Vault Pressing Progression */}
-                    {activeFiveTier && (
-                      <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
-                              Discogs &amp; Vault Pressing Progression
-                            </h3>
-                            <p className="text-[11px] text-[var(--ps-muted)]">
-                              Only pressings verified on Discogs, MusicBrainz, Bad World &amp; Blood Records are shown
-                            </p>
-                          </div>
-                          <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
-                            {activeUnlockedTiers.filter((t) => activeAvailableTiers.includes(t)).length} / {activeAvailableTiers.length} unlocked
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                          {PRESSING_TIER_ORDER.map((tier) => {
-                            const meta = PRESSING_TIER_META[tier];
-                            const tierVariants = activeFiveTier.byTier[tier];
-                            const variant = tierVariants[0];
-                            const hasRealVariant = Boolean(variant);
-                            const isUnlocked = hasRealVariant && activeUnlockedTiers.includes(tier);
-                            const activeTier = classifyPressingTier(activeAlbum.pressing);
-                            const isEquipped = hasRealVariant && activeTier === tier;
-                            const spec = variant
-                              ? pressingVariantToSpec(variant)
-                              : activeAlbum.pressing;
-
-                            return (
-                              <div
-                                key={tier}
-                                className={`rounded-xl p-2.5 flex flex-col justify-between gap-2 border transition-colors ${
-                                  !hasRealVariant
-                                    ? "border-dashed border-[var(--ps-border)] opacity-55"
-                                    : isEquipped
-                                      ? "border-[var(--ps-accent)] bg-[var(--ps-accent)]/10"
-                                      : isUnlocked
-                                        ? "border-[var(--ps-border)] bg-white/40 dark:bg-white/5"
-                                        : "border-dashed border-[var(--ps-border)] opacity-85"
-                                }`}
-                              >
-                                <div className="space-y-1">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span
-                                      aria-hidden="true"
-                                      className="w-3.5 h-3.5 rounded-full border border-white/70 shadow-xs shrink-0"
-                                      style={{
-                                        background: !hasRealVariant
-                                          ? "transparent"
-                                          : tier === "liquid"
-                                            ? `radial-gradient(circle, #fff 0%, ${variant?.secondaryHex || "#38BDF8"} 85%)`
-                                            : variant?.primaryHex || "#16121F",
-                                      }}
-                                    />
-                                    <span className="text-[10px] font-mono tabular-nums text-[var(--ps-muted)]">
-                                      {!hasRealVariant
-                                        ? "None"
-                                        : isUnlocked
-                                          ? "Open"
-                                          : "Locked"}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
-                                    {meta.shortLabel}
-                                  </p>
-                                  <p className="text-[10px] text-[var(--ps-muted)] line-clamp-2 leading-snug">
-                                    {hasRealVariant
-                                      ? variant.label
-                                      : "No verified pressing"}
-                                  </p>
-                                </div>
-
-                                {!hasRealVariant ? (
-                                  <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)]">
-                                    Not pressed
-                                  </span>
-                                ) : isUnlocked ? (
-                                  <button
-                                    type="button"
-                                    disabled={isEquipped}
-                                    onClick={() => {
-                                      vinylSfx.playSoftSwitch();
-                                      onSelectAlbumPressing(activeAlbum, spec);
-                                    }}
-                                    className={`w-full py-1 rounded-full text-[11px] font-semibold transition-colors ${
-                                      isEquipped
-                                        ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
-                                        : "liquid-glass-control text-[var(--ps-ink)]"
-                                    }`}
-                                  >
-                                    {isEquipped ? "Playing" : "Equip"}
-                                  </button>
-                                ) : (
-                                  <span className="w-full py-1 text-center text-[10px] text-[var(--ps-muted)] inline-flex items-center justify-center gap-1">
-                                    <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                    <span>In Store</span>
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {activeFiveTier.all.length > 1 && (
-                          <div className="pt-2 border-t border-[var(--ps-border)] space-y-1.5">
-                            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-                              Verified editions ({activeFiveTier.all.length})
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {activeFiveTier.all.map((v) => {
-                                const vTier = classifyPressingTier(v);
-                                const vUnlocked = activeUnlockedTiers.includes(vTier);
-                                const vSelected =
-                                  activeAlbum.pressing.editionLabel.toLowerCase() ===
-                                    v.label.toLowerCase() &&
-                                  activeAlbum.pressing.pressingType === v.pressingType;
-                                return (
-                                  <button
-                                    key={v.id}
-                                    type="button"
-                                    disabled={!vUnlocked}
-                                    onClick={() => {
-                                      vinylSfx.playSoftSwitch();
-                                      onSelectAlbumPressing(
-                                        activeAlbum,
-                                        pressingVariantToSpec(v),
-                                      );
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
-                                      vSelected
-                                        ? "border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-semibold"
-                                        : vUnlocked
-                                          ? "border-[var(--ps-border)] liquid-glass-control text-[var(--ps-ink)]"
-                                          : "border-dashed border-[var(--ps-border)] text-[var(--ps-muted)] opacity-55"
-                                    }`}
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="w-2.5 h-2.5 rounded-full border border-white/70 shrink-0"
-                                      style={{
-                                        background:
-                                          v.pressingType === "liquid"
-                                            ? `radial-gradient(circle, #fff 0%, ${v.secondaryHex || "#38BDF8"} 85%)`
-                                            : v.primaryHex || "#16121F",
-                                      }}
-                                    />
-                                    <span className="truncate max-w-[200px]">{v.label}</span>
-                                    {v.vaultTag && (
-                                      <span className="text-[10px] opacity-75">· {v.vaultTag}</span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
-                ) : (
-                  <div className="space-y-5">
-                    {/* Back Sleeve Tracklist */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
-                          Back Sleeve Tracklist
-                        </h3>
-                        <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)]">
-                          {activeAlbum.isFullAlbum
-                            ? `${activeAlbum.tracks.length} tracks owned`
-                            : `${activeAlbum.tracks.length} of ${(activeCanonicalOffer?.tracks.length || activeAlbum.totalAlbumTracks)} tracks owned`}
-                        </span>
-                      </div>
-
-                      <ul className="divide-y divide-[var(--ps-border)] rounded-2xl liquid-glass-subtle px-3.5 py-1.5 max-h-60 overflow-y-auto studio-scroll">
-                        {(activeCanonicalOffer && activeCanonicalOffer.tracks.length > activeAlbum.tracks.length
-                          ? activeCanonicalOffer.tracks
-                          : activeAlbum.tracks
-                        ).map((track, idx) => {
-                          const isPlayingThis = previewPlayingTrackId === track.id;
-                          const owned =
-                            activeAlbum.isFullAlbum || isTrackOwnedInAlbum(activeAlbum, track);
-                          return (
-                            <li
-                              key={track.id}
-                              className="py-2 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-5 text-[11px] font-mono tabular-nums text-[var(--ps-muted)] shrink-0">
-                                  {String(idx + 1).padStart(2, "0")}
-                                </span>
-                                <span
-                                  className={`truncate font-medium ${
-                                    owned ? "text-[var(--ps-ink)]" : "text-[var(--ps-muted)]"
-                                  }`}
-                                >
-                                  {track.title}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {track.preview && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleTogglePreview(track.id, track.preview)
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                                  >
-                                    {isPlayingThis ? (
-                                      <>
-                                        <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                                        <span>Stop</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                                        <span>Preview</span>
-                                      </>
-                                    )}
-                                  </button>
-                                )}
-
-                                {owned ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                                    <Check className="w-3 h-3" aria-hidden="true" />
-                                    <span>Owned</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
-                                    <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                    <span>In Store</span>
-                                  </span>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-
-                    {/* Personal Liner Notes Editor */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label
-                          htmlFor="album-liner-note-input"
-                          className="text-xs font-semibold text-[var(--ps-ink)]"
-                        >
-                          Personal Liner Notes
-                        </label>
-                        {noteSavedFlash && (
-                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                            Note saved
-                          </span>
-                        )}
-                      </div>
-                      <textarea
-                        id="album-liner-note-input"
-                        rows={3}
-                        maxLength={500}
-                        value={noteDraft}
-                        onChange={(e) => setNoteDraft(e.target.value)}
-                        onBlur={handleCommitNote}
-                        placeholder="Add study memories, favorite track notes, or class exam reminders for this pressing…"
-                        className="w-full rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] resize-none"
-                      />
-                      <div className="flex items-center justify-between text-[11px] text-[var(--ps-muted)]">
-                        <span className="font-mono tabular-nums">
-                          {noteDraft.length}/500
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleCommitNote}
-                          className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)]"
-                        >
-                          Save Note
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                </div>
               </div>
 
               {/* Footer Actions */}

@@ -10,20 +10,53 @@ interface VinylSleeveVisualProps {
   size?: "sm" | "md" | "lg";
   peek?: boolean;
   spinning?: boolean;
+  pulled?: boolean;
+  year?: string;
+  trackCount?: number;
+  catalogCode?: string;
+  showObi?: boolean;
 }
 
 function buildDiscBackground(pressing: AlbumPressingSpec): string {
-  const primary = pressing.primaryHex || "#9E8CF9";
+  const primary = pressing.primaryHex || "#18171C";
   if (pressing.pressingType === "splatter" && pressing.splatterColors?.length) {
     const c1 = pressing.splatterColors[0] || "#78B7FA";
     const c2 = pressing.splatterColors[1] || "#F4A3F1";
-    return `radial-gradient(circle at 30% 30%, ${c1}55 0%, transparent 45%), radial-gradient(circle at 72% 68%, ${c2}55 0%, transparent 48%), radial-gradient(circle at center, #141418 14%, ${primary} 15%, ${primary} 88%, #141418 100%)`;
+    const c3 = pressing.splatterColors[2] || c1;
+    return [
+      `radial-gradient(circle at 28% 26%, ${c1}88 0%, ${c1}33 18%, transparent 42%)`,
+      `radial-gradient(circle at 74% 68%, ${c2}88 0%, ${c2}33 16%, transparent 44%)`,
+      `radial-gradient(circle at 66% 24%, ${c3}66 0%, transparent 34%)`,
+      `radial-gradient(circle at 30% 74%, ${c2}55 0%, transparent 36%)`,
+      `radial-gradient(circle at center, #141318 14%, ${primary} 15%, ${primary} 92%, #0c0c10 100%)`,
+    ].join(", ");
   }
   if (pressing.pressingType === "liquid") {
     const sec = pressing.secondaryHex || "#BFE0FE";
-    return `linear-gradient(135deg, ${primary} 0%, ${sec} 55%, ${primary} 100%)`;
+    return [
+      `radial-gradient(circle at 32% 30%, ${sec}cc 0%, transparent 52%)`,
+      `radial-gradient(circle at 70% 72%, ${primary}ee 0%, transparent 56%)`,
+      `linear-gradient(135deg, ${primary} 0%, ${sec} 52%, ${primary} 100%)`,
+    ].join(", ");
   }
-  return `radial-gradient(circle at center, #141418 14%, ${primary} 15%, ${primary} 92%, #0c0c10 100%)`;
+  if (pressing.isTranslucent) {
+    return `radial-gradient(circle at center, rgba(20,19,24,0.92) 14%, ${primary}cc 16%, ${primary}aa 88%, rgba(12,12,16,0.95) 100%)`;
+  }
+  return `radial-gradient(circle at center, #141318 14%, ${primary} 15%, ${primary} 92%, #0b0b0e 100%)`;
+}
+
+function formatCatalogStamp(
+  title: string,
+  catalogCode?: string,
+  year?: string,
+): string {
+  if (catalogCode) return catalogCode;
+  const letters = title
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 3)
+    .toUpperCase() || "AIR";
+  const yr = year ? year.slice(-2) : "LP";
+  return `${letters}-${yr}`;
 }
 
 export default function VinylSleeveVisual({
@@ -34,6 +67,11 @@ export default function VinylSleeveVisual({
   size = "md",
   peek = true,
   spinning = false,
+  pulled = false,
+  year,
+  trackCount,
+  catalogCode,
+  showObi = true,
 }: VinylSleeveVisualProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const showArt = Boolean(art) && !imgFailed;
@@ -45,38 +83,114 @@ export default function VinylSleeveVisual({
         ? "w-24 h-24"
         : "w-32 h-32 sm:w-36 sm:h-36";
 
-  const discOffset =
-    size === "lg" ? "translate-x-10" : size === "sm" ? "translate-x-5" : "translate-x-7";
+  const cornerClass = size === "sm" ? "rounded-[7px]" : "rounded-[10px]";
+
+  const discRestingOffset = pulled
+    ? size === "lg"
+      ? "translate-x-16"
+      : size === "sm"
+        ? "translate-x-8"
+        : "translate-x-12"
+    : size === "lg"
+      ? "translate-x-10 group-hover:translate-x-16"
+      : size === "sm"
+        ? "translate-x-5 group-hover:translate-x-8"
+        : "translate-x-7 group-hover:translate-x-12";
+
+  const rightMargin = peek
+    ? size === "lg"
+      ? pulled
+        ? "mr-14 sm:mr-16"
+        : "mr-9 sm:mr-12"
+      : size === "sm"
+        ? "mr-5 sm:mr-6"
+        : "mr-7 sm:mr-9"
+    : "";
+
+  const stamp = formatCatalogStamp(title, catalogCode, year);
+  const shortEdition =
+    pressing.editionLabel.length > 18
+      ? `${pressing.editionLabel.slice(0, 17)}…`
+      : pressing.editionLabel;
 
   return (
     <div
-      className={`relative ${wrapperDims} ${peek ? "mr-6 sm:mr-8" : ""} select-none shrink-0 group`}
+      className={`relative ${wrapperDims} ${rightMargin} select-none shrink-0 group`}
     >
-      {/* Peeking Vinyl Disc */}
+      {/* Die-Cut Archival Paper Inner Sleeve Tab */}
       {peek && (
         <div
           aria-hidden="true"
-          className={`absolute inset-y-1.5 right-0 w-[92%] aspect-square rounded-full border border-black/20 shadow-lg transition-transform duration-300 ease-out ${discOffset} group-hover:translate-x-9 ${
-            spinning ? "vinyl-rotor" : ""
-          }`}
-          style={{ background: buildDiscBackground(pressing) }}
+          className={`absolute inset-y-[3px] right-0 left-3 ${cornerClass} bg-[#EFE9DC] border border-black/10 shadow-sm translate-x-1.5 group-hover:translate-x-2.5 transition-transform duration-300 ease-out pointer-events-none z-[4]`}
         >
-          {/* Micro groove highlight */}
-          <div
-            className="absolute inset-2 rounded-full border border-white/20 pointer-events-none"
-          />
-          <div
-            className="absolute inset-5 rounded-full border border-black/15 pointer-events-none"
-          />
-          {/* Center Label */}
-          <div className="absolute inset-[34%] rounded-full bg-[#F8F6F0] border border-black/15 flex items-center justify-center shadow-inner">
-            <div className="w-2 h-2 rounded-full bg-[#111318]" />
-          </div>
+          <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2.5 h-10 rounded-l-full bg-black/[0.04]" />
         </div>
       )}
 
-      {/* Physical Album Sleeve */}
-      <div className="relative z-10 w-full h-full rounded-2xl overflow-hidden border border-black/10 dark:border-white/15 shadow-md bg-[#EAE5F9] dark:bg-[#1E1E26] flex items-center justify-center">
+      {/* Pull-Out Pressed Vinyl Disc */}
+      {peek && (
+        <div
+          aria-hidden="true"
+          className={`absolute inset-y-1 right-0 w-[94%] aspect-square rounded-full border border-black/35 shadow-[0_12px_24px_-8px_rgba(12,10,8,0.55)] transition-transform duration-300 ease-out ${discRestingOffset} z-[6]`}
+        >
+          {/* Rotating Vinyl Press Layer */}
+          <div
+            className={`absolute inset-0 rounded-full overflow-hidden ${
+              spinning ? "vinyl-rotor" : ""
+            }`}
+            style={{ background: buildDiscBackground(pressing) }}
+          >
+            {/* Concentric Micro-Grooves + Dead-Wax */}
+            <div className="absolute inset-0 rounded-full vinyl-grooves-overlay opacity-90 pointer-events-none" />
+
+            {/* Outer Raised Bead Rim */}
+            <div className="absolute inset-[1px] rounded-full border border-white/15 pointer-events-none" />
+
+            {/* Inner Dead-Wax Lead-Out Band */}
+            <div className="absolute inset-[27%] rounded-full border border-white/10 bg-black/15 pointer-events-none" />
+
+            {/* Printed Center Paper Label */}
+            <div
+              className="absolute inset-[34%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
+              style={{
+                background:
+                  pressing.pressingType === "liquid"
+                    ? "linear-gradient(145deg, #F8F4EA 0%, #E7E0D0 100%)"
+                    : "#F5F0E3",
+              }}
+            >
+              <div
+                className="absolute inset-[3px] rounded-full border border-black/15 pointer-events-none"
+                style={{
+                  borderColor: pressing.primaryHex
+                    ? `${pressing.primaryHex}55`
+                    : "rgba(27,30,27,0.16)",
+                }}
+              />
+              {size !== "sm" && (
+                <span className="text-[6px] font-mono tracking-[0.14em] uppercase text-[#1B1E1B]/70 leading-none mb-0.5 truncate max-w-[90%]">
+                  33⅓ RPM
+                </span>
+              )}
+              {/* Spindle Hole */}
+              <div className="w-2 h-2 rounded-full bg-[#1B1E1B] ring-1 ring-black/25 shadow-inner shrink-0" />
+              {size === "lg" && (
+                <span className="text-[6px] font-medium text-[#1B1E1B]/75 leading-none mt-0.5 truncate max-w-[85%]">
+                  {stamp}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Stationary Anisotropic Studio Light Bow-Tie Sheen */}
+          <div className="absolute inset-0 rounded-full vinyl-specular-overlay opacity-75 pointer-events-none" />
+        </div>
+      )}
+
+      {/* Physical Cardboard Album Jacket */}
+      <div
+        className={`relative z-10 w-full h-full ${cornerClass} overflow-hidden border border-black/20 dark:border-white/15 bg-[#EAE4D7] dark:bg-[#1E1E22] flex items-center justify-center shadow-[0_14px_26px_-12px_rgba(20,14,10,0.48),0_2px_4px_rgba(20,14,10,0.16)]`}
+      >
         {showArt ? (
           <img
             src={art || ""}
@@ -86,9 +200,9 @@ export default function VinylSleeveVisual({
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full h-full p-3 flex flex-col justify-between bg-gradient-to-br from-[#CFC4FE] to-[#A998FA] text-[#111318]">
-            <Disc3 className="w-5 h-5 opacity-75" aria-hidden="true" />
-            <div className="min-w-0">
+          <div className="w-full h-full p-3 flex flex-col justify-between bg-gradient-to-br from-[#DED6C4] via-[#CEC4AF] to-[#B7AC95] text-[#1B1E1B]">
+            <Disc3 className="w-5 h-5 opacity-70 ml-auto" aria-hidden="true" />
+            <div className="min-w-0 pl-4">
               <p className="font-display text-xs font-semibold leading-tight line-clamp-2">
                 {title}
               </p>
@@ -96,10 +210,58 @@ export default function VinylSleeveVisual({
             </div>
           </div>
         )}
-        {/* Subtle vinyl sleeve spine sheen */}
+
+        {/* Japanese-Style Vertical Obi Strip */}
+        {showObi && (
+          <div
+            aria-hidden="true"
+            className={`absolute inset-y-0 left-1.5 z-20 flex flex-col justify-between py-1.5 px-1 bg-[#F5F1E7]/95 text-[#1B1E1B] border-x border-black/15 shadow-[2px_0_8px_rgba(0,0,0,0.28)] pointer-events-none ${
+              size === "lg"
+                ? "w-6"
+                : size === "sm"
+                  ? "w-3.5 py-1 px-0.5"
+                  : "w-[18px]"
+            }`}
+          >
+            <span className="font-mono text-[6.5px] font-bold tracking-tighter text-center leading-none border-b border-black/15 pb-0.5">
+              LP
+            </span>
+            {size !== "sm" && (
+              <span
+                className="font-mono text-[6px] font-semibold tracking-wider uppercase text-[#1B1E1B]/80 mx-auto overflow-hidden max-h-[64%]"
+                style={{ writingMode: "vertical-rl", textOrientation: "mixed" }}
+              >
+                {shortEdition}
+              </span>
+            )}
+            <span className="font-mono text-[5.5px] font-semibold text-center leading-none text-[#2E6F5E]">
+              {size === "sm"
+                ? year?.slice(-2) || "33"
+                : trackCount
+                  ? `${trackCount}T`
+                  : year?.slice(-2) || "33⅓"}
+            </span>
+          </div>
+        )}
+
+        {/* Matte Cardboard Ring-Wear & Edge Lighting Patina */}
         <div
           aria-hidden="true"
-          className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/15 to-transparent pointer-events-none"
+          className="absolute inset-0 pointer-events-none z-10"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 50%, transparent 58%, rgba(255,250,240,0.06) 62%, transparent 65%), linear-gradient(135deg, rgba(255,255,255,0.16) 0%, transparent 32%, rgba(0,0,0,0.14) 100%)",
+          }}
+        />
+
+        {/* Folded Cardboard Spine Crease + Open Pocket Edge Shadow */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/25 via-white/10 to-transparent pointer-events-none z-30"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 right-0 w-[2px] bg-gradient-to-l from-black/25 to-transparent pointer-events-none z-30"
         />
       </div>
     </div>

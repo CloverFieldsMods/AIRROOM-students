@@ -13,6 +13,7 @@ import {
   LogIn,
   Play,
   RefreshCw,
+  RotateCw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -105,6 +106,7 @@ interface RecordStoreViewProps {
   onRedeemPromoCode?: (
     code: string,
   ) => Promise<{ ok: boolean; coinsAdded?: number; message: string }>;
+  onPreviewSampleWrapped?: () => void;
 }
 
 export default function RecordStoreView({
@@ -137,6 +139,7 @@ export default function RecordStoreView({
   onOpenBooth,
   onSignIn,
   onRedeemPromoCode,
+  onPreviewSampleWrapped,
 }: RecordStoreViewProps) {
   const [storeTab, setStoreTab] = useState<RecordStoreTab>(
     requestedTab ?? "records",
@@ -182,6 +185,7 @@ export default function RecordStoreView({
   const [previewPlayingTrackId, setPreviewPlayingTrackId] = useState<
     string | null
   >(null);
+  const [isModalSleeveFlipped, setIsModalSleeveFlipped] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const todayKey = getLocalDateKey();
@@ -229,6 +233,7 @@ export default function RecordStoreView({
   };
 
   useEffect(() => {
+    setIsModalSleeveFlipped(false);
     if (!inspectedOffer) {
       inspectRequestIdRef.current++;
       setIsLoadingInspectedDetails(false);
@@ -276,6 +281,15 @@ export default function RecordStoreView({
       } finally {
         setIsSearchingWildcard(false);
       }
+      return;
+    }
+    if (q.toUpperCase() === "DBTI-4055" && onPreviewSampleWrapped) {
+      setWildcardQuery("");
+      setPromoBanner({
+        ok: true,
+        message: "Sample Weekly Wrapped preview opened.",
+      });
+      onPreviewSampleWrapped();
       return;
     }
     setSelectedWildcardArtist(null);
@@ -515,64 +529,63 @@ export default function RecordStoreView({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[var(--ps-muted)]">
-            Daily selection · Refreshes in{" "}
+            Daily · Resets in{" "}
             <span className="font-mono tabular-nums text-[var(--ps-ink)]">
               {countdown}
             </span>
           </p>
           <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-            AIRROOM Record Store
+            Record Store
           </h1>
-          <p className="mt-2 text-sm text-[var(--ps-muted)] max-w-2xl">
-            Earn 2 study coins per focus minute in the Study Booth, then collect permanent albums, special vinyl pressings, and workspace upgrades.
-          </p>
         </div>
 
-        {/* Collection & Balance Summary */}
-        <div className="liquid-glass-surface rounded-2xl px-4 py-3 flex items-center gap-4 sm:gap-5 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenShelf}
-            className="text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-lg"
-          >
-            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Your Collection
-            </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] group-hover:underline">
-              {collectedAlbums.length} / ∞
-            </p>
-          </button>
+        {/* Walnut & Brushed Aluminum Counter Summary */}
+        <div className="walnut-grain rounded-2xl p-1.5 shrink-0">
+          <div className="brushed-aluminum rounded-xl px-4 py-2.5 flex items-center gap-4 sm:gap-5">
+            <button
+              type="button"
+              onClick={onOpenShelf}
+              className="text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-lg"
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                Collection
+              </p>
+              <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums group-hover:underline">
+                {collectedAlbums.length} / ∞
+              </p>
+            </button>
 
-          <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
+            <div className="h-7 w-px bg-current/20" aria-hidden="true" />
 
-          <div>
-            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Coin Balance
-            </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1.5">
-              <Coins className="w-4 h-4 text-amber-500" aria-hidden="true" />
-              <span>{profile.coins}</span>
-            </p>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                Coins
+              </p>
+              <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums flex items-center gap-1.5">
+                <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>{profile.coins}</span>
+              </p>
+            </div>
+
+            <div className="h-7 w-px bg-current/20" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => {
+                vinylSfx.playSoftSwitch();
+                setStoreTab("streaks");
+              }}
+              className="text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-lg"
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                Streak
+              </p>
+              <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums flex items-center gap-1 group-hover:underline">
+                <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                <span>{streakSummary.activeStreak}d</span>
+              </p>
+            </button>
           </div>
-
-          <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => {
-              vinylSfx.playSoftSwitch();
-              setStoreTab("streaks");
-            }}
-            className="text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-lg"
-          >
-            <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Study Streak
-            </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1 group-hover:underline">
-              <Flame className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
-              <span>{streakSummary.activeStreak}d</span>
-            </p>
-          </button>
         </div>
       </div>
 
@@ -662,20 +675,17 @@ export default function RecordStoreView({
 
       {/* Notices */}
       {!isSignedIn && (
-        <div className="rounded-2xl liquid-glass-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs sm:text-sm text-[var(--ps-ink)]">
-            <span className="font-semibold">Guest Mode active.</span>{" "}
-            <span className="text-[var(--ps-muted)]">
-              Sign in with Google to save your coin balance, collected albums, and shelf across devices.
-            </span>
-          </div>
+        <div className="rounded-2xl liquid-glass-surface p-3.5 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs font-medium text-[var(--ps-ink)]">
+            Guest Mode · Sign in to sync
+          </p>
           <button
             type="button"
             onClick={onSignIn}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
           >
             <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sign in with Google</span>
+            <span>Sign In</span>
           </button>
         </div>
       )}
@@ -684,14 +694,14 @@ export default function RecordStoreView({
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">
           <span className="flex items-center gap-2 font-medium">
             <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-            Study timer is active. Store purchases unlock when your session completes.
+            Timer active · Unlocks at 00:00
           </span>
           <button
             type="button"
             onClick={onOpenBooth}
             className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap shrink-0"
           >
-            Return to Timer
+            Booth
           </button>
         </div>
       )}
@@ -738,12 +748,12 @@ export default function RecordStoreView({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-                Today&apos;s recommendations
+                Daily Picks
               </h2>
               <p className="text-xs text-[var(--ps-muted)] mt-0.5 truncate">
                 {tasteTokens.length > 0
-                  ? `Tuned to your listening: ${tasteTokens.join(" · ")}`
-                  : "Play songs in the Study Booth so AIRROOM learns your genres and artists · Missed albums return in future cycles"}
+                  ? `Tuned to: ${tasteTokens.join(" · ")}`
+                  : "Play tracks to tune picks"}
               </p>
             </div>
 
@@ -773,23 +783,19 @@ export default function RecordStoreView({
             </div>
           )}
 
-          {/* 5 Daily Personalized Picks + 6th Wildcard Selection */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* Wooden Flip Bins: 5 Daily Picks + 6th Wildcard Crate */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {isLoadingDaily && dailyOffers.length === 0
               ? Array.from({ length: 5 }).map((_, idx) => (
                   <div
                     key={`skeleton-${idx}`}
-                    className="liquid-glass-surface rounded-[24px] p-5 h-[310px] animate-pulse flex flex-col justify-between"
+                    className="walnut-grain rounded-[24px] p-3 h-[340px] animate-pulse flex flex-col justify-between gap-3"
                   >
-                    <div className="flex items-center gap-4">
-                      <div className="w-32 h-32 rounded-2xl bg-[var(--ps-border)]" />
-                      <div className="flex-1 space-y-2">
-                        <div className="h-3 w-20 rounded bg-[var(--ps-border)]" />
-                        <div className="h-4 w-3/4 rounded bg-[var(--ps-border)]" />
-                        <div className="h-3 w-1/2 rounded bg-[var(--ps-border)]" />
-                      </div>
+                    <div className="h-7 rounded-lg bg-white/10" />
+                    <div className="flex-1 rounded-xl walnut-bin-well flex items-center justify-center">
+                      <div className="w-32 h-32 rounded-lg bg-white/10" />
                     </div>
-                    <div className="h-9 rounded-full bg-[var(--ps-border)]" />
+                    <div className="h-20 rounded-xl bg-white/10" />
                   </div>
                 ))
               : dailyOffers.map((offer, idx) => {
@@ -801,292 +807,295 @@ export default function RecordStoreView({
                   return (
                     <article
                       key={offer.offerId}
-                      className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4"
+                      className="group/bin walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5"
                     >
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
-                          <span>
-                            Album recommendation {String(idx + 1).padStart(2, "0")}
-                          </span>
-                          <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                            {discount.hasOwnedTracks && !owned && (
-                              <span className="line-through text-[var(--ps-muted)] font-normal">
-                                {discount.basePrice}c
-                              </span>
-                            )}
-                            <span>{owned ? "Owned" : `${discount.finalPrice} coins`}</span>
-                          </span>
-                        </div>
+                      {/* Brushed Aluminum Bin Divider Tab */}
+                      <div className="brushed-aluminum rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                        <span className="font-semibold tracking-wide">
+                          Bin {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <span className="font-semibold flex items-center gap-1.5">
+                          {discount.hasOwnedTracks && !owned && (
+                            <span className="line-through opacity-55 font-normal">
+                              {discount.basePrice}c
+                            </span>
+                          )}
+                          <span>{owned ? "Owned" : `${discount.finalPrice}c`}</span>
+                        </span>
+                      </div>
 
-                        <div
-                          onClick={() => void handleInspectOffer(offer)}
-                          className="flex items-center justify-center py-2 cursor-pointer"
-                        >
+                      {/* Recessed Walnut Crate Well with Flip-Tilted Vinyl Sleeve */}
+                      <div
+                        onClick={() => void handleInspectOffer(offer)}
+                        className="walnut-bin-well relative rounded-xl pt-5 pb-3 px-4 flex items-center justify-center cursor-pointer overflow-hidden"
+                      >
+                        <div className="record-bin-jacket">
                           <VinylSleeveVisual
                             art={offer.art}
                             title={offer.title}
                             artist={offer.artist}
                             pressing={offer.pressing}
+                            year={offer.year}
+                            trackCount={offer.trackCount}
                             size="md"
                             peek
                           />
                         </div>
-
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => void handleInspectOffer(offer)}
-                            className="text-left block w-full group focus-visible:outline-none"
-                          >
-                            <h3 className="font-display text-base font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
-                              {offer.title}
-                            </h3>
-                            <p className="text-xs font-medium text-[var(--ps-muted)] truncate">
-                              {offer.artist}
-                            </p>
-                          </button>
-
-                          <p className="mt-1.5 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums truncate">
-                            {[
-                              offer.genre,
-                              offer.year,
-                              `${offer.trackCount} tracks`,
-                              discount.hasOwnedTracks && !owned
-                                ? `${discount.ownedTrackCount}/${discount.totalTrackCount} owned`
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-
-                          <p className="mt-1 text-[11px] text-[var(--ps-muted)] truncate">
-                            {offer.pressing.editionLabel}
-                            {offer.variants && offer.variants.length > 1
-                              ? ` · +${offer.variants.length - 1} real ${offer.variants.length - 1 === 1 ? "edition" : "editions"}`
-                              : ""}
-                          </p>
-
-                          <p className="mt-1.5 text-xs text-[var(--ps-ink)]/85 line-clamp-2 leading-relaxed">
-                            {offer.rationale}
-                          </p>
-                        </div>
+                        {/* Smoked-glass lip reflection along bottom edge of bin well */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-2.5 smoked-glass border-x-0 border-b-0 pointer-events-none"
+                        />
                       </div>
 
-                      <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleInspectOffer(offer)}
-                          className="px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                        >
-                          Preview &amp; Tracks
-                        </button>
+                      {/* Aluminum Lip Divider + Index Card */}
+                      <div className="space-y-2.5">
+                        <div className="h-1 rounded-full brushed-aluminum-rail opacity-85" aria-hidden="true" />
 
-                        {owned ? (
-                          <button
-                            type="button"
-                            onClick={onOpenShelf}
-                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
-                          >
-                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>On Shelf</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isFocusLocked || !canAfford || busy}
-                            onClick={() => void onPurchaseAlbum(offer)}
-                            className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-                          >
-                            {busy
-                              ? "Buying…"
-                              : canAfford
-                                ? `${discount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${discount.finalPrice}c`
-                                : `Need ${discount.finalPrice - profile.coins}c`}
-                          </button>
-                        )}
+                        <div className="liquid-glass-surface rounded-xl p-3 space-y-2.5">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectOffer(offer)}
+                              className="text-left block w-full group focus-visible:outline-none"
+                            >
+                              <h3 className="font-display text-sm sm:text-base font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
+                                {offer.title}
+                              </h3>
+                              <p className="text-xs font-medium text-[var(--ps-muted)] truncate">
+                                {offer.artist}
+                              </p>
+                            </button>
+
+                            <p className="mt-1 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums truncate">
+                              {[
+                                offer.genre,
+                                offer.year,
+                                `${offer.trackCount}T`,
+                                discount.hasOwnedTracks && !owned
+                                  ? `${discount.ownedTrackCount}/${discount.totalTrackCount}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+
+                            <p className="mt-0.5 text-[11px] text-[var(--ps-muted)] truncate">
+                              {offer.pressing.editionLabel}
+                              {offer.variants && offer.variants.length > 1
+                                ? ` · +${offer.variants.length - 1}`
+                                : ""}
+                            </p>
+                          </div>
+
+                          <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectOffer(offer)}
+                              className="px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                            >
+                              Inspect
+                            </button>
+
+                            {owned ? (
+                              <button
+                                type="button"
+                                onClick={onOpenShelf}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>On Shelf</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isFocusLocked || !canAfford || busy}
+                                onClick={() => void onPurchaseAlbum(offer)}
+                                className="px-3 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                              >
+                                {busy
+                                  ? "Buying…"
+                                  : canAfford
+                                    ? `${discount.hasOwnedTracks ? "Complete" : "Collect"} · ${discount.finalPrice}c`
+                                    : `Need ${discount.finalPrice - profile.coins}c`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </article>
                   );
                 })}
 
-            {/* 6th Card: Wildcard Selection ("Your own album choice") */}
+            {/* 6th Crate: Wildcard Selection ("Your own album choice") */}
             {lockedWildcardOffer && lockedWildcardDiscount ? (
-              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border border-[var(--ps-border)]">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
-                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
-                      <Lock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                      <span>Your own album choice · Locked</span>
+              <article className="group/bin walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5">
+                <div className="brushed-aluminum rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>Wildcard · Locked</span>
+                  </span>
+                  <span className="font-semibold flex items-center gap-1.5">
+                    {lockedWildcardDiscount.hasOwnedTracks &&
+                      !lockedWildcardDiscount.isOwnedFull && (
+                        <span className="line-through opacity-55 font-normal">
+                          {lockedWildcardDiscount.basePrice}c
+                        </span>
+                      )}
+                    <span>
+                      {lockedWildcardDiscount.isOwnedFull
+                        ? "Owned"
+                        : `${lockedWildcardDiscount.finalPrice}c`}
                     </span>
-                    <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                      {lockedWildcardDiscount.hasOwnedTracks &&
-                        !lockedWildcardDiscount.isOwnedFull && (
-                          <span className="line-through text-[var(--ps-muted)] font-normal">
-                            {lockedWildcardDiscount.basePrice}c
-                          </span>
-                        )}
-                      <span>
-                        {lockedWildcardDiscount.isOwnedFull
-                          ? "Owned"
-                          : `${lockedWildcardDiscount.finalPrice} coins`}
-                      </span>
-                    </span>
-                  </div>
+                  </span>
+                </div>
 
-                  <div
-                    onClick={() => void handleInspectOffer(lockedWildcardOffer)}
-                    className="flex items-center justify-center py-2 cursor-pointer"
-                  >
+                <div
+                  onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                  className="walnut-bin-well relative rounded-xl pt-5 pb-3 px-4 flex items-center justify-center cursor-pointer overflow-hidden"
+                >
+                  <div className="record-bin-jacket">
                     <VinylSleeveVisual
                       art={lockedWildcardOffer.art}
                       title={lockedWildcardOffer.title}
                       artist={lockedWildcardOffer.artist}
                       pressing={lockedWildcardOffer.pressing}
+                      year={lockedWildcardOffer.year}
+                      trackCount={lockedWildcardDiscount.totalTrackCount}
                       size="md"
                       peek
                     />
                   </div>
-
-                  <div className="min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleInspectOffer(lockedWildcardOffer)}
-                      className="text-left block w-full group focus-visible:outline-none"
-                    >
-                      <h3 className="font-display text-base font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
-                        {lockedWildcardOffer.title}
-                      </h3>
-                      <p className="text-xs font-medium text-[var(--ps-muted)] truncate">
-                        {lockedWildcardOffer.artist}
-                      </p>
-                    </button>
-
-                    <p className="mt-1.5 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums truncate">
-                      {[
-                        lockedWildcardOffer.genre,
-                        lockedWildcardOffer.year,
-                        `${lockedWildcardDiscount.totalTrackCount} tracks`,
-                        lockedWildcardDiscount.hasOwnedTracks &&
-                        !lockedWildcardDiscount.isOwnedFull
-                          ? `${lockedWildcardDiscount.ownedTrackCount}/${lockedWildcardDiscount.totalTrackCount} owned`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-
-                    <p className="mt-1 text-[11px] text-[var(--ps-muted)] truncate">
-                      {lockedWildcardOffer.pressing.editionLabel}
-                    </p>
-
-                    <p className="mt-1.5 text-xs text-[var(--ps-ink)]/85 leading-relaxed">
-                      {lockedWildcardDiscount.isOwnedFull
-                        ? "Full edition collected on your shelf · unlocks a new wildcard choice at midnight."
-                        : "Locked to today's choice · finish buying remaining tracks or complete the full release before midnight."}
-                    </p>
-                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-2.5 smoked-glass border-x-0 border-b-0 pointer-events-none"
+                  />
                 </div>
 
-                <div className="space-y-3">
-                  <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleInspectOffer(lockedWildcardOffer)}
-                      className="px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                    >
-                      Preview &amp; Tracks
-                    </button>
+                <div className="space-y-2.5">
+                  <div className="h-1 rounded-full brushed-aluminum-rail opacity-85" aria-hidden="true" />
 
-                    {lockedWildcardDiscount.isOwnedFull ? (
+                  <div className="liquid-glass-surface rounded-xl p-3 space-y-2.5">
+                    <div className="min-w-0">
                       <button
                         type="button"
-                        onClick={onOpenShelf}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+                        onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                        className="text-left block w-full group focus-visible:outline-none"
                       >
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>On Shelf</span>
+                        <h3 className="font-display text-sm sm:text-base font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
+                          {lockedWildcardOffer.title}
+                        </h3>
+                        <p className="text-xs font-medium text-[var(--ps-muted)] truncate">
+                          {lockedWildcardOffer.artist}
+                        </p>
                       </button>
-                    ) : (
+
+                      <p className="mt-1 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums truncate">
+                        {[
+                          lockedWildcardOffer.genre,
+                          lockedWildcardOffer.year,
+                          `${lockedWildcardDiscount.totalTrackCount}T`,
+                          lockedWildcardDiscount.hasOwnedTracks &&
+                          !lockedWildcardDiscount.isOwnedFull
+                            ? `${lockedWildcardDiscount.ownedTrackCount}/${lockedWildcardDiscount.totalTrackCount}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+
+                      <p className="mt-0.5 text-[11px] text-[var(--ps-muted)] truncate">
+                        {lockedWildcardOffer.pressing.editionLabel} · Resets {countdown}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        disabled={
-                          isFocusLocked ||
-                          profile.coins < lockedWildcardDiscount.finalPrice ||
-                          isPurchasingAlbumId === lockedWildcardOffer.offerId
-                        }
-                        onClick={() => void onPurchaseAlbum(lockedWildcardOffer)}
-                        className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                        onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                        className="px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                       >
-                        {isPurchasingAlbumId === lockedWildcardOffer.offerId
-                          ? "Buying…"
-                          : profile.coins >= lockedWildcardDiscount.finalPrice
-                            ? `${lockedWildcardDiscount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${lockedWildcardDiscount.finalPrice}c`
-                            : `Need ${lockedWildcardDiscount.finalPrice - profile.coins}c`}
+                        Inspect
                       </button>
-                    )}
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
-                    <span className="font-mono tabular-nums">
-                      Resets in {countdown}
-                    </span>
-                    <span>1 pick / day</span>
+                      {lockedWildcardDiscount.isOwnedFull ? (
+                        <button
+                          type="button"
+                          onClick={onOpenShelf}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>On Shelf</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={
+                            isFocusLocked ||
+                            profile.coins < lockedWildcardDiscount.finalPrice ||
+                            isPurchasingAlbumId === lockedWildcardOffer.offerId
+                          }
+                          onClick={() => void onPurchaseAlbum(lockedWildcardOffer)}
+                          className="px-3 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {isPurchasingAlbumId === lockedWildcardOffer.offerId
+                            ? "Buying…"
+                            : profile.coins >= lockedWildcardDiscount.finalPrice
+                              ? `${lockedWildcardDiscount.hasOwnedTracks ? "Complete" : "Collect"} · ${lockedWildcardDiscount.finalPrice}c`
+                              : `Need ${lockedWildcardDiscount.finalPrice - profile.coins}c`}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </article>
             ) : wildcardUsedToday ? (
-              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border border-[var(--ps-border)]">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
-                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
-                      <Lock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                      <span>Wildcard selection · Claimed</span>
-                    </span>
-                    <span className="font-mono tabular-nums">1 pick / day</span>
-                  </div>
-                  <div>
-                    <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-                      Your own album choice
+              <article className="walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5">
+                <div className="brushed-aluminum rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>Wildcard · Claimed</span>
+                  </span>
+                  <span>1 / day</span>
+                </div>
+
+                <div className="walnut-bin-well rounded-xl flex-1 p-5 flex flex-col items-center justify-center text-center gap-2">
+                  <div className="smoked-glass rounded-xl px-4 py-3 text-[#FCFBF8] space-y-1">
+                    <h3 className="font-display text-base font-semibold">
+                      Custom Crate Claimed
                     </h3>
-                    <p className="mt-1.5 text-xs text-[var(--ps-muted)] leading-relaxed">
-                      Today&apos;s wildcard pick has already been used. A new pick unlocks at midnight.
+                    <p className="text-xs text-white/75 font-mono tabular-nums">
+                      Resets in {countdown}
                     </p>
                   </div>
                 </div>
-                <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
-                  <span className="font-mono tabular-nums">
-                    Resets in {countdown}
-                  </span>
+
+                <div className="liquid-glass-surface rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--ps-muted)]">Today&apos;s pick collected</span>
                   <button
                     type="button"
                     onClick={onOpenShelf}
                     className="font-semibold text-[var(--ps-ink)] hover:underline"
                   >
-                    View Shelf
+                    Shelf
                   </button>
                 </div>
               </article>
             ) : (
-              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border-2 border-dashed border-[var(--ps-border)]">
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
-                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                      <span>Wildcard selection</span>
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
-                      40–50 coins
-                    </span>
-                  </div>
+              <article className="walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5">
+                <div className="brushed-aluminum rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Sparkles className="w-3 h-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>Custom Crate</span>
+                  </span>
+                  <span className="font-semibold">40–50c</span>
+                </div>
 
-                  <div>
-                    <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
+                <div className="liquid-glass-surface rounded-xl p-3.5 flex-1 flex flex-col justify-between gap-3">
+                  <div className="space-y-3">
+                    <h3 className="font-display text-base font-semibold text-[var(--ps-ink)]">
                       Your own album choice
                     </h3>
-                    <p className="mt-1 text-xs text-[var(--ps-muted)] leading-relaxed">
-                      Search any album, EP, or single outside today&apos;s 5 recommendations. Purchasing a track or full release locks this slot onto that choice until midnight.
-                    </p>
-                  </div>
 
                 <form onSubmit={handleWildcardSearch} className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -1336,16 +1345,15 @@ export default function RecordStoreView({
                     No matching artists or albums found. Try another search.
                   </p>
                 ) : (
-                  <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Search an artist like <span className="font-medium text-[var(--ps-ink)]">Billie Eilish</span> or an album title like{" "}
-                    <span className="font-medium text-[var(--ps-ink)]">Currents</span> to inspect tracks &amp; pressings.
+                  <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs text-[var(--ps-muted)]">
+                    Search an artist or album
                   </div>
                 )}
-              </div>
-
-              <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
-                <span>1 wildcard pick available today</span>
-                <span className="font-mono tabular-nums">Free preview</span>
+                  </div>
+                <div className="pt-2.5 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
+                  <span>1 pick / day</span>
+                  <span className="font-mono tabular-nums">Free preview</span>
+                </div>
               </div>
             </article>
             )}
@@ -1380,67 +1388,132 @@ export default function RecordStoreView({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-2xl liquid-glass-surface rounded-[28px] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
             >
-              <div className="px-6 py-4 border-b border-[var(--ps-border)] flex items-center justify-between gap-4">
+              <div className="walnut-grain px-6 py-3.5 flex items-center justify-between gap-4 text-[#FCFBF8]">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[var(--ps-muted)]">
+                  <p className="text-[11px] font-mono text-white/75">
                     {inspectedOffer.isWildcardSlot
-                      ? "Wildcard Selection · Your Own Choice"
-                      : "Daily Record Store Edition"}
+                      ? "Custom Crate Edition"
+                      : "Daily Bin Edition"}
                   </p>
                   <h2
                     id="store-album-modal-title"
-                    className="font-display text-lg font-semibold text-[var(--ps-ink)] truncate"
+                    className="font-display text-lg font-semibold text-[#FCFBF8] truncate"
                   >
                     {inspectedOffer.title}
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setInspectedOffer(null)}
-                  aria-label="Close album preview"
-                  className="w-8 h-8 rounded-full liquid-glass-control flex items-center justify-center text-[var(--ps-muted)] hover:text-[var(--ps-ink)] shrink-0"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      vinylSfx.playSoftSwitch();
+                      setIsModalSleeveFlipped((prev) => !prev);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full smoked-glass text-xs font-semibold text-[#FCFBF8] whitespace-nowrap"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isModalSleeveFlipped ? "Front Cover" : "Back Sleeve"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspectedOffer(null)}
+                    aria-label="Close album preview"
+                    className="w-8 h-8 rounded-full smoked-glass flex items-center justify-center text-white/80 hover:text-white shrink-0"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-6 overflow-y-auto studio-scroll space-y-5">
-                <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
-                  <VinylSleeveVisual
-                    art={inspectedOffer.art}
-                    title={inspectedOffer.title}
-                    artist={inspectedOffer.artist}
-                    pressing={inspectedOffer.pressing}
-                    size="lg"
-                    peek
-                    spinning={Boolean(previewPlayingTrackId)}
-                  />
+                {/* Smoked Glass & Walnut Counter Mat with 3D Sleeve Flip */}
+                <div className="smoked-glass rounded-2xl p-4 sm:p-5 text-[#FCFBF8]">
+                  <div className="vinyl-flip-scene">
+                    <div className={`vinyl-flip-card ${isModalSleeveFlipped ? "is-flipped" : ""}`}>
+                      {/* Front Jacket Face */}
+                      <div className="vinyl-flip-face vinyl-flip-face-front flex flex-col sm:flex-row items-center sm:items-center gap-6">
+                        <VinylSleeveVisual
+                          art={inspectedOffer.art}
+                          title={inspectedOffer.title}
+                          artist={inspectedOffer.artist}
+                          pressing={inspectedOffer.pressing}
+                          year={inspectedOffer.year}
+                          trackCount={inspectedOffer.tracks.length || inspectedOffer.trackCount}
+                          size="lg"
+                          peek
+                          pulled
+                          spinning={Boolean(previewPlayingTrackId)}
+                        />
 
-                  <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
-                    <p className="text-base font-semibold text-[var(--ps-ink)]">
-                      {inspectedOffer.artist}
-                    </p>
-                    <p className="text-xs text-[var(--ps-muted)] font-mono tabular-nums">
-                      {[
-                        inspectedOffer.genre,
-                        inspectedOffer.year,
-                        `${inspectedOffer.tracks.length || inspectedOffer.trackCount} tracks`,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                    <p className="text-xs text-[var(--ps-ink)]/85 leading-relaxed">
-                      {inspectedOffer.rationale}
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-muted)]">
-                      Selected Pressing:{" "}
-                      <span className="font-medium text-[var(--ps-ink)]">
-                        {inspectedOffer.pressing.editionLabel}
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-muted)]">
-                      Preview any track free before adding this edition to your shelf.
-                    </p>
+                        <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+                          <p className="text-base font-semibold text-[#FCFBF8]">
+                            {inspectedOffer.artist}
+                          </p>
+                          <p className="text-xs text-white/75 font-mono tabular-nums">
+                            {[
+                              inspectedOffer.genre,
+                              inspectedOffer.year,
+                              `${inspectedOffer.tracks.length || inspectedOffer.trackCount} tracks`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                          <p className="text-xs text-white/75">
+                            Pressing:{" "}
+                            <span className="font-semibold text-[#FCFBF8]">
+                              {inspectedOffer.pressing.editionLabel}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Back Cardboard Sleeve Face */}
+                      <div className="vinyl-flip-face vinyl-flip-face-back sleeve-cardboard-back rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3 min-h-[192px]">
+                        <div className="flex items-start justify-between gap-3 border-b border-current/15 pb-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-[10px] uppercase tracking-[0.14em] opacity-65">
+                              Back Jacket · 33⅓ RPM Stereo
+                            </p>
+                            <h3 className="font-display text-sm font-semibold truncate">
+                              {inspectedOffer.title} — {inspectedOffer.artist}
+                            </h3>
+                          </div>
+                          <span className="font-mono text-[10px] px-2 py-0.5 border border-current/25 rounded shrink-0">
+                            {inspectedOffer.year || "LP"}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums max-h-24 overflow-hidden">
+                          {(inspectedOffer.tracks.length > 0
+                            ? inspectedOffer.tracks.slice(0, 8)
+                            : []
+                          ).map((t, tIdx) => (
+                            <div key={`back-${t.id}`} className="truncate opacity-85">
+                              {String(tIdx + 1).padStart(2, "0")}. {t.title}
+                            </div>
+                          ))}
+                          {inspectedOffer.tracks.length === 0 && (
+                            <p className="opacity-70 col-span-2">
+                              {inspectedOffer.trackCount} tracks · {inspectedOffer.pressing.editionLabel}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 pt-2 border-t border-current/15 text-[10px] font-mono opacity-65">
+                          <span className="truncate">AIRROOM PRESSINGS · {inspectedOffer.pressing.editionLabel}</span>
+                          {/* Barcode Imprint */}
+                          <span aria-hidden="true" className="inline-flex items-stretch gap-[1.5px] h-4 shrink-0">
+                            <span className="w-[1px] bg-current" />
+                            <span className="w-[2px] bg-current" />
+                            <span className="w-[1px] bg-current" />
+                            <span className="w-[1.5px] bg-current" />
+                            <span className="w-[2px] bg-current" />
+                            <span className="w-[1px] bg-current" />
+                            <span className="w-[2px] bg-current" />
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -1516,7 +1589,7 @@ export default function RecordStoreView({
                       {inspectedVariants.length === 1 &&
                         inspectedVariants[0].source === "standard" && (
                           <p className="text-[11px] text-[var(--ps-muted)]">
-                            No special colored or vault pressing verified on Discogs or MusicBrainz — Classic Black 180g standard pressing shown.
+                            Standard 180g black pressing
                           </p>
                         )}
                       {inspectedDiscount?.matchedAlbum && !inspectedOwned && (() => {
@@ -1549,7 +1622,7 @@ export default function RecordStoreView({
                           return (
                             <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]">
                               <span className="text-[11px] text-[var(--ps-muted)]">
-                                Or unlock {selectedTierMeta.label} now, or complete the full release for all tiers.
+                                {selectedTierMeta.label}
                               </span>
                               <button
                                 type="button"
@@ -1580,7 +1653,7 @@ export default function RecordStoreView({
                             : nextLockedTier ?? "black";
                         return (
                           <p className="text-[11px] text-[var(--ps-muted)]">
-                            {selectedTierMeta.label} requires {PRESSING_TIER_META[prevTier].shortLabel} first, or complete the full release below.
+                            Requires {PRESSING_TIER_META[prevTier].shortLabel}
                           </p>
                         );
                       })()}
@@ -1734,7 +1807,7 @@ export default function RecordStoreView({
                   {inspectedDiscount?.hasOwnedTracks && !inspectedOwned ? (
                     <div className="space-y-0.5">
                       <div>
-                        <span className="text-[var(--ps-muted)]">Completion price: </span>
+                        <span className="text-[var(--ps-muted)]">Completion: </span>
                         <span className="line-through text-[var(--ps-muted)] mr-1.5">
                           {inspectedDiscount.basePrice}c
                         </span>
@@ -1743,18 +1816,14 @@ export default function RecordStoreView({
                         </span>
                       </div>
                       <p className="text-[11px] font-sans text-[var(--ps-muted)]">
-                        Discounted because you own {inspectedDiscount.ownedTrackCount} of{" "}
-                        {inspectedDiscount.totalTrackCount} tracks · unlocks verified pressings
+                        {inspectedDiscount.ownedTrackCount}/{inspectedDiscount.totalTrackCount} tracks owned
                       </p>
                     </div>
                   ) : (
                     <div>
-                      <span className="text-[var(--ps-muted)]">Full album price: </span>
+                      <span className="text-[var(--ps-muted)]">Full album: </span>
                       <span className="font-semibold text-[var(--ps-ink)]">
                         {inspectedEffectivePrice} coins
-                      </span>
-                      <span className="text-[11px] font-sans text-[var(--ps-muted)] ml-1.5">
-                        · unlocks verified Discogs pressings
                       </span>
                     </div>
                   )}

@@ -127,16 +127,9 @@ export default function StreakMilestonesView({
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)]">
               {summary.activeStreak > 0
-                ? `${summary.activeStreak}-day study streak`
-                : "Start your daily study streak"}
+                ? `${summary.activeStreak}-day streak`
+                : "Start your streak"}
             </h2>
-            <p className="text-xs sm:text-sm text-[var(--ps-muted)] max-w-2xl">
-              {summary.studiedToday
-                ? "Today's focus check-in is locked in. Come back tomorrow to grow your streak toward the next milestone."
-                : summary.isAtRisk
-                  ? `You studied yesterday — finish one timed focus session today to advance to Day ${summary.activeStreak + 1}.`
-                  : "Finish any timed focus session (5–180 min) to log today's check-in and unlock your Day 1 reward."}
-            </p>
           </div>
 
           <button
@@ -237,17 +230,12 @@ export default function StreakMilestonesView({
       {/* Milestone Rewards Grid */}
       <section aria-label="Streak milestone rewards" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-              Milestone Rewards Roadmap
-            </h3>
-            <p className="text-xs text-[var(--ps-muted)]">
-              Earn bonus coins, unlock studio upgrades early, and collect full vinyl album editions. Already-owned rewards convert automatically into extra coins.
-            </p>
-          </div>
+          <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
+            Milestones
+          </h3>
           {nextMilestone && (
             <span className="text-xs font-mono tabular-nums text-[var(--ps-muted)]">
-              Next target: {nextMilestone.badgeLabel} ({nextMilestone.title})
+              Next: {nextMilestone.badgeLabel} ({nextMilestone.title})
             </span>
           )}
         </div>
@@ -357,11 +345,11 @@ export default function StreakMilestonesView({
                             <p className="font-semibold text-[var(--ps-ink)] truncate">
                               {shopFeature.title}
                             </p>
-                            <p className="text-[11px] text-[var(--ps-muted)] leading-snug">
-                              {plan.featureConvertedToCoins && !claimed
-                                ? `Already unlocked · converts to +${milestone.featureFallbackCoins ?? shopFeature.price} bonus coins`
-                                : shopFeature.description}
-                            </p>
+                            {plan.featureConvertedToCoins && !claimed && (
+                              <p className="text-[11px] text-[var(--ps-muted)]">
+                                Owned · +{milestone.featureFallbackCoins ?? shopFeature.price}c
+                              </p>
+                            )}
                           </div>
                         </div>
                         <span className="font-mono tabular-nums text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap shrink-0">

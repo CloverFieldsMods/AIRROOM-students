@@ -19,6 +19,7 @@ import {
   Disc3,
   Globe2,
   GripVertical,
+  Headphones,
   Infinity as InfinityIcon,
   Library,
   ListMusic,
@@ -27,6 +28,7 @@ import {
   LogOut,
   Maximize2,
   Moon,
+  PanelRightOpen,
   Pause,
   Play,
   Plus,
@@ -34,6 +36,7 @@ import {
   Repeat,
   RotateCcw,
   Search,
+  Settings,
   Share2,
   ShoppingBag,
   Shuffle,
@@ -122,15 +125,25 @@ import {
   saveGuestStudySessions,
   signInStudentWithGoogle,
   signOutStudent,
+  stampCloudAlbumMilestone,
   subscribeToCloudStudentProfile,
   syncStarterPlaylistAlbumsToCloud,
   unlockCloudAlbumPressingTier,
   updateCloudCollectedAlbum,
+  updateCloudCourses,
   updateCloudStudentSettings,
   updateCloudTasteProfile,
+  type StudyCompletionMeta,
 } from "../lib/studentProfile";
 import {
+  sanitizeCourseExamDate,
+  sanitizeMilestoneStamps,
+  sanitizeStudentCourses,
+} from "../lib/courses";
+import { aggregateWeeklyWrappedSummary } from "../lib/wrapped";
+import {
   buildAutoEquipSettingsForItem,
+  calculateCoopBonusCoins,
   calculateStudyCoins,
   clampStudyMinutes,
   getShopItemById,
@@ -182,6 +195,12 @@ import {
 } from "../lib/audioLeveling";
 import showcaseCassetteDeckImg from "../assets/images/showcase_cassette_deck_1796914406447.jpg";
 import showcaseVinylBoothImg from "../assets/images/showcase_vinyl_booth_1796914408123.jpg";
+import {
+  ambientAudioEngine,
+  hasAudibleAmbientChannel,
+  loadAmbientMixerConfig,
+  saveAmbientMixerConfig,
+} from "../lib/ambientAudio";
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
 import ChooseTracksView from "./ChooseTracksView";
@@ -196,6 +215,7 @@ import RecordShelfView from "./RecordShelfView";
 import RecordStoreView, { type RecordStoreTab } from "./RecordStoreView";
 import RetroEqualizerCanvas from "./RetroEqualizerCanvas";
 import SavedStationsModal from "./SavedStationsModal";
+import SettingsView from "./SettingsView";
 import ShareRoomModal from "./ShareRoomModal";
 import PreBoothTimerModal from "./PreBoothTimerModal";
 import StudyRewardModal, {
@@ -204,9 +224,11 @@ import StudyRewardModal, {
 } from "./StudyRewardModal";
 import StudyTimerPanel from "./StudyTimerPanel";
 import StudioCustomizerModal from "./StudioCustomizerModal";
+import WeeklyWrappedModal from "./WeeklyWrappedModal";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
   AlbumPressingSpec,
+  AmbientMixerConfig,
   BanterMode,
   BanterTurn,
   BreakKind,
@@ -215,6 +237,8 @@ import type {
   CallInNote,
   ClockWeatherContext,
   CollectedAlbum,
+  CoopParticipant,
+  CoopTimerState,
   DiscArtMetadata,
   HostDuo,
   HostFormat,
@@ -225,6 +249,7 @@ import type {
   PlaybackPhase,
   PlayerDeckMode,
   RecordStoreOffer,
+  StudentCourse,
   StudentTasteProfile,
   PlaylistResponse,
   PopStudioDesktopBridge,
@@ -234,6 +259,7 @@ import type {
   SavedStation,
   ShopItem,
   ShopItemId,
+  SleeveMilestoneStamp,
   StudentProfile,
   StudioSettings,
   StudySessionRecord,
@@ -613,9 +639,18 @@ export default function PopStudio() {
   const [rewardPopupData, setRewardPopupData] =
     useState<StudyRewardPopupData | null>(null);
   const [isPreBoothTimerOpen, setIsPreBoothTimerOpen] = useState(false);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [isWrappedOpen, setIsWrappedOpen] = useState(false);
+  const [wrappedSampleMode, setWrappedSampleMode] = useState(false);
+  const [safetyPausePrompt, setSafetyPausePrompt] = useState<{
+    reason: "headphones-disconnected" | "test";
+    resumeBoothAudio: boolean;
+  } | null>(null);
   const [coinBoostPulse, setCoinBoostPulse] = useState(false);
   const prevCoinsForPulseRef = useRef<number>(studentProfile.coins);
   const pendingBoothAutoPlayRef = useRef<boolean>(false);
+  const studyStartedHourRef = useRef<number | null>(null);
+  const lastCompletedCoopStampRef = useRef<number>(0);
 
   const [songText, setSongText] = useState("");
   const [showName, setShowName] = useState("AIRROOM");
@@ -688,6 +723,19 @@ export default function PopStudio() {
     vibeTag?: string;
   } | null>(null);
   const [liveListenerCount, setLiveListenerCount] = useState(0);
+  const [coopParticipants, setCoopParticipants] = useState<CoopParticipant[]>([]);
+  const [coopTimer, setCoopTimer] = useState<CoopTimerState | null>(null);
+  const [coopDisplayName, setCoopDisplayName] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem("airroom-coop-label");
+      return saved?.trim() || "Student";
+    } catch {
+      return "Student";
+    }
+  });
+  const coopParticipantIdRef = useRef<string>(
+    `peer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+  );
   const [isPublicBoothOpen, setIsPublicBoothOpen] = useState(false);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [isLoadingPublicRooms, setIsLoadingPublicRooms] = useState(false);
@@ -708,8 +756,12 @@ export default function PopStudio() {
   const [duration, setDuration] = useState(0);
   const [isBuildingPlaylist, setIsBuildingPlaylist] = useState(false);
   const [studioView, setStudioView] = useState<
-    "input" | "arrange" | "choose" | "booth" | "shelf" | "shop"
+    "input" | "arrange" | "choose" | "booth" | "shelf" | "shop" | "settings"
   >("input");
+  const [ambientMixerConfig, setAmbientMixerConfig] =
+    useState<AmbientMixerConfig>(() => loadAmbientMixerConfig());
+  const [isWaitingForAmbientGesture, setIsWaitingForAmbientGesture] =
+    useState(false);
   const [crateSourceTab, setCrateSourceTab] = useState<
     "tracklist" | "curated"
   >("tracklist");
@@ -737,6 +789,12 @@ export default function PopStudio() {
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
   const pipWindowRef = useRef<Window | null>(null);
   const [isFullscreenShowcase, setIsFullscreenShowcase] = useState(false);
+  const [isBoothExtrasOpen, setIsBoothExtrasOpen] = useState(false);
+  useEffect(() => {
+    if (studioView !== "booth" || isFullscreenShowcase) {
+      setIsBoothExtrasOpen(false);
+    }
+  }, [studioView, isFullscreenShowcase]);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [fullscreenBlockedByFrame, setFullscreenBlockedByFrame] = useState(false);
   const enteredNativeFsRef = useRef(false);
@@ -883,6 +941,59 @@ export default function PopStudio() {
   );
   const hasPickedStarterPlaylistRef = useRef<boolean>(hasPickedStarterPlaylist);
   const savedStationsRef = useRef<SavedStation[]>(savedStations);
+
+  const courses = studentProfile.courses ?? [];
+  const activeCourse = useMemo(
+    () => courses.find((c) => c.id === selectedCourseId) ?? null,
+    [courses, selectedCourseId],
+  );
+  const activeCourseRef = useRef<StudentCourse | null>(activeCourse);
+  activeCourseRef.current = activeCourse;
+
+  const coopPeerCount = useMemo(() => {
+    if (!liveRoomSession && !tunedRoomId) return 0;
+    const total =
+      coopParticipants.length > 0 ? coopParticipants.length : liveListenerCount;
+    return Math.max(0, total - 1);
+  }, [coopParticipants.length, liveListenerCount, liveRoomSession, tunedRoomId]);
+  const coopPeerCountRef = useRef<number>(coopPeerCount);
+  coopPeerCountRef.current = coopPeerCount;
+
+  const coopDisplayNameRef = useRef<string>(coopDisplayName);
+  coopDisplayNameRef.current = coopDisplayName;
+
+  useEffect(() => {
+    if (authUser?.displayName) {
+      setCoopDisplayName((prev) =>
+        prev === "Student" ? authUser.displayName!.split(" ")[0] || "Student" : prev,
+      );
+    }
+  }, [authUser?.displayName]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("airroom-coop-label", coopDisplayName);
+    } catch {
+      // Ignore
+    }
+  }, [coopDisplayName]);
+
+  useEffect(() => {
+    if (selectedCourseId && !courses.some((c) => c.id === selectedCourseId)) {
+      setSelectedCourseId(null);
+    }
+  }, [courses, selectedCourseId]);
+
+  const weeklyWrappedSummary = useMemo(
+    () =>
+      aggregateWeeklyWrappedSummary({
+        sessions: studySessions,
+        courses,
+        streakState: studentProfile.streakState,
+        collectedAlbums,
+      }),
+    [collectedAlbums, courses, studentProfile.streakState, studySessions],
+  );
 
   const unlockedItems = studentProfile.unlockedItems;
   const banterUnlocked = true;
@@ -1312,6 +1423,7 @@ export default function PopStudio() {
           },
           streakState: createDefaultStreakState(),
           hasPickedStarterPlaylist: false,
+          courses: [],
         });
         setStudySessions([]);
         setCollectedAlbums([]);
@@ -1526,16 +1638,20 @@ export default function PopStudio() {
     tracks.length,
   ]);
 
-  // Study Timer countdown & completion-only coin payout
-  useEffect(() => {
-    if (studyTimerPhase !== "running") return;
-
-    const handleCompletion = () => {
+  const finalizeStudyCompletion = useCallback(
+    (completedMinutes: number) => {
       studyEndAtMsRef.current = null;
-      const completedMinutes = clampStudyMinutes(studyMinutes);
-      const earned = calculateStudyCoins(completedMinutes);
+      const cleanMinutes = clampStudyMinutes(completedMinutes);
+      const activeCoopRoomId =
+        liveRoomSessionRef.current?.roomId ?? tunedRoomIdRef.current ?? null;
+      const peerCount = activeCoopRoomId ? coopPeerCountRef.current : 0;
+      const baseCoins = calculateStudyCoins(cleanMinutes);
+      const coopBonusCoins =
+        peerCount >= 1 ? calculateCoopBonusCoins(cleanMinutes, peerCount) : 0;
+      const earned = baseCoins + coopBonusCoins;
       const previousBalance = studentProfileRef.current.coins;
       const newBalance = Math.min(1000000, previousBalance + earned);
+
       setStudyRemainingSec(0);
       setLastEarnedCoins(earned);
       setStudyTimerPhase("completed");
@@ -1553,23 +1669,57 @@ export default function PopStudio() {
       const nextLocalStreak = advanceStreakForStudyCompletion(seedStreak);
       const nextUnclaimed = getUnclaimedMilestoneCount(nextLocalStreak);
 
+      const currentSpinningTrack = tracksRef.current[indexRef.current] ?? null;
+      const matchedAlbum = findMatchingCollectedAlbum(
+        collectedAlbumsRef.current,
+        currentSpinningTrack,
+      );
+      const currentCourse = activeCourseRef.current;
+      const startedHour =
+        studyStartedHourRef.current ?? new Date().getHours();
+      studyStartedHourRef.current = null;
+
       setRewardPopupData({
         earnedCoins: earned,
+        coopBonusCoins,
         previousBalance,
         newBalance,
-        durationMinutes: completedMinutes,
+        durationMinutes: cleanMinutes,
         streakDays: nextLocalStreak.currentStreak,
         hasNewMilestone: nextUnclaimed > prevUnclaimed,
+        courseTitle: currentCourse?.title ?? null,
+        examDateIso: currentCourse?.examDateIso ?? null,
+        stampTargetAlbum: matchedAlbum
+          ? {
+              id: matchedAlbum.id,
+              title: matchedAlbum.title,
+              artist: matchedAlbum.artist,
+            }
+          : null,
       });
+
+      const completionMeta: StudyCompletionMeta = {
+        courseId: currentCourse?.id ?? null,
+        courseTitle: currentCourse?.title ?? null,
+        examDateIso: currentCourse?.examDateIso ?? null,
+        albumId: matchedAlbum?.id ?? null,
+        albumTitle: matchedAlbum?.title ?? currentSpinningTrack?.album ?? null,
+        albumArtist:
+          matchedAlbum?.artist ?? currentSpinningTrack?.artist ?? null,
+        coopRoomId: activeCoopRoomId,
+        coopPeerCount: peerCount,
+        startedHour,
+      };
 
       if (activeUser) {
         void recordCloudStudyCompletion(
           activeUser.uid,
-          completedMinutes,
+          cleanMinutes,
           seedStreak,
+          completionMeta,
         )
           .then(({ session, nextStreakState }) => {
-            setStudySessions((prev) => [session, ...prev].slice(0, 15));
+            setStudySessions((prev) => [session, ...prev].slice(0, 120));
             setStudentProfile((prev) => ({
               ...prev,
               streakState: nextStreakState,
@@ -1587,7 +1737,7 @@ export default function PopStudio() {
           const updated: StudentProfile = {
             ...prev,
             coins: Math.min(1000000, prev.coins + earned),
-            totalStudyMinutes: prev.totalStudyMinutes + completedMinutes,
+            totalStudyMinutes: prev.totalStudyMinutes + cleanMinutes,
             completedSessions: prev.completedSessions + 1,
             streakState: nextLocalStreak,
           };
@@ -1597,31 +1747,82 @@ export default function PopStudio() {
         const guestSession: StudySessionRecord = {
           id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           uid: "guest",
-          durationMinutes: completedMinutes,
+          durationMinutes: cleanMinutes,
           coinsEarned: earned,
           status: "completed",
           completedAtMs: Date.now(),
+          ...(completionMeta.courseId ? { courseId: completionMeta.courseId } : {}),
+          ...(completionMeta.courseTitle
+            ? { courseTitle: completionMeta.courseTitle }
+            : {}),
+          ...(completionMeta.examDateIso
+            ? { examDateIso: completionMeta.examDateIso }
+            : {}),
+          ...(completionMeta.albumId ? { albumId: completionMeta.albumId } : {}),
+          ...(completionMeta.albumTitle
+            ? { albumTitle: completionMeta.albumTitle }
+            : {}),
+          ...(completionMeta.albumArtist
+            ? { albumArtist: completionMeta.albumArtist }
+            : {}),
+          ...(completionMeta.coopRoomId
+            ? { coopRoomId: completionMeta.coopRoomId }
+            : {}),
+          ...(coopBonusCoins > 0 && peerCount >= 1
+            ? { coopPeerCount: peerCount, coopBonusCoins }
+            : {}),
+          startedHour,
         };
         setStudySessions((prev) => {
-          const updated = [guestSession, ...prev].slice(0, 15);
+          const updated = [guestSession, ...prev].slice(0, 120);
           saveGuestStudySessions(updated);
           return updated;
         });
       }
 
+      if (
+        liveRoomSessionRef.current &&
+        roomWsRef.current?.readyState === WebSocket.OPEN
+      ) {
+        roomWsRef.current.send(
+          JSON.stringify({
+            type: "room:coop-timer",
+            roomId: liveRoomSessionRef.current.roomId,
+            hostKey: liveRoomSessionRef.current.hostKey,
+            coopTimer: {
+              phase: "completed",
+              durationMinutes: cleanMinutes,
+              remainingSec: 0,
+              endsAtMs: null,
+              courseTitle: currentCourse?.title ?? null,
+              updatedAt: Date.now(),
+            } satisfies CoopTimerState,
+          }),
+        );
+      }
+
       setNotice(
-        nextUnclaimed > prevUnclaimed
-          ? `Study session complete! +${earned} coins · ${nextLocalStreak.currentStreak}d streak & new milestone reward ready!`
-          : `Study session complete! +${earned} coins · ${nextLocalStreak.currentStreak}d streak logged.`,
+        coopBonusCoins > 0
+          ? `Study block done! +${earned} coins (+${coopBonusCoins} Co-Op bonus) · ${nextLocalStreak.currentStreak}d streak.`
+          : nextUnclaimed > prevUnclaimed
+            ? `Study session complete! +${earned} coins · ${nextLocalStreak.currentStreak}d streak & new milestone reward ready!`
+            : `Study session complete! +${earned} coins · ${nextLocalStreak.currentStreak}d streak logged.`,
       );
-    };
+    },
+    [],
+  );
+
+  // Study Timer countdown & completion-only coin payout
+  useEffect(() => {
+    if (studyTimerPhase !== "running") return;
 
     const tick = () => {
       const endMs = studyEndAtMsRef.current;
       if (!endMs) return;
       const remainingMs = endMs - Date.now();
       if (remainingMs <= 0) {
-        handleCompletion();
+        lastCompletedCoopStampRef.current = endMs;
+        finalizeStudyCompletion(studyMinutes);
         return;
       }
       setStudyRemainingSec(Math.ceil(remainingMs / 1000));
@@ -1630,7 +1831,7 @@ export default function PopStudio() {
     tick();
     const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
-  }, [studyTimerPhase, studyMinutes]);
+  }, [finalizeStudyCompletion, studyTimerPhase, studyMinutes]);
 
   useEffect(() => {
     return () => {
@@ -4893,7 +5094,7 @@ export default function PopStudio() {
       void fetchLiveRoomSmart(roomId).then((room) => {
         if (cancelled || !room) return;
         if (room.isPublic || room.isServerManaged) {
-          setNotice("Public Study Booths are currently locked (Coming Soon).");
+          setNotice("Enter a 6-character table code to join a Co-Op Study Table.");
           setIsPublicBoothOpen(true);
           return;
         }
@@ -4913,6 +5114,10 @@ export default function PopStudio() {
         indexRef.current = Math.min(room.currentIndex, Math.max(0, room.tracks.length - 1));
         setTurns(room.turns ?? []);
         setLiveListenerCount(room.listenerCount ?? 1);
+        setCoopParticipants(room.participants ?? []);
+        if (room.coopTimer) {
+          setCoopTimer(room.coopTimer);
+        }
         setTunedRoomMeta({
           showName: room.showName,
           isPublic: false,
@@ -4921,7 +5126,7 @@ export default function PopStudio() {
         });
         setTunedRoomId(room.roomId);
         setStudioView("booth");
-        setNotice(`Joined private study room "${room.showName}".`);
+        setNotice(`Joined Co-Op Study Table ${room.roomId}.`);
       });
       return () => {
         cancelled = true;
@@ -5023,6 +5228,15 @@ export default function PopStudio() {
           type: "room:join",
           roomId: tunedRoomId,
           role: "listener",
+          participantId: coopParticipantIdRef.current,
+          label: coopDisplayNameRef.current,
+          courseTag: activeCourseRef.current?.title ?? null,
+          status:
+            studyTimerPhaseRef.current === "running"
+              ? "focusing"
+              : studyTimerPhaseRef.current === "paused"
+                ? "paused"
+                : "idle",
         }),
       );
     };
@@ -5034,11 +5248,13 @@ export default function PopStudio() {
           setNotice(
             typeof msg.message === "string"
               ? msg.message
-              : "This listening booth has ended.",
+              : "This Co-Op study table has ended.",
           );
           setTunedRoomId(null);
           setTunedRoomMeta(null);
           setLiveListenerCount(0);
+          setCoopParticipants([]);
+          setCoopTimer(null);
           lastSyncedRoomStateRef.current = null;
           return;
         }
@@ -5046,6 +5262,43 @@ export default function PopStudio() {
           setLiveListenerCount(msg.listenerCount);
         } else if (msg.type === "room:state" && msg.state) {
           const st = msg.state as LiveRoomState;
+          if (Array.isArray(st.participants)) {
+            setCoopParticipants(st.participants);
+          }
+          if (st.coopTimer !== undefined) {
+            setCoopTimer(st.coopTimer ?? null);
+            const incoming = st.coopTimer ?? null;
+            if (incoming) {
+              setStudyMinutes(incoming.durationMinutes);
+              if (incoming.phase === "running" && incoming.endsAtMs) {
+                if (studyStartedHourRef.current === null) {
+                  studyStartedHourRef.current = new Date().getHours();
+                }
+                studyEndAtMsRef.current = incoming.endsAtMs;
+                setStudyRemainingSec(
+                  Math.max(0, Math.ceil((incoming.endsAtMs - Date.now()) / 1000)),
+                );
+                setStudyTimerPhase("running");
+              } else if (incoming.phase === "paused") {
+                studyEndAtMsRef.current = null;
+                setStudyRemainingSec(incoming.remainingSec);
+                setStudyTimerPhase("paused");
+              } else if (incoming.phase === "idle") {
+                studyEndAtMsRef.current = null;
+                setStudyRemainingSec(incoming.durationMinutes * 60);
+                setStudyTimerPhase("idle");
+              } else if (incoming.phase === "completed") {
+                if (
+                  studyTimerPhaseRef.current === "running" &&
+                  lastCompletedCoopStampRef.current !== (studyEndAtMsRef.current ?? -1)
+                ) {
+                  lastCompletedCoopStampRef.current =
+                    studyEndAtMsRef.current ?? incoming.updatedAt;
+                  finalizeStudyCompletion(incoming.durationMinutes);
+                }
+              }
+            }
+          }
           if (Array.isArray(st.tracks) && st.tracks.length > 0) {
             setTracks(st.tracks);
             tracksRef.current = st.tracks;
@@ -5227,6 +5480,15 @@ export default function PopStudio() {
           roomId: liveRoomSession.roomId,
           role: "host",
           hostKey: liveRoomSession.hostKey,
+          participantId: coopParticipantIdRef.current,
+          label: coopDisplayNameRef.current,
+          courseTag: activeCourseRef.current?.title ?? null,
+          status:
+            studyTimerPhaseRef.current === "running"
+              ? "focusing"
+              : studyTimerPhaseRef.current === "paused"
+                ? "paused"
+                : "idle",
         }),
       );
     };
@@ -5238,6 +5500,9 @@ export default function PopStudio() {
           setLiveListenerCount(msg.listenerCount);
         } else if (msg.type === "room:state" && msg.state) {
           const st = msg.state as LiveRoomState;
+          if (Array.isArray(st.participants)) {
+            setCoopParticipants(st.participants);
+          }
           if (typeof st.listenerCount === "number") {
             setLiveListenerCount(st.listenerCount);
           }
@@ -5433,21 +5698,73 @@ export default function PopStudio() {
     }
   }, []);
 
-  const handleSelectStudyMinutes = useCallback((mins: number) => {
-    if (isFocusLockedRef.current) return;
-    vinylSfx.playSoftSwitch();
-    const clamped = clampStudyMinutes(mins);
-    setStudyMinutes(clamped);
-    setStudyRemainingSec(clamped * 60);
-    setStudyTimerPhase("idle");
-  }, []);
+  // Emit quiet Co-Op presence updates whenever label, active course, or focus status changes
+  useEffect(() => {
+    if (!liveRoomSession && !tunedRoomId) return;
+    const ws = roomWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: "room:presence-update",
+        label: coopDisplayName,
+        courseTag: activeCourse?.title ?? null,
+        status:
+          studyTimerPhase === "running"
+            ? "focusing"
+            : studyTimerPhase === "paused"
+              ? "paused"
+              : "idle",
+      }),
+    );
+  }, [activeCourse?.title, coopDisplayName, liveRoomSession, studyTimerPhase, tunedRoomId]);
+
+  const syncHostCoopTimer = useCallback(
+    (nextTimer: CoopTimerState) => {
+      if (
+        liveRoomSessionRef.current &&
+        roomWsRef.current?.readyState === WebSocket.OPEN
+      ) {
+        roomWsRef.current.send(
+          JSON.stringify({
+            type: "room:coop-timer",
+            roomId: liveRoomSessionRef.current.roomId,
+            hostKey: liveRoomSessionRef.current.hostKey,
+            coopTimer: nextTimer,
+          }),
+        );
+      }
+    },
+    [],
+  );
+
+  const handleSelectStudyMinutes = useCallback(
+    (mins: number) => {
+      if (isFocusLockedRef.current) return;
+      vinylSfx.playSoftSwitch();
+      const clamped = clampStudyMinutes(mins);
+      setStudyMinutes(clamped);
+      setStudyRemainingSec(clamped * 60);
+      setStudyTimerPhase("idle");
+      syncHostCoopTimer({
+        phase: "idle",
+        durationMinutes: clamped,
+        remainingSec: clamped * 60,
+        endsAtMs: null,
+        courseTitle: activeCourseRef.current?.title ?? null,
+        updatedAt: Date.now(),
+      });
+    },
+    [syncHostCoopTimer],
+  );
 
   const handleStartStudyTimer = useCallback(() => {
     if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
     const cleanMins = clampStudyMinutes(studyMinutes);
     const totalSec = cleanMins * 60;
-    studyEndAtMsRef.current = Date.now() + totalSec * 1000;
+    const endAtMs = Date.now() + totalSec * 1000;
+    studyEndAtMsRef.current = endAtMs;
+    studyStartedHourRef.current = new Date().getHours();
     setStudyMinutes(cleanMins);
     setStudyRemainingSec(totalSec);
     setLastEarnedCoins(0);
@@ -5457,6 +5774,15 @@ export default function PopStudio() {
     setIsStationsModalOpen(false);
     setIsPressingPickerOpen(false);
 
+    syncHostCoopTimer({
+      phase: "running",
+      durationMinutes: cleanMins,
+      remainingSec: totalSec,
+      endsAtMs: endAtMs,
+      courseTitle: activeCourseRef.current?.title ?? null,
+      updatedAt: Date.now(),
+    });
+
     if (tracksRef.current.length > 0 && !isPlayingRef.current) {
       if (phaseRef.current === "idle") {
         void startPlaybackAt(indexRef.current || 0, true, null);
@@ -5464,45 +5790,84 @@ export default function PopStudio() {
         void handleTogglePlayPause();
       }
     }
-  }, [handleTogglePlayPause, startPlaybackAt, studyMinutes]);
+  }, [handleTogglePlayPause, startPlaybackAt, studyMinutes, syncHostCoopTimer]);
 
   const handlePauseStudyTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
     const endMs = studyEndAtMsRef.current;
+    const remSec = endMs
+      ? Math.max(1, Math.ceil((endMs - Date.now()) / 1000))
+      : studyRemainingSec;
     if (endMs) {
-      setStudyRemainingSec(Math.max(1, Math.ceil((endMs - Date.now()) / 1000)));
+      setStudyRemainingSec(remSec);
     }
     studyEndAtMsRef.current = null;
     setStudyTimerPhase("paused");
+    syncHostCoopTimer({
+      phase: "paused",
+      durationMinutes: clampStudyMinutes(studyMinutes),
+      remainingSec: remSec,
+      endsAtMs: null,
+      courseTitle: activeCourseRef.current?.title ?? null,
+      updatedAt: Date.now(),
+    });
     if (isPlayingRef.current) {
       void handleTogglePlayPause();
     }
-  }, [handleTogglePlayPause]);
+  }, [handleTogglePlayPause, studyMinutes, studyRemainingSec, syncHostCoopTimer]);
 
   const handleResumeStudyTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
-    studyEndAtMsRef.current =
-      Date.now() + Math.max(1, studyRemainingSec) * 1000;
+    const remSec = Math.max(1, studyRemainingSec);
+    const endAtMs = Date.now() + remSec * 1000;
+    studyEndAtMsRef.current = endAtMs;
     setStudyTimerPhase("running");
+    syncHostCoopTimer({
+      phase: "running",
+      durationMinutes: clampStudyMinutes(studyMinutes),
+      remainingSec: remSec,
+      endsAtMs: endAtMs,
+      courseTitle: activeCourseRef.current?.title ?? null,
+      updatedAt: Date.now(),
+    });
     if (tracksRef.current.length > 0 && !isPlayingRef.current) {
       void handleTogglePlayPause();
     }
-  }, [handleTogglePlayPause, studyRemainingSec]);
+  }, [handleTogglePlayPause, studyMinutes, studyRemainingSec, syncHostCoopTimer]);
 
   const handleAbandonStudyTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
     studyEndAtMsRef.current = null;
+    studyStartedHourRef.current = null;
+    const cleanMins = clampStudyMinutes(studyMinutes);
     setStudyTimerPhase("idle");
-    setStudyRemainingSec(clampStudyMinutes(studyMinutes) * 60);
+    setStudyRemainingSec(cleanMins * 60);
     setLastEarnedCoins(0);
+    syncHostCoopTimer({
+      phase: "idle",
+      durationMinutes: cleanMins,
+      remainingSec: cleanMins * 60,
+      endsAtMs: null,
+      courseTitle: activeCourseRef.current?.title ?? null,
+      updatedAt: Date.now(),
+    });
     setNotice("Study timer ended early — 0 coins awarded.");
-  }, [studyMinutes]);
+  }, [studyMinutes, syncHostCoopTimer]);
 
   const handleResetCompletedTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
+    const cleanMins = clampStudyMinutes(studyMinutes);
     setStudyTimerPhase("idle");
-    setStudyRemainingSec(clampStudyMinutes(studyMinutes) * 60);
-  }, [studyMinutes]);
+    setStudyRemainingSec(cleanMins * 60);
+    syncHostCoopTimer({
+      phase: "idle",
+      durationMinutes: cleanMins,
+      remainingSec: cleanMins * 60,
+      endsAtMs: null,
+      courseTitle: activeCourseRef.current?.title ?? null,
+      updatedAt: Date.now(),
+    });
+  }, [studyMinutes, syncHostCoopTimer]);
 
   const handleConfirmPreBoothTimer = useCallback(() => {
     pendingBoothAutoPlayRef.current = false;
@@ -5521,6 +5886,151 @@ export default function PopStudio() {
       void startPlaybackAt(indexRef.current || 0, true, null, tracksRef.current);
     }
   }, [startPlaybackAt]);
+
+  const handleAddCourse = useCallback(
+    (title: string, examDateIso: string | null) => {
+      const cleanTitle = title.trim().replace(/\s+/g, " ").slice(0, 48);
+      if (!cleanTitle) return;
+      const existing = studentProfileRef.current.courses ?? [];
+      const newCourse: StudentCourse = {
+        id: `course-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        code: cleanTitle.slice(0, 12),
+        title: cleanTitle,
+        examDateIso: sanitizeCourseExamDate(examDateIso),
+        colorIndex: existing.length % 6,
+        createdAtMs: Date.now(),
+      };
+      const nextCourses = sanitizeStudentCourses([...existing, newCourse]);
+      setStudentProfile((prev) => {
+        const updated = { ...prev, courses: nextCourses };
+        if (!authUserRef.current) {
+          saveGuestStudentProfile(updated);
+        }
+        return updated;
+      });
+      setSelectedCourseId(newCourse.id);
+      if (authUserRef.current) {
+        void updateCloudCourses(authUserRef.current.uid, nextCourses).catch(
+          (err) => {
+            setNotice(
+              err instanceof Error ? err.message : "Could not save course.",
+            );
+          },
+        );
+      }
+    },
+    [],
+  );
+
+  const handleDeleteCourse = useCallback((courseId: string) => {
+    const existing = studentProfileRef.current.courses ?? [];
+    const nextCourses = existing.filter((c) => c.id !== courseId);
+    setStudentProfile((prev) => {
+      const updated = { ...prev, courses: nextCourses };
+      if (!authUserRef.current) {
+        saveGuestStudentProfile(updated);
+      }
+      return updated;
+    });
+    setSelectedCourseId((prev) => (prev === courseId ? null : prev));
+    if (authUserRef.current) {
+      void updateCloudCourses(authUserRef.current.uid, nextCourses).catch(
+        () => {},
+      );
+    }
+  }, []);
+
+  const handleStampAlbumMilestone = useCallback(
+    async (reward: StudyRewardPopupData): Promise<boolean> => {
+      const targetRef = reward.stampTargetAlbum;
+      if (!targetRef) return false;
+      const album = collectedAlbumsRef.current.find(
+        (a) => a.id === targetRef.id,
+      );
+      if (!album) return false;
+
+      const stamp: SleeveMilestoneStamp = {
+        id: `stamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        stampedAtMs: Date.now(),
+        durationMinutes: reward.durationMinutes,
+        courseTitle: reward.courseTitle?.trim() || "Study Session",
+        examDateIso: reward.examDateIso ?? null,
+        isCoOp: Boolean(reward.coopBonusCoins && reward.coopBonusCoins > 0),
+      };
+
+      const activeUser = authUserRef.current;
+      if (activeUser) {
+        try {
+          const nextStamps = await stampCloudAlbumMilestone(
+            activeUser.uid,
+            album,
+            stamp,
+          );
+          setCollectedAlbums((prev) =>
+            prev.map((a) =>
+              a.id === album.id ? { ...a, milestoneStamps: nextStamps } : a,
+            ),
+          );
+          return true;
+        } catch (err) {
+          setNotice(
+            err instanceof Error ? err.message : "Could not stamp sleeve.",
+          );
+          return false;
+        }
+      } else {
+        const nextStamps = sanitizeMilestoneStamps([
+          stamp,
+          ...(album.milestoneStamps ?? []),
+        ]);
+        setCollectedAlbums((prev) => {
+          const updated = prev.map((a) =>
+            a.id === album.id ? { ...a, milestoneStamps: nextStamps } : a,
+          );
+          saveGuestCollectedAlbums(updated);
+          return updated;
+        });
+        return true;
+      }
+    },
+    [],
+  );
+
+  const triggerSafetyPause = useCallback(
+    (reason: "headphones-disconnected" | "test") => {
+      const wasBoothPlaying = isPlayingRef.current;
+      intendedPlayingRef.current = false;
+      clearPlaybackRecoveryTimers();
+      cancelSkipFade();
+      cancelCommentaryPause();
+      cancelBrowserSpeech();
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      ytMonitorRef.current?.pause();
+      if (wasBoothPlaying) {
+        setIsPlaying(false);
+        isPlayingRef.current = false;
+      }
+      setSafetyPausePrompt({
+        reason,
+        resumeBoothAudio: wasBoothPlaying,
+      });
+    },
+    [cancelBrowserSpeech, cancelCommentaryPause, cancelSkipFade, clearPlaybackRecoveryTimers],
+  );
+
+  const handleResumeAfterSafetyPause = useCallback(() => {
+    vinylSfx.playSoftSwitch();
+    const shouldResumeBooth = safetyPausePrompt?.resumeBoothAudio ?? false;
+    setSafetyPausePrompt(null);
+    window.setTimeout(() => {
+      ambientAudioEngine.unlockFromGesture();
+    }, 30);
+    if (shouldResumeBooth && !isPlayingRef.current && tracksRef.current.length > 0) {
+      void handleTogglePlayPause();
+    }
+  }, [handleTogglePlayPause, safetyPausePrompt]);
 
   const handleContinueAsGuest = useCallback(() => {
     vinylSfx.playSoftSwitch();
@@ -5786,6 +6296,29 @@ export default function PopStudio() {
     setIsStationsModalOpen(false);
     setIsPressingPickerOpen(false);
     setStudioView("shelf");
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    if (isFocusLockedRef.current) {
+      setNotice("Settings unlock after your active study timer finishes.");
+      return;
+    }
+    vinylSfx.playSoftSwitch();
+    setShopError(null);
+    setIsCustomizerOpen(false);
+    setIsHostModalOpen(false);
+    setIsStationsModalOpen(false);
+    setIsPressingPickerOpen(false);
+    setStudioView("settings");
+  }, []);
+
+  const handleChangeAmbientConfig = useCallback((next: AmbientMixerConfig) => {
+    setAmbientMixerConfig(next);
+    saveAmbientMixerConfig(next);
+  }, []);
+
+  const handleUnlockAmbientAudio = useCallback(() => {
+    ambientAudioEngine.unlockFromGesture();
   }, []);
 
   const handleOpenChooseTracks = useCallback(() => {
@@ -7213,7 +7746,8 @@ export default function PopStudio() {
     roomWsRef.current = null;
     setLiveRoomSession(null);
     setLiveListenerCount(0);
-    setNotice("Live Booth ended.");
+    setCoopParticipants([]);
+    setNotice("Co-Op Study Table ended.");
   }, []);
 
   const handleLeaveSyncedRoom = useCallback(() => {
@@ -7227,6 +7761,8 @@ export default function PopStudio() {
     setTunedRoomId(null);
     setTunedRoomMeta(null);
     setLiveListenerCount(0);
+    setCoopParticipants([]);
+    setCoopTimer(null);
     setListenerAudioUnlocked(false);
     listenerAudioUnlockedRef.current = false;
     lastSyncedRoomStateRef.current = null;
@@ -7237,7 +7773,7 @@ export default function PopStudio() {
         window.location.pathname + window.location.hash,
       );
     }
-    setNotice("Left live booth — playback stopped.");
+    setNotice("Left Co-Op Study Table — playback stopped.");
   }, [stopAllBoothPlayback]);
 
   const handleRefreshPublicRooms = useCallback(async () => {
@@ -7257,6 +7793,14 @@ export default function PopStudio() {
 
   const handleJoinPublicBooth = useCallback(
     async (roomId: string) => {
+      const cleanCode = roomId.trim().toUpperCase();
+      if (!cleanCode) return;
+      const previewState = await fetchLiveRoomSmart(cleanCode);
+      if (!previewState) {
+        setNotice(`Co-Op table "${cleanCode}" was not found.`);
+        return;
+      }
+
       setIsPublicBoothOpen(false);
       if (liveRoomSessionRef.current) {
         handleStopLiveRoom();
@@ -7271,43 +7815,40 @@ export default function PopStudio() {
       lastSyncedRoomStateRef.current = null;
       setStudioView("booth");
 
-      const previewState = await fetchLiveRoomSmart(roomId);
-      if (previewState && previewState.tracks.length > 0) {
+      if (previewState.tracks.length > 0) {
         originalTracksRef.current = previewState.tracks;
         setTracks(previewState.tracks);
         tracksRef.current = previewState.tracks;
-        setShowName(previewState.showName);
-        setBanterMode(previewState.banterMode);
-        setHosts(previewState.hosts);
-        hostsRef.current = previewState.hosts;
-        setStudioSettings(previewState.settings);
-        studioSettingsRef.current = previewState.settings;
-        if (previewState.selectedPressings) {
-          setSelectedPressings(previewState.selectedPressings);
-        }
-        const safeIdx = Math.min(
-          previewState.currentIndex,
-          Math.max(0, previewState.tracks.length - 1),
-        );
-        setCurrentIndex(safeIdx);
-        indexRef.current = safeIdx;
-        setTurns(previewState.turns ?? []);
-        setLiveListenerCount(Math.max(1, previewState.listenerCount ?? 1));
-        setTunedRoomMeta({
-          showName: previewState.showName,
-          isPublic: previewState.isPublic,
-          isServerManaged: previewState.isServerManaged,
-          vibeTag: previewState.vibeTag,
-        });
       }
-
-      setTunedRoomId(roomId);
-      tunedRoomIdRef.current = roomId;
-      setNotice(
-        previewState
-          ? `Tuned into ${previewState.showName} — joining live study rotation.`
-          : "Tuning into Public Listening Booth…",
+      setShowName(previewState.showName);
+      setBanterMode(previewState.banterMode);
+      setHosts(previewState.hosts);
+      hostsRef.current = previewState.hosts;
+      setStudioSettings(previewState.settings);
+      studioSettingsRef.current = previewState.settings;
+      if (previewState.selectedPressings) {
+        setSelectedPressings(previewState.selectedPressings);
+      }
+      const safeIdx = Math.min(
+        previewState.currentIndex,
+        Math.max(0, previewState.tracks.length - 1),
       );
+      setCurrentIndex(safeIdx);
+      indexRef.current = safeIdx;
+      setTurns(previewState.turns ?? []);
+      setLiveListenerCount(Math.max(1, previewState.listenerCount ?? 1));
+      setCoopParticipants(previewState.participants ?? []);
+      setCoopTimer(previewState.coopTimer ?? null);
+      setTunedRoomMeta({
+        showName: previewState.showName,
+        isPublic: previewState.isPublic,
+        isServerManaged: previewState.isServerManaged,
+        vibeTag: previewState.vibeTag,
+      });
+
+      setTunedRoomId(previewState.roomId);
+      tunedRoomIdRef.current = previewState.roomId;
+      setNotice(`Joined Co-Op Study Table ${previewState.roomId}.`);
     },
     [cancelBrowserSpeech, cancelCommentaryPause, handleStopLiveRoom],
   );
@@ -7875,6 +8416,12 @@ export default function PopStudio() {
 
       if (!authUserRef.current && !guestModeRef.current) return;
 
+      if (event.code === "Escape" && isBoothExtrasOpen && !isFullscreenShowcase) {
+        event.preventDefault();
+        setIsBoothExtrasOpen(false);
+        return;
+      }
+
       if (event.code === "Escape" && isFullscreenShowcase) {
         event.preventDefault();
         void exitFullscreenShowcase();
@@ -7913,6 +8460,7 @@ export default function PopStudio() {
     exitFullscreenShowcase,
     handleLaunchRadioFromCrate,
     handleTogglePlayPause,
+    isBoothExtrasOpen,
     isCustomizerOpen,
     isFullscreenShowcase,
     isHostModalOpen,
@@ -8591,9 +9139,90 @@ export default function PopStudio() {
     stopAllBoothPlayback,
   ]);
 
+  // Pause ambient study soundscape inside the Study Booth; auto-resume on all non-booth views
+  useEffect(() => {
+    return ambientAudioEngine.subscribeStatus(() => {
+      setIsWaitingForAmbientGesture(ambientAudioEngine.isWaitingForGesture());
+    });
+  }, []);
+
+  // Headphone-Disconnect Safety Pause: watch audiooutput device list when enabled
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.enumerateDevices ||
+      !studioSettings.headphoneSafetyEnabled
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let prevSig: string | null = null;
+    let prevCount = 0;
+
+    const inspectOutputs = async (isChangeEvent: boolean) => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        if (cancelled) return;
+        const outputs = devices.filter((d) => d.kind === "audiooutput");
+        const sig = outputs
+          .map((d) => `${d.deviceId}:${d.label}`)
+          .sort()
+          .join("|");
+        const count = outputs.length;
+
+        if (isChangeEvent && prevSig !== null && sig !== prevSig) {
+          const hadAudioActive =
+            isPlayingRef.current ||
+            (studioViewRef.current !== "booth" &&
+              hasAudibleAmbientChannel(ambientMixerConfig));
+          if (count < prevCount || hadAudioActive) {
+            triggerSafetyPause("headphones-disconnected");
+          }
+        }
+        prevSig = sig;
+        prevCount = count;
+      } catch {
+        // Browser blocked device enumeration
+      }
+    };
+
+    void inspectOutputs(false);
+    const onDeviceChange = () => {
+      void inspectOutputs(true);
+    };
+    navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);
+    };
+  }, [ambientMixerConfig, studioSettings.headphoneSafetyEnabled, triggerSafetyPause]);
+
+  useEffect(() => {
+    const isOutsideBooth = studioView !== "booth" && !safetyPausePrompt;
+    ambientAudioEngine.sync(ambientMixerConfig, isOutsideBooth);
+    setIsWaitingForAmbientGesture(ambientAudioEngine.isWaitingForGesture());
+  }, [ambientMixerConfig, safetyPausePrompt, studioView]);
+
+  useEffect(() => {
+    const isOutsideBooth = studioView !== "booth" && !safetyPausePrompt;
+    if (!isOutsideBooth || !hasAudibleAmbientChannel(ambientMixerConfig)) {
+      return;
+    }
+    const handleUnlock = () => {
+      ambientAudioEngine.unlockFromGesture();
+    };
+    window.addEventListener("pointerdown", handleUnlock, { passive: true });
+    window.addEventListener("keydown", handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleUnlock);
+      window.removeEventListener("keydown", handleUnlock);
+    };
+  }, [ambientMixerConfig, safetyPausePrompt, studioView]);
+
   useEffect(() => {
     return () => {
       closeDetachedPlayer(false);
+      ambientAudioEngine.dispose();
     };
   }, [closeDetachedPlayer]);
 
@@ -8649,61 +9278,38 @@ export default function PopStudio() {
       ) : !authUser && !guestMode ? (
         <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
           <motion.section
-            aria-label="Sign in to AIRROOM Students"
+            aria-label="Sign in to AIRROOM"
             initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-lg liquid-glass-surface rounded-[32px] p-6 sm:p-9 shadow-2xl space-y-6"
+            className="w-full max-w-md liquid-glass-surface rounded-[28px] p-6 sm:p-8 shadow-xl space-y-6"
           >
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0">
-                <Disc3 className="w-6 h-6" aria-hidden="true" />
+              <div className="w-11 h-11 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0">
+                <Disc3 className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-[var(--ps-muted)]">
-                  AIRROOM for students · Calm Study Workspace
+                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--ps-muted)]">
+                  AIRROOM
                 </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
-                  Your quiet study desk, powered by music.
+                <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
+                  Your quiet study desk.
                 </h1>
               </div>
             </div>
 
-            <div className="rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] divide-y divide-[var(--ps-border)]">
-              <div className="p-3.5 flex items-start gap-3">
-                <ListMusic className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Free starter study playlist
-                  </p>
-                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Pick up to 50 songs when you join—from focus lo-fi and jazz to your own MP3 or Spotify links.
-                  </p>
-                </div>
+            <div className="rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] text-xs font-medium text-[var(--ps-ink)]">
+              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+                <ListMusic className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <span>50-track starter study playlist</span>
               </div>
-
-              <div className="p-3.5 flex items-start gap-3">
-                <Coins className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Earn 2 study coins every minute
-                  </p>
-                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Run a Pomodoro focus block in the Study Booth to unlock new vinyl decks, themes, and full albums.
-                  </p>
-                </div>
+              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+                <Coins className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>2 study coins per focus minute</span>
               </div>
-
-              <div className="p-3.5 flex items-start gap-3">
-                <Library className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="text-xs font-semibold text-[var(--ps-ink)]">
-                    Save your personal Record Shelf
-                  </p>
-                  <p className="text-xs text-[var(--ps-muted)] mt-0.5">
-                    Keep your study streaks, coins, and collected albums synced across laptops and phones.
-                  </p>
-                </div>
+              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+                <Library className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <span>Personal Record Shelf &amp; Store</span>
               </div>
             </div>
 
@@ -8716,29 +9322,26 @@ export default function PopStudio() {
               </p>
             )}
 
-            <div className="space-y-2.5 pt-1">
+            <div className="space-y-2.5">
               <button
                 type="button"
                 disabled={isSigningIn}
                 onClick={() => void handleStudentSignIn()}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
               >
                 <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
-                  {isSigningIn ? "Signing in with Google…" : "Sign in with Google"}
+                  {isSigningIn ? "Signing in…" : "Sign in with Google"}
                 </span>
               </button>
               <button
                 type="button"
                 disabled={isSigningIn}
                 onClick={handleContinueAsGuest}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full liquid-glass-control text-[var(--ps-ink)] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full liquid-glass-control text-[var(--ps-ink)] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
               >
-                <span>Continue in Local Guest Mode</span>
+                <span>Guest Mode</span>
               </button>
-              <p className="text-center text-[11px] text-[var(--ps-muted)]">
-                Google Sign-In syncs your study streak, coins, and shelf to the cloud. Guest Mode stores everything locally on this device.
-              </p>
             </div>
           </motion.section>
         </main>
@@ -8850,14 +9453,14 @@ export default function PopStudio() {
         />
       )}
 
-      {/* Clean 3-Zone Student Toolbar Header */}
+      {/* Clean 3-Zone Warm Campus Desk Header */}
       <header
         className={`sticky top-0 z-20 border-b liquid-glass-bar ${
           studioView === "booth" && isFullscreenShowcase ? "hidden" : ""
         }`}
       >
-        <div className="max-w-[1160px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
-          {/* Left: Station Mark & Focus Status */}
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+          {/* Left: Station Brand + Active Focus Timer Only */}
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
@@ -8883,60 +9486,45 @@ export default function PopStudio() {
                 setNotice(null);
                 setStudioView("input");
               }}
-              aria-label="AIRROOM for students"
+              aria-label="AIRROOM home"
               className="flex items-center gap-2 min-w-0 rounded-full disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
             >
               <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--ps-ink)] whitespace-nowrap max-w-[135px] sm:max-w-[190px] truncate">
                 {studioSettings.stationName.trim() || "AIRROOM"}
               </span>
-              <span className="hidden lg:inline text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
-                Students
-              </span>
             </button>
-            <div
-              role="status"
-              aria-live="polite"
-              className="hidden sm:inline-flex items-center gap-1.5 pl-2.5 border-l border-[var(--ps-border)] text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap shrink-0"
-            >
-              {isFocusLocked ? (
-                <>
-                  <Lock className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
-                  <span className="font-mono tabular-nums font-semibold text-[var(--ps-ink)]">
-                    {studyTimerPhase === "paused" ? "Paused" : "Focus"} ·{" "}
-                    {studyRemainingSec >= 3600
-                      ? `${Math.floor(studyRemainingSec / 3600)}:${String(
-                          Math.floor((studyRemainingSec % 3600) / 60),
-                        ).padStart(2, "0")}:${String(
-                          studyRemainingSec % 60,
-                        ).padStart(2, "0")}`
-                      : formatTime(studyRemainingSec)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  {isOnAir && (
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-full bg-[#FA2D48]"
-                    />
-                  )}
-                  <span className={isOnAir ? "text-[var(--ps-ink)] font-semibold" : ""}>
-                    {isOnAir ? "On Air" : "Standby"}
-                  </span>
-                </>
-              )}
-            </div>
+
+            {isFocusLocked && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="hidden sm:inline-flex items-center gap-1.5 pl-2.5 border-l border-[var(--ps-border)] text-[11px] font-medium whitespace-nowrap shrink-0"
+              >
+                <Lock className="w-3 h-3 text-amber-600 shrink-0" aria-hidden="true" />
+                <span className="font-mono tabular-nums font-semibold text-[var(--ps-ink)]">
+                  {studyRemainingSec >= 3600
+                    ? `${Math.floor(studyRemainingSec / 3600)}:${String(
+                        Math.floor((studyRemainingSec % 3600) / 60),
+                      ).padStart(2, "0")}:${String(
+                        studyRemainingSec % 60,
+                      ).padStart(2, "0")}`
+                    : formatTime(studyRemainingSec)}
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Center: Signature Obsidian Capsule View Switcher */}
+          {/* Center: Icon-Compact Hover-Expand Capsule */}
           <nav
-            aria-label="Student workspace views"
+            aria-label="Workspace navigation"
             className="hidden md:flex items-center gap-0.5 p-1 rounded-full obsidian-dock shrink-0"
           >
             {!hasPickedStarterPlaylist && (
               <button
                 type="button"
                 disabled={isFocusLocked}
+                aria-label="Pick Music"
+                title="Pick Music"
                 onClick={() => {
                   if (isFocusLocked) return;
                   if (studioView === "booth") {
@@ -8948,17 +9536,23 @@ export default function PopStudio() {
                 }}
                 className={
                   studioView === "input"
-                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                    : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 }
               >
-                Pick Music
+                <ListMusic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="nav-expand-label">
+                  <span>Pick</span>
+                </span>
               </button>
             )}
+
             {tracks.length > 0 && !hasPickedStarterPlaylist && (
               <button
                 type="button"
                 disabled={isFocusLocked}
+                aria-label="Arrange Crate"
+                title="Arrange"
                 onClick={() => {
                   if (isFocusLocked) return;
                   if (studioView === "booth") {
@@ -8971,15 +9565,21 @@ export default function PopStudio() {
                 }}
                 className={
                   studioView === "arrange"
-                    ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                    : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                    : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 }
               >
-                Arrange
+                <GripVertical className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="nav-expand-label">
+                  <span>Arrange</span>
+                </span>
               </button>
             )}
+
             <button
               type="button"
+              aria-label="Study Booth"
+              title="Study Booth"
               onClick={() => {
                 if (isFocusLocked) {
                   setStudioView("booth");
@@ -8995,58 +9595,115 @@ export default function PopStudio() {
               }}
               className={
                 studioView === "booth" || studioView === "choose"
-                  ? "px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
               }
             >
-              Study Booth
+              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>Booth</span>
+              </span>
             </button>
+
             <button
               type="button"
+              aria-label="Co-Op Study Tables"
+              title="Co-Op Tables"
               onClick={handleOpenPublicBooth}
-              title="Public Booth (Coming Soon)"
               className={
                 isPublicBoothOpen
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
               }
             >
-              <Lock className="w-3 h-3 opacity-85 shrink-0" aria-hidden="true" />
-              <span>Public Booth</span>
+              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>Co-Op</span>
+              </span>
             </button>
+
             <button
               type="button"
               disabled={isFocusLocked}
+              aria-label={`Record Shelf (${collectedAlbums.length})`}
+              title={`Shelf (${collectedAlbums.length})`}
               onClick={handleOpenShelf}
               className={
                 studioView === "shelf"
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               }
             >
-              <Library className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>
-                {collectedAlbums.length > 0
-                  ? `Shelf (${collectedAlbums.length})`
-                  : "Record Shelf"}
+              <Library className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>
+                  {collectedAlbums.length > 0
+                    ? `Shelf (${collectedAlbums.length})`
+                    : "Shelf"}
+                </span>
               </span>
             </button>
+
             <button
               type="button"
               disabled={isFocusLocked}
+              aria-label="Record Store"
+              title="Record Store"
               onClick={handleOpenShop}
               className={
                 studioView === "shop"
-                  ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                  : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               }
             >
-              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Record Store</span>
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>Store</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isFocusLocked}
+              aria-label="Weekly Wrapped"
+              title="Weekly Wrapped"
+              onClick={() => {
+                vinylSfx.playSoftSwitch();
+                setWrappedSampleMode(false);
+                setIsWrappedOpen(true);
+              }}
+              className={
+                isWrappedOpen
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+              }
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>Wrapped</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isFocusLocked}
+              aria-label="Settings"
+              title="Settings"
+              onClick={handleOpenSettings}
+              className={
+                studioView === "settings"
+                  ? "nav-expand-btn inline-flex items-center px-3 py-1.5 rounded-full bg-white text-[#1E221F] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
+                  : "nav-expand-btn inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+              }
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="nav-expand-label">
+                <span>Settings</span>
+              </span>
             </button>
           </nav>
 
-          {/* Right: Coins, Account Sync, Stations & Customize */}
+          {/* Right: Coins, Account, & Compact Mobile Nav */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <motion.button
               type="button"
@@ -9058,13 +9715,9 @@ export default function PopStudio() {
                   : { scale: 1 }
               }
               transition={{ duration: 0.45, ease: "easeOut" }}
-              aria-label={`Coin balance: ${studentProfile.coins} coins. Open Record Store`}
-              title={
-                isFocusLocked
-                  ? "Record Store unlocks after your study session completes"
-                  : "Open Record Store"
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 liquid-glass-control rounded-full disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] transition-shadow ${
+              aria-label={`Coins: ${studentProfile.coins}`}
+              title="Record Store"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 liquid-glass-control rounded-full disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] transition-shadow ${
                 coinBoostPulse ? "ring-2 ring-amber-400/70 shadow-md" : ""
               }`}
             >
@@ -9081,13 +9734,15 @@ export default function PopStudio() {
                 type="button"
                 disabled={isFocusLocked}
                 onClick={() => void handleStudentSignOut()}
-                title={`Signed in as ${authUser.displayName || authUser.email || "Student"} — Click to sign out`}
-                aria-label="Sign out of cloud student account"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                title={`Signed in as ${authUser.displayName || authUser.email || "Student"}`}
+                aria-label="Sign out"
+                className="nav-expand-btn inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
               >
                 <LogOut className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline max-w-[90px] truncate">
-                  {authUser.displayName?.split(" ")[0] || "Synced"}
+                <span className="nav-expand-label">
+                  <span className="max-w-[90px] truncate">
+                    {authUser.displayName?.split(" ")[0] || "Account"}
+                  </span>
                 </span>
               </button>
             ) : (
@@ -9096,13 +9751,13 @@ export default function PopStudio() {
                   type="button"
                   disabled={isFocusLocked || isSigningIn}
                   onClick={() => void handleStudentSignIn()}
-                  title="Sign in with Google to save coins & collection in the cloud"
+                  title="Sign in with Google"
                   aria-label="Sign in with Google"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                  className="nav-expand-btn inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                 >
                   <LogIn className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                  <span className="hidden sm:inline">
-                    {isSigningIn ? "Signing in…" : "Sign In"}
+                  <span className="nav-expand-label">
+                    <span>{isSigningIn ? "Signing in…" : "Sign In"}</span>
                   </span>
                 </button>
               )
@@ -9110,57 +9765,96 @@ export default function PopStudio() {
 
             <button
               type="button"
-              disabled={isFocusLocked}
               onClick={() => {
-                if (isFocusLocked) return;
-                vinylSfx.playSoftSwitch();
-                setIsStationsModalOpen(true);
+                if (isFocusLocked) {
+                  setStudioView("booth");
+                  return;
+                }
+                if (studioView === "choose" && tracks.length > 0) {
+                  void handleLaunchRadioFromCrate();
+                  return;
+                }
+                handleOpenChooseTracks();
               }}
-              aria-label={`Free playlist slot (${savedStations.length} saved)`}
-              title={
-                isFocusLocked
-                  ? "Playlist slot locked during study timer"
-                  : "Free Custom Playlist (1 slot · max 50 tracks)"
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              aria-label="Study Booth"
+              title="Booth"
+              className={`md:hidden inline-flex items-center justify-center p-2 liquid-glass-control rounded-full shrink-0 ${
+                studioView === "booth" || studioView === "choose"
+                  ? "ring-2 ring-[var(--ps-accent)] text-[var(--ps-ink)]"
+                  : "text-[var(--ps-muted)]"
+              }`}
             >
-              <Bookmark className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-              <span className="hidden lg:inline">
-                {savedStations.length > 0
-                  ? `Playlist (${Math.min(1, savedStations.length)}/1)`
-                  : "Free Playlist"}
-              </span>
+              <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={isFocusLocked}
+              onClick={handleOpenShelf}
+              aria-label="Record Shelf"
+              title="Shelf"
+              className={`md:hidden inline-flex items-center justify-center p-2 liquid-glass-control rounded-full disabled:opacity-45 shrink-0 ${
+                studioView === "shelf"
+                  ? "ring-2 ring-[var(--ps-accent)] text-[var(--ps-ink)]"
+                  : "text-[var(--ps-muted)]"
+              }`}
+            >
+              <Library className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={isFocusLocked}
+              onClick={handleOpenShop}
+              aria-label="Record Store"
+              title="Store"
+              className={`md:hidden inline-flex items-center justify-center p-2 liquid-glass-control rounded-full disabled:opacity-45 shrink-0 ${
+                studioView === "shop"
+                  ? "ring-2 ring-[var(--ps-accent)] text-[var(--ps-ink)]"
+                  : "text-[var(--ps-muted)]"
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               onClick={handleOpenPublicBooth}
-              aria-label="Open Public Study Booths (Coming Soon)"
-              title="Public Booth (Coming Soon)"
-              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              aria-label="Co-Op Study Tables"
+              title="Co-Op"
+              className="md:hidden inline-flex items-center justify-center p-2 text-[var(--ps-muted)] liquid-glass-control rounded-full shrink-0"
             >
-              <Globe2 className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-              <Lock className="w-2.5 h-2.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               disabled={isFocusLocked}
               onClick={() => {
-                if (isFocusLocked) return;
                 vinylSfx.playSoftSwitch();
-                setIsCustomizerOpen(true);
+                setWrappedSampleMode(false);
+                setIsWrappedOpen(true);
               }}
-              aria-label="Customize deck, theme, and studio options"
-              title={
-                isFocusLocked
-                  ? "Studio customizer locked during study timer"
-                  : "Customize Studio"
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              aria-label="Weekly Wrapped"
+              title="Wrapped"
+              className="md:hidden inline-flex items-center justify-center p-2 text-[var(--ps-muted)] liquid-glass-control rounded-full disabled:opacity-45 shrink-0"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Customize</span>
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={isFocusLocked}
+              onClick={handleOpenSettings}
+              aria-label="Settings"
+              title="Settings"
+              className={`md:hidden inline-flex items-center justify-center p-2 liquid-glass-control rounded-full disabled:opacity-45 shrink-0 ${
+                studioView === "settings"
+                  ? "ring-2 ring-[var(--ps-accent)] text-[var(--ps-ink)]"
+                  : "text-[var(--ps-muted)]"
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -9170,88 +9864,149 @@ export default function PopStudio() {
       <main
         className={`${
           studioView === "booth" && isFullscreenShowcase ? "hidden " : ""
-        }${
-          studioView === "input" ||
-          studioView === "choose" ||
-          studioView === "shop" ||
-          studioView === "shelf"
-            ? "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-10"
-            : "relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 pb-24"
-        }`}
+        }relative z-10 flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-9`}
       >
-        {studioView === "booth" && tunedRoomId !== null && (
-          <div className="mb-4 px-4 py-2.5 rounded-2xl liquid-glass-surface flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
+        {safetyPausePrompt && (
+          <div
+            role="status"
+            className="mb-4 px-4 py-3 rounded-2xl border border-amber-500/35 bg-amber-500/12 flex flex-wrap items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Headphones
+                className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0"
                 aria-hidden="true"
-                className="w-2 h-2 rounded-full bg-emerald-600 shrink-0"
               />
-              <span className="font-semibold text-[var(--ps-ink)] truncate">
-                Private Study Room
-                {tunedRoomMeta?.vibeTag ? ` · ${tunedRoomMeta.vibeTag}` : ""}
-              </span>
-              <span className="text-[var(--ps-muted)] font-mono tabular-nums whitespace-nowrap">
-                · {liveListenerCount}{" "}
-                {liveListenerCount === 1 ? "student" : "students"} synced
+              <span className="font-semibold text-[var(--ps-ink)]">
+                {safetyPausePrompt.reason === "test"
+                  ? "Safety pause active — booth audio paused"
+                  : "Audio output changed — booth paused safely"}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {!listenerAudioUnlocked && (
-                <button
-                  type="button"
-                  onClick={() => void handleTogglePlayPause()}
-                  className="px-3 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold whitespace-nowrap shrink-0"
-                >
-                  Enable Audio
-                </button>
-              )}
               <button
                 type="button"
-                onClick={handleLeaveSyncedRoom}
-                className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                onClick={handleResumeAfterSafetyPause}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold whitespace-nowrap"
               >
-                Leave Booth
+                Resume Audio
+              </button>
+              <button
+                type="button"
+                onClick={() => setSafetyPausePrompt(null)}
+                aria-label="Dismiss audio pause prompt"
+                className="p-1.5 rounded-full liquid-glass-control text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
         )}
 
-        {studioView === "booth" && tunedRoomId === null && liveRoomSession !== null && (
-          <div className="mb-4 px-4 py-2.5 rounded-2xl liquid-glass-surface flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                aria-hidden="true"
-                className="w-2 h-2 rounded-full bg-[#E11D48] shrink-0"
-              />
-              <span className="font-semibold text-[var(--ps-ink)] truncate">
-                Private Study Room Active
-              </span>
-              <span className="text-[var(--ps-muted)] font-mono tabular-nums whitespace-nowrap">
-                · {liveListenerCount}{" "}
-                {liveListenerCount === 1 ? "student" : "students"} synced
-              </span>
+        {studioView === "booth" &&
+          (tunedRoomId !== null || liveRoomSession !== null) && (
+            <div className="mb-4 px-4 py-3 rounded-2xl liquid-glass-surface space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      tunedRoomId !== null ? "bg-emerald-600" : "bg-[var(--ps-accent)]"
+                    }`}
+                  />
+                  <span className="font-semibold text-[var(--ps-ink)] truncate">
+                    Co-Op Table ·{" "}
+                    <span className="font-mono">
+                      {liveRoomSession?.roomId ?? tunedRoomId}
+                    </span>
+                  </span>
+                  <span className="text-[var(--ps-muted)] font-mono tabular-nums whitespace-nowrap">
+                    ·{" "}
+                    {Math.max(
+                      1,
+                      coopParticipants.length || liveListenerCount || 1,
+                    )}{" "}
+                    at table
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {tunedRoomId !== null ? (
+                    <>
+                      {!listenerAudioUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTogglePlayPause()}
+                          className="px-3 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold whitespace-nowrap shrink-0"
+                        >
+                          Enable Audio
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleLeaveSyncedRoom}
+                        className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                      >
+                        Leave Table
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          vinylSfx.playSoftSwitch();
+                          setIsShareRoomModalOpen(true);
+                        }}
+                        className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                      >
+                        Invite Code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleStopLiveRoom}
+                        className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0"
+                      >
+                        Close Table
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {coopParticipants.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--ps-border)]">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-[var(--ps-muted)] mr-1">
+                    Focusing now
+                  </span>
+                  {coopParticipants.map((p) => (
+                    <span
+                      key={p.participantId}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg liquid-glass-subtle text-[11px]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          p.status === "focusing"
+                            ? "bg-emerald-600"
+                            : p.status === "paused"
+                              ? "bg-amber-500"
+                              : "bg-[var(--ps-muted)]/60"
+                        }`}
+                      />
+                      <span className="font-medium text-[var(--ps-ink)]">
+                        {p.label}
+                      </span>
+                      {p.courseTag && (
+                        <span className="text-[10px] font-mono text-[var(--ps-muted)]">
+                          · {p.courseTag}
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  vinylSfx.playSoftSwitch();
-                  setIsShareRoomModalOpen(true);
-                }}
-                className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-              >
-                Share Link
-              </button>
-              <button
-                type="button"
-                onClick={handleStopLiveRoom}
-                className="px-3 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0"
-              >
-                End Room
-              </button>
-            </div>
-          </div>
-        )}
+          )}
 
         {studioView !== "shop" && shopError && (
           <div
@@ -9284,6 +10039,10 @@ export default function PopStudio() {
               onSelectAlbumPressing={handleSelectAlbumPressing}
               onEnrichPartialAlbumMeta={handleEnrichPartialAlbumMeta}
               onOpenStore={handleOpenShop}
+              onOpenWrapped={() => {
+                setWrappedSampleMode(false);
+                setIsWrappedOpen(true);
+              }}
             />
           ) : studioView === "shop" ? (
             <RecordStoreView
@@ -9313,6 +10072,10 @@ export default function PopStudio() {
               onEquipCosmetic={handleEquipShopItem}
               onClaimMilestone={handleClaimStreakMilestone}
               onRedeemPromoCode={handleRedeemStoreCode}
+              onPreviewSampleWrapped={() => {
+                setWrappedSampleMode(true);
+                setIsWrappedOpen(true);
+              }}
               onOpenShelf={handleOpenShelf}
               onOpenBooth={() => {
                 vinylSfx.playSoftSwitch();
@@ -9323,6 +10086,37 @@ export default function PopStudio() {
                 }
               }}
               onSignIn={() => void handleStudentSignIn()}
+            />
+          ) : studioView === "settings" ? (
+            <SettingsView
+              ambientConfig={ambientMixerConfig}
+              isWaitingForAudioGesture={isWaitingForAmbientGesture}
+              onChangeAmbientConfig={handleChangeAmbientConfig}
+              onUnlockAudioGesture={handleUnlockAmbientAudio}
+              authUser={authUser}
+              authReady={authReady}
+              isSigningIn={isSigningIn}
+              studentProfile={studentProfile}
+              studioSettings={studioSettings}
+              unlockedItems={unlockedItems}
+              savedStationsCount={savedStations.length}
+              isFocusLocked={isFocusLocked}
+              prefersReducedMotion={prefersReducedMotion}
+              onSignIn={() => void handleStudentSignIn()}
+              onSignOut={() => void handleStudentSignOut()}
+              onApplyStudioSettings={handleApplyStudioSettings}
+              onTestSafetyPause={() => triggerSafetyPause("test")}
+              onOpenCustomizer={() => setIsCustomizerOpen(true)}
+              onOpenHosts={() => setIsHostModalOpen(true)}
+              onOpenStations={() => setIsStationsModalOpen(true)}
+              onOpenShop={handleOpenShop}
+              onOpenBooth={() => {
+                if (tracks.length > 0) {
+                  void handleLaunchRadioFromCrate();
+                } else {
+                  handleOpenChooseTracks();
+                }
+              }}
             />
           ) : studioView === "choose" ? (
             <ChooseTracksView
@@ -9374,35 +10168,14 @@ export default function PopStudio() {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                   <p className="text-xs font-medium text-[var(--ps-muted)]">
-                    First-Time Study Setup ·{" "}
-                    <span className="font-mono tabular-nums">
-                      1 free playlist (up to 50 tracks)
-                    </span>
+                    Starter Playlist · <span className="font-mono tabular-nums">50 tracks max</span>
                   </p>
-                  <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ps-ink)] leading-[1.1] [text-wrap:balance]">
-                    Build your starter study playlist.
+                  <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
+                    Starter Playlist
                   </h1>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={handleOpenShelf}
-                    className="md:hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                  >
-                    <Library className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
-                    <span>Shelf ({collectedAlbums.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleOpenShop}
-                    className="md:hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                  >
-                    <ShoppingBag className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
-                    <span>Record Store</span>
-                  </button>
-
                   {tracks.length > 0 && (
                     <button
                       type="button"
@@ -9413,20 +10186,10 @@ export default function PopStudio() {
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                     >
                       <ListMusic className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
-                      <span>Return to Crate ({tracks.length})</span>
+                      <span>Crate ({tracks.length})</span>
                     </button>
                   )}
                 </div>
-              </div>
-
-              <div className="rounded-2xl liquid-glass-surface px-4 py-3 border border-[var(--ps-border)] flex items-start gap-3">
-                <Sparkles className="w-4 h-4 mt-0.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <p className="text-xs text-[var(--ps-muted)] leading-relaxed">
-                  <span className="font-semibold text-[var(--ps-ink)]">
-                    One-time onboarding window:
-                  </span>{" "}
-                  Choose your 1 free starter playlist now. Once you launch into the Study Booth, Pick Music closes permanently and you can grow your library with coins in the Record Store.
-                </p>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -9643,15 +10406,12 @@ export default function PopStudio() {
                             rows={8}
                             value={songText}
                             onChange={(e) => setSongText(e.target.value)}
-                            placeholder="Daft Punk - Get Lucky&#10;Get Lucky by Daft Punk&#10;Fleetwood Mac Dreams&#10;https://open.spotify.com/playlist/..."
+                            placeholder="Artist - Song or Spotify / Apple Music URL (one per line)"
                             className="w-full rounded-2xl liquid-glass-subtle px-4 py-3 text-sm leading-relaxed text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] studio-scroll resize-y"
                           />
-                          <p className="mt-2 text-xs text-[var(--ps-muted)]">
-                            Write any line with both song name and artist in any order, or paste public Spotify / Apple Music links.
-                          </p>
                           {lineCount > 50 && (
-                            <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
-                              Only the first 50 lines will be queued for this broadcast.
+                            <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-400">
+                              First 50 lines queued
                             </p>
                           )}
                         </div>
@@ -9999,13 +10759,10 @@ export default function PopStudio() {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
                 <div>
                   <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ps-ink)] [text-wrap:balance]">
-                    Arrange your crate
+                    Arrange Crate
                   </h1>
-                  <p className="mt-1 text-xs sm:text-sm text-[var(--ps-muted)]">
-                    Drag to reorder before going on air
-                    <span className="mx-1.5" aria-hidden="true">
-                      ·
-                    </span>
+                  <p className="mt-1 text-xs text-[var(--ps-muted)]">
+                    Drag to reorder ·{" "}
                     <span className="font-mono tabular-nums">
                       {tracks.length} tracks
                     </span>
@@ -10013,11 +10770,46 @@ export default function PopStudio() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div
+                    role="radiogroup"
+                    aria-label="Host banter cadence"
+                    className="inline-flex items-center p-0.5 rounded-full obsidian-dock"
+                  >
+                    {(
+                      [
+                        { value: "every", label: "Every" },
+                        { value: "three", label: "Every 3" },
+                        { value: "chill", label: "Chill" },
+                      ] as const
+                    ).map((option) => {
+                      const selected = banterMode === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => {
+                            vinylSfx.playSoftSwitch();
+                            setBanterMode(option.value);
+                          }}
+                          className={
+                            selected
+                              ? "px-2.5 py-1 rounded-full bg-white text-[#1E221F] text-[11px] font-semibold shadow-sm whitespace-nowrap shrink-0"
+                              : "px-2.5 py-1 rounded-full text-white/80 hover:text-white text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <button
                     type="button"
                     disabled={tracks.length <= 1}
                     onClick={handleShuffleStagedTracks}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                   >
                     <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Shuffle</span>
@@ -10026,7 +10818,7 @@ export default function PopStudio() {
                   <button
                     type="button"
                     onClick={handleResetStagedOrder}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                   >
                     <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Reset</span>
@@ -10038,7 +10830,7 @@ export default function PopStudio() {
                       vinylSfx.playSoftSwitch();
                       setIsStationsModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                   >
                     <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Save</span>
@@ -10051,9 +10843,9 @@ export default function PopStudio() {
                       setNotice(null);
                       setStudioView("input");
                     }}
-                    className="md:hidden px-3.5 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                    className="md:hidden px-3 py-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                   >
-                    Edit songs
+                    Edit
                   </button>
 
                   <motion.button
@@ -10063,23 +10855,10 @@ export default function PopStudio() {
                     className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
                   >
                     <Radio className="w-4 h-4" aria-hidden="true" />
-                    <span>
-                      {hasPickedStarterPlaylist
-                        ? "Enter Study Booth"
-                        : "Lock Starter Playlist & Enter Booth"}
-                    </span>
+                    <span>Enter Booth</span>
                   </motion.button>
                 </div>
               </div>
-
-              {!hasPickedStarterPlaylist && (
-                <div className="mb-4 rounded-2xl liquid-glass-surface px-4 py-3 border border-[var(--ps-border)] text-xs text-[var(--ps-muted)]">
-                  <span className="font-semibold text-[var(--ps-ink)]">
-                    Final check before locking:
-                  </span>{" "}
-                  Launching into the Study Booth locks this as your 1 free starter playlist and closes Pick Music permanently.
-                </div>
-              )}
 
               {/* Compact Inline Catalog Search to Add Track Right to Crate */}
               <div className="mb-4">
@@ -10290,14 +11069,13 @@ export default function PopStudio() {
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+              className="max-w-[1040px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
             >
-              {/* Left Stage: Now Playing Hardware Deck */}
+              {/* Left Center Stage: Hardware Deck & Transport */}
               <section
                 aria-label="Now playing"
                 className="lg:col-span-7 liquid-glass-surface rounded-[28px] p-5 sm:p-8 flex flex-col items-center justify-evenly gap-3 text-center overflow-hidden"
               >
-                {/* Deck Switcher & Interactive Deck Visual */}
                 <div className="w-full flex flex-col items-center">
                   <PlayerDeckStage
                     deckMode={studioSettings.deckMode}
@@ -10355,7 +11133,7 @@ export default function PopStudio() {
                   />
                 </div>
 
-                {/* Track Info, Scrubber & Integrated Transport */}
+                {/* Track Info, Scrubber & Centered Transport */}
                 <div className="w-full max-w-[440px] mt-1">
                   <AnimatePresence mode="wait">
                     <motion.div
@@ -10381,57 +11159,21 @@ export default function PopStudio() {
                     </motion.div>
                   </AnimatePresence>
 
-                  {/* Quiet Inline Host Indicator */}
-                  <div
-                    className="mt-3 flex items-center justify-center gap-4 text-xs"
-                    aria-label="Studio hosts"
-                  >
+                  {/* Active Host Speaker Indicator (Shown only during live speech) */}
+                  {activeHostSlot !== null && (
                     <div
-                      className={
-                        activeHostSlot === "A"
-                          ? "inline-flex items-center gap-1.5 font-semibold text-[var(--ps-ink)]"
-                          : "inline-flex items-center gap-1.5 font-medium text-[var(--ps-muted)]"
-                      }
+                      className="mt-2.5 flex items-center justify-center gap-2 text-xs font-semibold text-[var(--ps-ink)]"
+                      aria-label="Speaking host"
                     >
-                      {activeHostSlot === "A" && (
-                        <span
-                          aria-hidden="true"
-                          className="w-1.5 h-1.5 rounded-full bg-amber-500"
-                        />
-                      )}
-                      <span>{hostA.name}</span>
-                      {activeHostSlot === "A" && (
-                        <VoiceBars
-                          colorClass="bg-amber-500"
-                          reducedMotion={prefersReducedMotion}
-                        />
-                      )}
-                    </div>
-
-                    {studioSettings.hostFormat === "duo" && (
-                      <div
-                        className={
-                          activeHostSlot === "B"
-                            ? "inline-flex items-center gap-1.5 font-semibold text-[var(--ps-ink)]"
-                            : "inline-flex items-center gap-1.5 font-medium text-[var(--ps-muted)]"
+                      <span>{activeHostName}</span>
+                      <VoiceBars
+                        colorClass={
+                          activeHostSlot === "A" ? "bg-amber-600" : "bg-[var(--ps-accent)]"
                         }
-                      >
-                        {activeHostSlot === "B" && (
-                          <span
-                            aria-hidden="true"
-                            className="w-1.5 h-1.5 rounded-full bg-teal-500"
-                          />
-                        )}
-                        <span>{hostB.name}</span>
-                        {activeHostSlot === "B" && (
-                          <VoiceBars
-                            colorClass="bg-teal-500"
-                            reducedMotion={prefersReducedMotion}
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
+                        reducedMotion={prefersReducedMotion}
+                      />
+                    </div>
+                  )}
 
                   {/* Scrubber */}
                   <div className="mt-4 w-full">
@@ -10440,9 +11182,9 @@ export default function PopStudio() {
                         <div
                           className={
                             activeHostSlot === "A"
-                              ? "h-full bg-amber-500 transition-[width] duration-150"
+                              ? "h-full bg-amber-600 transition-[width] duration-150"
                               : activeHostSlot === "B"
-                                ? "h-full bg-teal-500 transition-[width] duration-150"
+                                ? "h-full bg-teal-600 transition-[width] duration-150"
                                 : "h-full bg-[var(--ps-accent)] transition-[width] duration-150"
                           }
                           style={{ width: `${progressPercent}%` }}
@@ -10468,16 +11210,12 @@ export default function PopStudio() {
                     </div>
                   </div>
 
-                  {/* Centered Transport Controls Directly Under Scrubber */}
+                  {/* Centered Transport Controls + Extras Trigger */}
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <button
                       type="button"
                       aria-pressed={fadeEnabled}
-                      aria-label={
-                        fadeEnabled
-                          ? "Smooth fade enabled"
-                          : "Smooth fade disabled"
-                      }
+                      aria-label={fadeEnabled ? "Fade on" : "Fade off"}
                       onClick={() => {
                         vinylSfx.playSoftSwitch();
                         setFadeEnabled((prev) => !prev);
@@ -10517,37 +11255,50 @@ export default function PopStudio() {
                       </motion.button>
                     </div>
 
-                    <button
-                      type="button"
-                      aria-pressed={sfxEnabled}
-                      aria-label={
-                        sfxEnabled
-                          ? "Vinyl sound effects enabled"
-                          : "Vinyl sound effects muted"
-                      }
-                      onClick={() => {
-                        const next = !sfxEnabled;
-                        setSfxEnabled(next);
-                        vinylSfx.setEnabled(next);
-                        if (next) vinylSfx.playSoftSwitch();
-                      }}
-                      className={
-                        sfxEnabled
-                          ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                          : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      }
-                    >
-                      {sfxEnabled ? (
-                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      <span className="hidden sm:inline">SFX</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-pressed={isMuted}
+                        aria-label={isMuted ? "Unmute (M)" : "Mute (M)"}
+                        title={isMuted ? "Unmute (M)" : "Mute (M)"}
+                        onClick={toggleMute}
+                        className={
+                          isMuted
+                            ? "inline-flex items-center justify-center p-2 rounded-full bg-red-500/15 text-xs font-semibold text-red-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                            : "inline-flex items-center justify-center p-2 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        }
+                      >
+                        {isMuted ? (
+                          <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-expanded={isBoothExtrasOpen}
+                        aria-label="Booth Extras"
+                        onClick={() => {
+                          vinylSfx.playSoftSwitch();
+                          setIsBoothExtrasOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      >
+                        <PanelRightOpen className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+                        <span>Extras</span>
+                        {(sleepMinutes > 0 || autoDjEnabled) && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-[var(--ps-accent)]"
+                          />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Status Line & Completion Actions */}
-                  <div className="mt-3 min-h-[22px] flex flex-wrap items-center justify-center gap-2.5">
+                  {/* Minimal Status / Completion Replay */}
+                  <div className="mt-3 min-h-[20px] flex flex-wrap items-center justify-center gap-2.5">
                     <AnimatePresence mode="wait">
                       <motion.p
                         key={notice ?? statusLine}
@@ -10563,26 +11314,24 @@ export default function PopStudio() {
                         className="text-xs font-medium text-[var(--ps-muted)]"
                       >
                         {isFetchingAutoDj
-                          ? "Auto-DJ is picking the next wave of tracks…"
+                          ? "Loading next tracks…"
                           : notice ?? statusLine}
                       </motion.p>
                     </AnimatePresence>
                     {showCompleted && phase === "idle" && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleLaunchRadioFromCrate()}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors"
-                        >
-                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                          <span>Replay</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchRadioFromCrate()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        <span>Replay</span>
+                      </button>
                     )}
                   </div>
 
                   {/* Compact Audio Spectrum Meter */}
-                  <div className="mt-4">
+                  <div className="mt-3">
                     <RetroEqualizerCanvas
                       audioElement={audioRef.current}
                       phase={phase}
@@ -10603,10 +11352,10 @@ export default function PopStudio() {
                 </div>
               </section>
 
-              {/* Right Column: Study Timer + Host Transcript / Up Next */}
+              {/* Right Center Stage: Focused Study Timer */}
               <aside
-                aria-label="Study timer, liner notes, and upcoming queue"
-                className="lg:col-span-5 liquid-glass-surface rounded-[28px] flex flex-col overflow-hidden"
+                aria-label="Study timer"
+                className="lg:col-span-5 liquid-glass-surface rounded-[28px] flex flex-col justify-center overflow-hidden"
               >
                 <StudyTimerPanel
                   phase={studyTimerPhase}
@@ -10617,8 +11366,15 @@ export default function PopStudio() {
                   completedSessions={studentProfile.completedSessions}
                   streakState={studentProfile.streakState}
                   sessions={studySessions}
+                  courses={courses}
+                  selectedCourseId={selectedCourseId}
+                  coopPeerCount={coopPeerCount}
+                  isSyncedToHost={Boolean(tunedRoomId && coopTimer)}
                   isSignedIn={Boolean(authUser)}
                   onSelectMinutes={handleSelectStudyMinutes}
+                  onSelectCourse={setSelectedCourseId}
+                  onAddCourse={handleAddCourse}
+                  onDeleteCourse={handleDeleteCourse}
                   onStartTimer={handleStartStudyTimer}
                   onPauseTimer={handlePauseStudyTimer}
                   onResumeTimer={handleResumeStudyTimer}
@@ -10626,62 +11382,282 @@ export default function PopStudio() {
                   onResetCompleted={handleResetCompletedTimer}
                   onOpenShop={handleOpenShop}
                   onOpenStreaks={handleOpenStreaks}
+                  onOpenWrapped={() => {
+                    setWrappedSampleMode(false);
+                    setIsWrappedOpen(true);
+                  }}
                 />
+              </aside>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
 
-                <section
-                  aria-label="Study and host liner notes"
-                  className="p-5 sm:p-6 flex flex-col min-h-[180px]"
+      {/* Collapsible Slide-Over Booth Extras Drawer */}
+      <AnimatePresence>
+        {studioView === "booth" && isBoothExtrasOpen && !isFullscreenShowcase && (
+          <div className="fixed inset-0 z-40 flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setIsBoothExtrasOpen(false)}
+              className="absolute inset-0 bg-black/25 backdrop-blur-[2px]"
+              aria-hidden="true"
+            />
+            <motion.aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Booth Extras"
+              initial={prefersReducedMotion ? false : { x: "100%" }}
+              animate={{ x: 0 }}
+              exit={prefersReducedMotion ? undefined : { x: "100%" }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 w-full max-w-md h-full liquid-glass-surface border-l border-[var(--ps-border)] shadow-2xl flex flex-col"
+            >
+              <div className="px-5 py-4 border-b border-[var(--ps-border)] flex items-center justify-between gap-3">
+                <h2 className="font-display text-base font-semibold text-[var(--ps-ink)]">
+                  Booth Extras
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Close Booth Extras"
+                  onClick={() => setIsBoothExtrasOpen(false)}
+                  className="p-1.5 rounded-full liquid-glass-control text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
                 >
-                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--ps-border)]">
-                    <div className="min-w-0">
-                      <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
-                        Study &amp; Liner Notes
-                      </h2>
-                      <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                        {(liveRoomSession || tunedRoomId) && liveListenerCount > 0
-                          ? `${liveListenerCount} ${liveListenerCount === 1 ? "student" : "students"} synced · ${effectiveShowName}`
-                          : breakKind === "intro" && turns.length > 0
-                            ? `Session Intro · ${effectiveShowName}`
-                            : breakKind === "outro" && turns.length > 0
-                              ? `Session Wrap-Up · ${effectiveShowName}`
-                              : breakKind === "station-id" && turns.length > 0
-                                ? `Study Break Check-In · ${effectiveShowName}`
-                                : isDeepDive
-                                  ? `Track Deep Dive · ${effectiveShowName}`
-                                  : `Host Notes · ${effectiveShowName}`}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {tunedRoomId === null && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            vinylSfx.playSoftSwitch();
-                            setIsShareRoomModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
-                        >
-                          <Share2 className="w-3 h-3 text-[var(--ps-muted)]" aria-hidden="true" />
-                          <span>{liveRoomSession ? "Room" : "Invite"}</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isFocusLocked || tunedRoomId !== null}
-                        onClick={() => {
-                          if (isFocusLocked || tunedRoomId !== null) return;
-                          vinylSfx.playSoftSwitch();
-                          setIsHostModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        <Users className="w-3 h-3 text-[var(--ps-muted)]" aria-hidden="true" />
-                        <span>Hosts</span>
-                      </button>
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto studio-scroll p-5 space-y-6">
+                {/* Playback & Studio Toggles */}
+                <section aria-label="Booth controls" className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--ps-muted)] uppercase tracking-[0.1em]">
+                      Playback
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label="Host banter cadence"
+                      className="inline-flex items-center p-0.5 rounded-full obsidian-dock"
+                    >
+                      {(
+                        [
+                          { value: "every", label: "Every" },
+                          { value: "three", label: "Every 3" },
+                          { value: "chill", label: "Chill" },
+                        ] as const
+                      ).map((option) => {
+                        const selected = banterMode === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            disabled={isFocusLocked}
+                            onClick={() => {
+                              if (isFocusLocked) return;
+                              vinylSfx.playSoftSwitch();
+                              setBanterMode(option.value);
+                            }}
+                            className={
+                              selected
+                                ? "px-2.5 py-1 rounded-full bg-white text-[#1E221F] text-[11px] font-semibold shadow-sm whitespace-nowrap shrink-0"
+                                : "px-2.5 py-1 rounded-full text-white/80 hover:text-white disabled:opacity-45 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
+                            }
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="mt-3.5 max-h-[210px] overflow-y-auto studio-scroll space-y-3 pr-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={autoDjEnabled}
+                      disabled={isFocusLocked}
+                      onClick={toggleAutoDj}
+                      className={
+                        autoDjEnabled
+                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45"
+                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45"
+                      }
+                    >
+                      <InfinityIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{isFetchingAutoDj ? "Auto-DJ…" : "Auto-DJ"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={loopEnabled}
+                      onClick={toggleLoop}
+                      className={
+                        loopEnabled
+                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold"
+                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                      }
+                    >
+                      <Repeat className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Loop Crate</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={sleepMinutes > 0}
+                      onClick={cycleSleepTimer}
+                      className={
+                        sleepMinutes > 0
+                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold"
+                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                      }
+                    >
+                      <Moon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      {sleepMinutes > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {Math.floor(sleepRemainingSec / 60)}:
+                          {String(sleepRemainingSec % 60).padStart(2, "0")}
+                        </span>
+                      ) : (
+                        <span>Sleep Timer</span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={sfxEnabled}
+                      onClick={() => {
+                        const next = !sfxEnabled;
+                        setSfxEnabled(next);
+                        vinylSfx.setEnabled(next);
+                        if (next) vinylSfx.playSoftSwitch();
+                      }}
+                      className={
+                        sfxEnabled
+                          ? "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold"
+                          : "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                      }
+                    >
+                      {sfxEnabled ? (
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>Vinyl SFX</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsBoothExtrasOpen(false);
+                        void toggleFullscreenShowcase();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Full Screen</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isFocusLocked}
+                      onClick={() => {
+                        if (isFocusLocked) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsBoothExtrasOpen(false);
+                        setIsCustomizerOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Customize</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {tunedRoomId === null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          vinylSfx.playSoftSwitch();
+                          setIsShareRoomModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)]"
+                      >
+                        <Share2 className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+                        <span>{liveRoomSession ? "Room" : "Invite"}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isFocusLocked || tunedRoomId !== null}
+                      onClick={() => {
+                        if (isFocusLocked || tunedRoomId !== null) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsHostModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Users className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+                      <span>Hosts</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isFocusLocked}
+                      onClick={() => {
+                        if (isFocusLocked) return;
+                        vinylSfx.playSoftSwitch();
+                        setIsStationsModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Bookmark className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
+                      <span>
+                        {savedStations.length > 0
+                          ? `Playlist (${Math.min(1, savedStations.length)}/1)`
+                          : "Playlist"}
+                      </span>
+                    </button>
+
+                    {tunedRoomId === null && (
+                      <button
+                        type="button"
+                        disabled={isFocusLocked}
+                        onClick={() => {
+                          setIsBoothExtrasOpen(false);
+                          handleOpenChooseTracks();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
+                        <span>Choose Tracks</span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                {/* Host & Liner Notes */}
+                <section
+                  aria-label="Host liner notes"
+                  className="pt-5 border-t border-[var(--ps-border)] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
+                      Host Notes
+                    </h3>
+                    <span className="text-[11px] text-[var(--ps-muted)] truncate">
+                      {(liveRoomSession || tunedRoomId) && liveListenerCount > 0
+                        ? `${liveListenerCount} synced`
+                        : effectiveShowName}
+                    </span>
+                  </div>
+
+                  <div className="max-h-[210px] overflow-y-auto studio-scroll space-y-2.5 pr-1">
                     {ttsNotice && (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-2xl liquid-glass-subtle px-3 py-2 text-[var(--ps-muted)]">
                         <span>{ttsNotice}</span>
@@ -10706,26 +11682,12 @@ export default function PopStudio() {
                     )}
 
                     {phase === "loading-break" ? (
-                      <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
-                        {breakKind === "intro"
-                          ? pauseStage === "post"
-                            ? "Dropping the needle on the opening track…"
-                            : studioSettings.hostFormat === "solo"
-                              ? `Cueing the ${effectiveShowName} intro… ${hostA.name} is stepping up to the mic.`
-                              : `Cueing the ${effectiveShowName} intro… ${hostA.name} and ${hostB.name} are stepping up to the mic.`
-                          : breakKind === "outro"
-                            ? pauseStage === "post"
-                              ? `Lifting the tonearm and fading out ${effectiveShowName}…`
-                              : "Wrapping up tonight's session for the Show Outro…"
-                            : pauseStage === "pre"
-                              ? studioSettings.hostFormat === "solo"
-                                ? `Cueing ${hostA.name} to the mic…`
-                                : `Cueing ${hostA.name} and ${hostB.name} to the mic…`
-                              : pauseStage === "post"
-                                ? "Dropping the needle next…"
-                                : studioSettings.hostFormat === "solo"
-                                  ? `${hostA.name} is checking the liner notes…`
-                                  : `${hostA.name} and ${hostB.name} are checking the liner notes…`}
+                      <div className="py-5 text-center text-xs text-[var(--ps-muted)]">
+                        {pauseStage === "post"
+                          ? "Dropping the needle…"
+                          : studioSettings.hostFormat === "solo"
+                            ? `${hostA.name} at the mic…`
+                            : `${hostA.name} & ${hostB.name} at the mic…`}
                       </div>
                     ) : turns.length > 0 ? (
                       <>
@@ -10734,20 +11696,18 @@ export default function PopStudio() {
                             phase === "playing-break" && idx === activeTurnIndex;
                           const slot = resolveTurnSlot(turn, hosts);
                           return (
-                            <motion.div
+                            <div
                               key={`${idx}-${turn.host}`}
                               ref={(el) => {
                                 turnRefs.current[idx] = el;
                               }}
-                              animate={{
-                                opacity: isTurnActive
-                                  ? 1
+                              className={`text-sm leading-relaxed transition-opacity ${
+                                isTurnActive
+                                  ? "opacity-100"
                                   : phase === "playing-break"
-                                    ? 0.45
-                                    : 0.9,
-                              }}
-                              transition={{ duration: 0.18 }}
-                              className="text-sm leading-relaxed"
+                                    ? "opacity-45"
+                                    : "opacity-90"
+                              }`}
                             >
                               <span
                                 className={
@@ -10765,12 +11725,12 @@ export default function PopStudio() {
                               <span className="text-[var(--ps-ink)]">
                                 {turn.text}
                               </span>
-                            </motion.div>
+                            </div>
                           );
                         })}
 
                         {breakSources.length > 0 && (
-                          <div className="pt-2.5 border-t border-[var(--ps-border)] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-muted)]">
+                          <div className="pt-2 border-t border-[var(--ps-border)] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-muted)]">
                             <span>Sources:</span>
                             {breakSources.map((source) => (
                               <a
@@ -10787,312 +11747,108 @@ export default function PopStudio() {
                         )}
                       </>
                     ) : (
-                      <div className="py-6 text-center text-xs sm:text-sm text-[var(--ps-muted)]">
+                      <div className="py-5 text-center text-xs text-[var(--ps-muted)]">
                         {banterMode === "chill"
-                          ? "Chill mode is active — uninterrupted focus tracks for your study block."
-                          : "Host liner notes, study break callouts, and track stories appear here between songs."}
+                          ? "Chill mode · Focus music only"
+                          : "No notes yet"}
                       </div>
                     )}
                   </div>
                 </section>
 
-                {/* Always-Open Request a Song Panel */}
+                {/* Request a Song */}
                 <section
                   aria-label="Request a song"
-                  className="border-t border-[var(--ps-border)] p-5 sm:p-6 liquid-glass-subtle flex-1 space-y-3"
+                  className="pt-5 border-t border-[var(--ps-border)] space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="font-display text-sm font-semibold text-[var(--ps-ink)] whitespace-nowrap">
-                        Request a Song
-                      </h2>
-                      <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                        {tunedRoomId
-                          ? "Queue a song to play next in this study session"
-                          : "Search any song to queue it up for your study break"}
-                      </p>
-                    </div>
+                  <h3 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
+                    Request a Song
+                  </h3>
 
-                    {tunedRoomId === null && (
-                      <button
-                        type="button"
-                        disabled={isFocusLocked}
-                        onClick={handleOpenChooseTracks}
-                        title={
-                          isFocusLocked
-                            ? "Choose Tracks unlocks after your study timer"
-                            : "Choose tracks or use Aurora Orb"
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        <Sparkles className="w-3 h-3 text-[var(--ps-accent)]" aria-hidden="true" />
-                        <span>Choose Tracks</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search
-                        className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        value={requestQuery}
-                        onChange={(e) => setRequestQuery(e.target.value)}
-                        placeholder="Search song or artist to request…"
-                        aria-label="Search song or artist to request"
-                        className="w-full rounded-xl liquid-glass-surface pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                      />
-                    </div>
-
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
                     <input
                       type="text"
-                      value={requestNote}
-                      onChange={(e) => setRequestNote(e.target.value)}
-                      maxLength={120}
-                      placeholder="Optional dedication or study note (e.g. Finals chapter 4 sprint)"
-                      aria-label="Optional dedication or study note"
-                      className="w-full rounded-xl liquid-glass-surface px-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      value={requestQuery}
+                      onChange={(e) => setRequestQuery(e.target.value)}
+                      placeholder="Song or artist…"
+                      aria-label="Search song or artist to request"
+                      className="w-full rounded-xl liquid-glass-subtle pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                     />
-
-                    {(isSearchingRequests || requestResults.length > 0) &&
-                      requestQuery.trim().length >= 2 && (
-                        <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-48 overflow-y-auto studio-scroll liquid-glass-surface">
-                          {isSearchingRequests && requestResults.length === 0 ? (
-                            <p className="px-3 py-2.5 text-[11px] text-[var(--ps-muted)]">
-                              Searching songs…
-                            </p>
-                          ) : (
-                            requestResults.map((result) => (
-                              <button
-                                key={result.id}
-                                type="button"
-                                onClick={() => handleQueueRequestTrack(result)}
-                                className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.04] transition-colors"
-                              >
-                                <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
-                                  {result.art ? (
-                                    <img
-                                      src={result.art}
-                                      alt={`${result.title} cover`}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Disc3
-                                      className="w-3.5 h-3.5 text-[var(--ps-muted)]/65"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
-                                    {result.title}
-                                  </p>
-                                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                    {result.artist}
-                                  </p>
-                                </div>
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold shrink-0">
-                                  <Plus className="w-3 h-3" aria-hidden="true" />
-                                  <span>Request</span>
-                                </span>
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      )}
                   </div>
+
+                  <input
+                    type="text"
+                    value={requestNote}
+                    onChange={(e) => setRequestNote(e.target.value)}
+                    maxLength={120}
+                    placeholder="Optional study note…"
+                    aria-label="Optional study note"
+                    className="w-full rounded-xl liquid-glass-subtle px-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                  />
+
+                  {(isSearchingRequests || requestResults.length > 0) &&
+                    requestQuery.trim().length >= 2 && (
+                      <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-48 overflow-y-auto studio-scroll liquid-glass-surface">
+                        {isSearchingRequests && requestResults.length === 0 ? (
+                          <p className="px-3 py-2.5 text-[11px] text-[var(--ps-muted)]">
+                            Searching…
+                          </p>
+                        ) : (
+                          requestResults.map((result) => (
+                            <button
+                              key={result.id}
+                              type="button"
+                              onClick={() => handleQueueRequestTrack(result)}
+                              className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.04] transition-colors"
+                            >
+                              <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
+                                {result.art ? (
+                                  <img
+                                    src={result.art}
+                                    alt={`${result.title} cover`}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3
+                                    className="w-3.5 h-3.5 text-[var(--ps-muted)]/65"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
+                                  {result.title}
+                                </p>
+                                <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                  {result.artist}
+                                </p>
+                              </div>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold shrink-0">
+                                <Plus className="w-3 h-3" aria-hidden="true" />
+                                <span>Queue</span>
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
 
                   {lastRequestedLabel && (
                     <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                      Requested next: {lastRequestedLabel}
+                      Queued: {lastRequestedLabel}
                     </p>
                   )}
                 </section>
-              </aside>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </main>
-
-      {/* Lightweight Bottom Studio Bar (Banter Frequency, Recording, Mix Export) */}
-      {(studioView === "arrange" || studioView === "booth") && tracks.length > 0 && (
-        <footer
-          className={`fixed bottom-0 inset-x-0 z-30 border-t liquid-glass-bar ${
-            studioView === "booth" && isFullscreenShowcase ? "hidden" : ""
-          }`}
-        >
-          <div className="max-w-[1160px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="hidden md:inline text-xs font-medium text-[var(--ps-muted)] shrink-0">
-                Banter
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Host banter frequency"
-                className="flex items-center p-0.5 rounded-full obsidian-dock overflow-x-auto"
-              >
-                {(
-                  [
-                    { value: "every", label: "Every song" },
-                    { value: "three", label: "Every 3" },
-                    { value: "chill", label: "Chill" },
-                  ] as const
-                ).map((option) => {
-                  const selected = banterMode === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={isFocusLocked}
-                      onClick={() => {
-                        if (isFocusLocked) return;
-                        vinylSfx.playSoftSwitch();
-                        setBanterMode(option.value);
-                      }}
-                      className={
-                        selected
-                          ? "px-3 py-1 rounded-full bg-white text-[#171920] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-                          : "px-3 py-1 rounded-full text-white/80 hover:text-white disabled:opacity-45 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-                      }
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
               </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {studioView === "booth" && (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={autoDjEnabled}
-                    disabled={isFocusLocked}
-                    aria-label={
-                      autoDjEnabled
-                        ? "Endless Auto-DJ enabled"
-                        : "Enable Endless Auto-DJ"
-                    }
-                    title={
-                      isFocusLocked
-                        ? "Locked during Focus Lock"
-                        : "Endless Auto-DJ (queues similar songs automatically)"
-                    }
-                    onClick={toggleAutoDj}
-                    className={
-                      autoDjEnabled
-                        ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
-                        : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
-                    }
-                  >
-                    <InfinityIcon
-                      className="w-3.5 h-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="hidden lg:inline">
-                      {isFetchingAutoDj ? "Auto-DJ…" : "Auto-DJ"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={loopEnabled}
-                    aria-label={
-                      loopEnabled
-                        ? "Loop crate enabled (L)"
-                        : "Enable loop crate (L)"
-                    }
-                    title="Loop crate (L)"
-                    onClick={toggleLoop}
-                    className={
-                      loopEnabled
-                        ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                        : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors"
-                    }
-                  >
-                    <Repeat className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden lg:inline">Loop</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={sleepMinutes > 0}
-                    aria-label={
-                      sleepMinutes > 0
-                        ? `Sleep timer active: ${Math.floor(sleepRemainingSec / 60)} minutes remaining. Click to cycle.`
-                        : "Set sleep timer (15, 30, or 60 minutes)"
-                    }
-                    title="Sleep Timer (Off · 15m · 30m · 60m)"
-                    onClick={cycleSleepTimer}
-                    className={
-                      sleepMinutes > 0
-                        ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                        : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors"
-                    }
-                  >
-                    <Moon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    {sleepMinutes > 0 ? (
-                      <span className="font-mono tabular-nums">
-                        {Math.floor(sleepRemainingSec / 60)}:
-                        {String(sleepRemainingSec % 60).padStart(2, "0")}
-                      </span>
-                    ) : (
-                      <span className="hidden lg:inline">Sleep</span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={isMuted}
-                    aria-label={
-                      isMuted ? "Unmute audio (M)" : "Mute audio (M)"
-                    }
-                    title={isMuted ? "Unmute (M)" : "Mute (M)"}
-                    onClick={toggleMute}
-                    className={
-                      isMuted
-                        ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/15 text-xs font-semibold text-red-500 whitespace-nowrap shrink-0 transition-colors"
-                        : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors"
-                    }
-                  >
-                    {isMuted ? (
-                      <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="hidden xl:inline">
-                      {isMuted ? "Muted" : "Mute"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={isFullscreenShowcase}
-                    aria-label="Enter Full Screen mode (F)"
-                    title="Full Screen Showcase Mode (F)"
-                    onClick={() => void toggleFullscreenShowcase()}
-                    className={
-                      isFullscreenShowcase
-                        ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                        : "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] whitespace-nowrap shrink-0 transition-colors"
-                    }
-                  >
-                    <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Full Screen</span>
-                  </button>
-                </>
-              )}
-            </div>
+            </motion.aside>
           </div>
-        </footer>
-      )}
+        )}
+      </AnimatePresence>
 
       <HostSelectorModal
         open={isHostModalOpen}
@@ -11136,13 +11892,14 @@ export default function PopStudio() {
 
       <PublicBoothModal
         open={isPublicBoothOpen}
-        rooms={publicRooms}
-        isLoading={isLoadingPublicRooms}
         tunedRoomId={tunedRoomId}
         liveRoomId={liveRoomSession?.roomId ?? null}
         portableTrackCount={portableTrackCount}
-        onRefresh={() => void handleRefreshPublicRooms()}
+        coopDisplayName={coopDisplayName}
+        activeCourseTitle={activeCourse?.title ?? null}
+        onChangeCoopDisplayName={setCoopDisplayName}
         onJoinRoom={(roomId) => void handleJoinPublicBooth(roomId)}
+        onLeaveRoom={handleLeaveSyncedRoom}
         onOpenHostShare={() => setIsShareRoomModalOpen(true)}
         onClose={() => setIsPublicBoothOpen(false)}
       />
@@ -11152,7 +11909,6 @@ export default function PopStudio() {
         showName={effectiveShowName}
         portableTrackCount={portableTrackCount}
         liveRoomId={liveRoomSession?.roomId ?? null}
-        liveRoomIsPublic={liveRoomSession?.isPublic}
         liveListenerCount={liveListenerCount}
         isCreatingRoom={isCreatingRoom}
         onStartLiveRoom={handleStartLiveRoom}
@@ -11286,8 +12042,13 @@ export default function PopStudio() {
         showName={effectiveShowName}
         trackCount={tracks.length}
         selectedMinutes={studyMinutes}
+        courses={courses}
+        selectedCourseId={selectedCourseId}
+        coopPeerCount={coopPeerCount}
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         onSelectMinutes={handleSelectStudyMinutes}
+        onSelectCourse={setSelectedCourseId}
+        onAddCourse={handleAddCourse}
         onStartWithTimer={handleConfirmPreBoothTimer}
         onSkipTimer={handleSkipPreBoothTimer}
       />
@@ -11296,9 +12057,20 @@ export default function PopStudio() {
         reward={rewardPopupData}
         isSignedIn={Boolean(authUser)}
         prefersReducedMotion={Boolean(prefersReducedMotion)}
+        onStampAlbumMilestone={handleStampAlbumMilestone}
         onOpenShop={handleOpenShop}
         onOpenStreaks={handleOpenStreaks}
         onClose={() => setRewardPopupData(null)}
+      />
+
+      <WeeklyWrappedModal
+        open={isWrappedOpen}
+        summary={weeklyWrappedSummary}
+        isSamplePreview={wrappedSampleMode}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
+        onClose={() => setIsWrappedOpen(false)}
+        onSwitchToLive={() => setWrappedSampleMode(false)}
+        onPreviewSample={() => setWrappedSampleMode(true)}
       />
         </>
       )}

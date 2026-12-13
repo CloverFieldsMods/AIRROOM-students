@@ -40,10 +40,16 @@ import {
   sortUnlockedPressingTiers,
 } from "./recordStore";
 import { sanitizeHostDuo } from "./hosts";
+import {
+  sanitizeCourseExamDate,
+  sanitizeMilestoneStamps,
+  sanitizeStudentCourses,
+} from "./courses";
 import { sanitizePortableTracks } from "./savedStations";
 import { DEFAULT_STUDIO_SETTINGS, sanitizeStudioSettings } from "./studioSettings";
 import {
   buildAutoEquipSettingsForItem,
+  calculateCoopBonusCoins,
   calculateStudyCoins,
   clampStudyMinutes,
   getShopItemById,
@@ -67,6 +73,8 @@ import type {
   RecordStoreOffer,
   SavedStation,
   ShopItemId,
+  SleeveMilestoneStamp,
+  StudentCourse,
   StudentProfile,
   StudentTasteProfile,
   StudioSettings,
@@ -95,6 +103,7 @@ export function createDefaultStudentProfile(
     dailyStoreState: createDefaultDailyStoreState(),
     streakState: createDefaultStreakState(),
     hasPickedStarterPlaylist: false,
+    courses: [],
   };
 }
 
@@ -138,6 +147,7 @@ function sanitizeProfileData(
     dailyStoreState: sanitizeDailyStoreState(raw?.dailyStoreState),
     streakState: sanitizeStreakState(raw?.streakState),
     hasPickedStarterPlaylist: Boolean(raw?.hasPickedStarterPlaylist),
+    courses: sanitizeStudentCourses(raw?.courses),
   };
 }
 
@@ -174,7 +184,7 @@ export function loadGuestStudySessions(): StudySessionRecord[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((item): item is StudySessionRecord => Boolean(item && typeof item === "object"))
-      .slice(0, 15);
+      .slice(0, 120);
   } catch {
     return [];
   }
@@ -185,7 +195,7 @@ export function saveGuestStudySessions(sessions: StudySessionRecord[]): void {
   try {
     window.localStorage.setItem(
       GUEST_SESSIONS_STORAGE_KEY,
-      JSON.stringify(sessions.slice(0, 15)),
+      JSON.stringify(sessions.slice(0, 120)),
     );
   } catch {
     // Ignore storage quota errors
@@ -266,6 +276,7 @@ export async function ensureCloudStudentProfile(user: User): Promise<StudentProf
         tasteProfile: defaultTaste,
         dailyStoreState: defaultDaily,
         streakState: defaultStreak,
+        courses: [],
         hasPickedStarterPlaylist: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -284,6 +295,7 @@ export async function ensureCloudStudentProfile(user: User): Promise<StudentProf
       dailyStoreState: defaultDaily,
       streakState: defaultStreak,
       hasPickedStarterPlaylist: false,
+      courses: [],
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -324,7 +336,7 @@ export async function fetchCloudStudySessions(
     const q = query(
       collection(db, "users", uid, "studySessions"),
       where("uid", "==", uid),
-      limit(50),
+      limit(120),
     );
     const snap = await getDocs(q);
     return snap.docs
@@ -335,6 +347,16 @@ export async function fetchCloudStudySessions(
           coinsEarned?: number;
           status?: "completed" | "abandoned";
           completedAt?: Timestamp;
+          courseId?: string | null;
+          courseTitle?: string | null;
+          examDateIso?: string | null;
+          albumId?: string | null;
+          albumTitle?: string | null;
+          albumArtist?: string | null;
+          coopRoomId?: string | null;
+          coopPeerCount?: number | null;
+          coopBonusCoins?: number | null;
+          startedHour?: number | null;
         };
         return {
           id: docSnap.id,
@@ -345,32 +367,96 @@ export async function fetchCloudStudySessions(
             | "completed"
             | "abandoned",
           completedAtMs: data.completedAt?.toMillis?.() ?? Date.now(),
+          ...(typeof data.courseId === "string" && data.courseId ? { courseId: data.courseId } : {}),
+          ...(typeof data.courseTitle === "string" && data.courseTitle ? { courseTitle: data.courseTitle } : {}),
+          ...(typeof data.examDateIso === "string" && data.examDateIso ? { examDateIso: data.examDateIso } : {}),
+          ...(typeof data.albumId === "string" && data.albumId ? { albumId: data.albumId } : {}),
+          ...(typeof data.albumTitle === "string" && data.albumTitle ? { albumTitle: data.albumTitle } : {}),
+          ...(typeof data.albumArtist === "string" && data.albumArtist ? { albumArtist: data.albumArtist } : {}),
+          ...(typeof data.coopRoomId === "string" && data.coopRoomId ? { coopRoomId: data.coopRoomId } : {}),
+          ...(typeof data.coopPeerCount === "number" ? { coopPeerCount: data.coopPeerCount } : {}),
+          ...(typeof data.coopBonusCoins === "number" ? { coopBonusCoins: data.coopBonusCoins } : {}),
+          ...(typeof data.startedHour === "number" ? { startedHour: data.startedHour } : {}),
         };
       })
       .sort((a, b) => b.completedAtMs - a.completedAtMs)
-      .slice(0, 15);
+      .slice(0, 120);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export interface StudyCompletionMeta {
+  courseId?: string | null;
+  courseTitle?: string | null;
+  examDateIso?: string | null;
+  albumId?: string | null;
+  albumTitle?: string | null;
+  albumArtist?: string | null;
+  coopRoomId?: string | null;
+  coopPeerCount?: number;
+  startedHour?: number;
 }
 
 export async function recordCloudStudyCompletion(
   uid: string,
   durationMinutes: number,
   currentStreakState?: StudyStreakState,
+  meta?: StudyCompletionMeta,
 ): Promise<{
+  baseCoins: number;
+  coopBonusCoins: number;
   coinsEarned: number;
   session: StudySessionRecord;
   nextStreakState: StudyStreakState;
 }> {
   const cleanMinutes = clampStudyMinutes(durationMinutes);
-  const coinsEarned = calculateStudyCoins(cleanMinutes);
+  const baseCoins = calculateStudyCoins(cleanMinutes);
+  const cleanPeerCount =
+    typeof meta?.coopPeerCount === "number" && Number.isFinite(meta.coopPeerCount)
+      ? Math.max(0, Math.min(64, Math.floor(meta.coopPeerCount)))
+      : 0;
+  const coopBonusCoins = calculateCoopBonusCoins(cleanMinutes, cleanPeerCount);
+  const coinsEarned = baseCoins + coopBonusCoins;
+
   const sessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const profileRef = doc(db, "users", uid);
   const sessionRef = doc(db, "users", uid, "studySessions", sessionId);
   const nextStreakState = advanceStreakForStudyCompletion(
     currentStreakState ?? createDefaultStreakState(),
   );
+
+  const cleanCourseId = meta?.courseId?.trim().slice(0, 64) || null;
+  const cleanCourseTitle = meta?.courseTitle?.trim().slice(0, 80) || null;
+  const cleanExamDate = sanitizeCourseExamDate(meta?.examDateIso);
+  const cleanAlbumId = meta?.albumId?.trim().slice(0, 128) || null;
+  const cleanAlbumTitle = meta?.albumTitle?.trim().slice(0, 160) || null;
+  const cleanAlbumArtist = meta?.albumArtist?.trim().slice(0, 160) || null;
+  const cleanCoopRoomId = meta?.coopRoomId?.trim().slice(0, 24) || null;
+  const cleanStartedHour =
+    typeof meta?.startedHour === "number" && Number.isFinite(meta.startedHour)
+      ? Math.max(0, Math.min(23, Math.floor(meta.startedHour)))
+      : new Date().getHours();
+
+  const firestoreSessionPayload: Record<string, unknown> = {
+    uid,
+    durationMinutes: cleanMinutes,
+    coinsEarned,
+    status: "completed",
+    completedAt: serverTimestamp(),
+    startedHour: cleanStartedHour,
+  };
+  if (cleanCourseId) firestoreSessionPayload.courseId = cleanCourseId;
+  if (cleanCourseTitle) firestoreSessionPayload.courseTitle = cleanCourseTitle;
+  if (cleanExamDate) firestoreSessionPayload.examDateIso = cleanExamDate;
+  if (cleanAlbumId) firestoreSessionPayload.albumId = cleanAlbumId;
+  if (cleanAlbumTitle) firestoreSessionPayload.albumTitle = cleanAlbumTitle;
+  if (cleanAlbumArtist) firestoreSessionPayload.albumArtist = cleanAlbumArtist;
+  if (cleanCoopRoomId) firestoreSessionPayload.coopRoomId = cleanCoopRoomId;
+  if (coopBonusCoins > 0 && cleanPeerCount >= 1) {
+    firestoreSessionPayload.coopPeerCount = cleanPeerCount;
+    firestoreSessionPayload.coopBonusCoins = coopBonusCoins;
+  }
 
   try {
     const batch = writeBatch(db);
@@ -384,16 +470,12 @@ export async function recordCloudStudyCompletion(
         updatedAt: serverTimestamp(),
       }),
     );
-    batch.set(sessionRef, {
-      uid,
-      durationMinutes: cleanMinutes,
-      coinsEarned,
-      status: "completed",
-      completedAt: serverTimestamp(),
-    });
+    batch.set(sessionRef, firestoreSessionPayload);
     await batch.commit();
 
     return {
+      baseCoins,
+      coopBonusCoins,
       coinsEarned,
       nextStreakState,
       session: {
@@ -403,6 +485,17 @@ export async function recordCloudStudyCompletion(
         coinsEarned,
         status: "completed",
         completedAtMs: Date.now(),
+        ...(cleanCourseId ? { courseId: cleanCourseId } : {}),
+        ...(cleanCourseTitle ? { courseTitle: cleanCourseTitle } : {}),
+        ...(cleanExamDate ? { examDateIso: cleanExamDate } : {}),
+        ...(cleanAlbumId ? { albumId: cleanAlbumId } : {}),
+        ...(cleanAlbumTitle ? { albumTitle: cleanAlbumTitle } : {}),
+        ...(cleanAlbumArtist ? { albumArtist: cleanAlbumArtist } : {}),
+        ...(cleanCoopRoomId ? { coopRoomId: cleanCoopRoomId } : {}),
+        ...(coopBonusCoins > 0 && cleanPeerCount >= 1
+          ? { coopPeerCount: cleanPeerCount, coopBonusCoins }
+          : {}),
+        startedHour: cleanStartedHour,
       },
     };
   } catch (error) {
@@ -1392,3 +1485,47 @@ export async function batchReorderCloudCollectedAlbums(
   }
 }
 
+export async function updateCloudCourses(
+  uid: string,
+  courses: readonly StudentCourse[],
+): Promise<StudentCourse[]> {
+  const cleanCourses = sanitizeStudentCourses(courses);
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(
+      doc(db, "users", uid),
+      stripUndefinedForFirestore({
+        courses: cleanCourses,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    return cleanCourses;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function stampCloudAlbumMilestone(
+  uid: string,
+  album: CollectedAlbum,
+  stamp: SleeveMilestoneStamp,
+): Promise<SleeveMilestoneStamp[]> {
+  const safeId = album.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  const existing = sanitizeMilestoneStamps(album.milestoneStamps);
+  const nextStamps = sanitizeMilestoneStamps([stamp, ...existing]);
+  if (!safeId) return nextStamps;
+
+  const path = `users/${uid}/collectedAlbums/${safeId}`;
+  try {
+    await updateDoc(
+      doc(db, "users", uid, "collectedAlbums", safeId),
+      stripUndefinedForFirestore({
+        milestoneStamps: nextStamps,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    return nextStamps;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}

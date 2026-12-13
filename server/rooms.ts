@@ -11,6 +11,8 @@ import { enrichTracksWithYoutube, lookupYoutubeMatch } from "./youtube.ts";
 import type {
   BanterMode,
   BanterTurn,
+  CoopParticipant,
+  CoopTimerState,
   LiveRoomState,
   PlaybackPhase,
   PressingVariant,
@@ -166,6 +168,26 @@ function generateShortId(length = 8): string {
   return crypto.randomBytes(Math.ceil(length * 0.75)).toString("base64url").slice(0, length);
 }
 
+const TABLE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateTableCode(length = 6): string {
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const bytes = crypto.randomBytes(length);
+    let code = "";
+    for (let i = 0; i < length; i++) {
+      code += TABLE_CODE_ALPHABET[bytes[i] % TABLE_CODE_ALPHABET.length];
+    }
+    if (!liveRooms.has(code)) return code;
+  }
+  return `${generateShortId(6).toUpperCase().replace(/[^A-Z0-9]/g, "K")}XXXXXX`.slice(0, 6);
+}
+
+function findRoomRecord(rawId: string): RoomRecord | undefined {
+  const trimmed = rawId.trim();
+  if (!trimmed) return undefined;
+  return liveRooms.get(trimmed) ?? liveRooms.get(trimmed.toUpperCase());
+}
+
 export function saveSnapshot(payload: Partial<ShareSnapshotPayload>): {
   id: string;
   snapshot: StoredSnapshot;
@@ -215,6 +237,11 @@ export function getSnapshot(id: string): StoredSnapshot | null {
 
 interface RoomClient {
   ws: WebSocket;
+  participantId: string;
+  label: string;
+  courseTag: string | null;
+  status: "focusing" | "paused" | "idle";
+  joinedAt: number;
   role: "host" | "listener";
   isAlive: boolean;
 }
@@ -228,6 +255,82 @@ interface RoomRecord {
 }
 
 const liveRooms = new Map<string, RoomRecord>();
+
+function sanitizeParticipantLabel(raw: unknown, fallbackRole: "host" | "listener"): string {
+  if (typeof raw !== "string") {
+    return fallbackRole === "host" ? "Host" : "Student";
+  }
+  const cleaned = raw.trim().replace(/\s+/g, " ").slice(0, 24);
+  return cleaned || (fallbackRole === "host" ? "Host" : "Student");
+}
+
+function sanitizeCourseTag(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/\s+/g, " ").slice(0, 28);
+  return cleaned || null;
+}
+
+function sanitizeParticipantStatus(raw: unknown): "focusing" | "paused" | "idle" {
+  if (raw === "focusing" || raw === "paused" || raw === "idle") return raw;
+  return "idle";
+}
+
+function computeRoomParticipants(record: RoomRecord): CoopParticipant[] {
+  const seen = new Set<string>();
+  const list: CoopParticipant[] = [];
+  for (const client of record.clients) {
+    if (seen.has(client.participantId)) continue;
+    seen.add(client.participantId);
+    list.push({
+      participantId: client.participantId,
+      label: client.label,
+      courseTag: client.courseTag,
+      role: client.role,
+      status: client.status,
+      joinedAt: client.joinedAt,
+    });
+    if (list.length >= 24) break;
+  }
+  list.sort((a, b) => {
+    if (a.role !== b.role) return a.role === "host" ? -1 : 1;
+    return a.joinedAt - b.joinedAt;
+  });
+  return list;
+}
+
+function sanitizeCoopTimer(raw: unknown): CoopTimerState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const t = raw as Partial<CoopTimerState>;
+  const phase =
+    t.phase === "running" ||
+    t.phase === "paused" ||
+    t.phase === "completed" ||
+    t.phase === "idle"
+      ? t.phase
+      : "idle";
+  const durationMinutes =
+    typeof t.durationMinutes === "number" && Number.isFinite(t.durationMinutes)
+      ? Math.max(5, Math.min(180, Math.round(t.durationMinutes)))
+      : 25;
+  const remainingSec =
+    typeof t.remainingSec === "number" && Number.isFinite(t.remainingSec)
+      ? Math.max(0, Math.min(180 * 60, Math.round(t.remainingSec)))
+      : durationMinutes * 60;
+  const endsAtMs =
+    phase === "running" && typeof t.endsAtMs === "number" && Number.isFinite(t.endsAtMs)
+      ? Math.round(t.endsAtMs)
+      : phase === "running"
+        ? Date.now() + remainingSec * 1000
+        : null;
+  return {
+    phase,
+    durationMinutes,
+    remainingSec,
+    endsAtMs,
+    courseTitle: sanitizeCourseTag(t.courseTitle),
+    updatedAt: Date.now(),
+  };
+}
 
 function sanitizeTurnsList(raw: unknown): BanterTurn[] {
   if (!Array.isArray(raw)) return [];
@@ -329,6 +432,11 @@ function buildSanitizedRoomState(
       typeof patch.trackStartedAt === "number" && Number.isFinite(patch.trackStartedAt)
         ? patch.trackStartedAt
         : prev?.trackStartedAt,
+    coopTimer:
+      patch.coopTimer !== undefined
+        ? sanitizeCoopTimer(patch.coopTimer)
+        : prev?.coopTimer ?? null,
+    participants: patch.participants ?? prev?.participants ?? [],
     listenerCount,
     updatedAt: Date.now(),
   };
@@ -581,12 +689,12 @@ export async function ensureCampusPublicBoothReady(): Promise<RoomRecord | null>
 export function createLiveRoom(
   initialPatch: Partial<LiveRoomState>,
 ): { roomId: string; hostKey: string; state: LiveRoomState } {
-  const roomId = generateShortId(7);
+  const roomId = generateTableCode(6);
   const hostKey = generateShortId(18);
   const state = buildSanitizedRoomState(
     roomId,
     null,
-    { ...initialPatch, isServerManaged: false },
+    { ...initialPatch, isPublic: false, isServerManaged: false },
     0,
   );
 
@@ -602,10 +710,11 @@ export function createLiveRoom(
 }
 
 export function getLiveRoomState(roomId: string): LiveRoomState | null {
-  const record = liveRooms.get(roomId.trim());
+  const record = findRoomRecord(roomId);
   if (!record) return null;
   return {
     ...record.state,
+    participants: computeRoomParticipants(record),
     listenerCount: record.clients.size,
   };
 }
@@ -717,6 +826,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         const remainingCount = Math.max(0, joinedRoom.clients.size);
         joinedRoom.state = {
           ...joinedRoom.state,
+          participants: computeRoomParticipants(joinedRoom),
           listenerCount: remainingCount,
           updatedAt: Date.now(),
         };
@@ -742,7 +852,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
 
       if (msg.type === "room:join") {
         const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
-        let record = liveRooms.get(roomId);
+        let record = findRoomRecord(roomId);
         if (!record && roomId === PUBLIC_COMMONS_ROOM_ID) {
           record = (await ensureCampusPublicBoothReady()) ?? undefined;
         }
@@ -750,7 +860,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           ws.send(
             JSON.stringify({
               type: "room:error",
-              message: "This live listening room has ended or was not found.",
+              message: "This Co-Op study table has ended or was not found.",
             }),
           );
           return;
@@ -769,6 +879,14 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
 
         const client: RoomClient = {
           ws,
+          participantId:
+            typeof msg.participantId === "string" && msg.participantId.trim()
+              ? msg.participantId.trim().slice(0, 48)
+              : generateShortId(8),
+          label: sanitizeParticipantLabel(msg.label, verifiedRole),
+          courseTag: sanitizeCourseTag(msg.courseTag),
+          status: sanitizeParticipantStatus(msg.status),
+          joinedAt: Date.now(),
           role: verifiedRole,
           isAlive: true,
         };
@@ -777,6 +895,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         const nextCount = record.clients.size;
         record.state = {
           ...record.state,
+          participants: computeRoomParticipants(record),
           listenerCount: nextCount,
           ...(record.roomId === PUBLIC_COMMONS_ROOM_ID
             ? {
@@ -802,10 +921,51 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         return;
       }
 
+      if (msg.type === "room:presence-update") {
+        if (!joinedRoom || !joinedClient) return;
+        if (msg.label !== undefined) {
+          joinedClient.label = sanitizeParticipantLabel(msg.label, joinedClient.role);
+        }
+        if (msg.courseTag !== undefined) {
+          joinedClient.courseTag = sanitizeCourseTag(msg.courseTag);
+        }
+        if (msg.status !== undefined) {
+          joinedClient.status = sanitizeParticipantStatus(msg.status);
+        }
+        joinedRoom.lastActivityAt = Date.now();
+        joinedRoom.state = {
+          ...joinedRoom.state,
+          participants: computeRoomParticipants(joinedRoom),
+          listenerCount: joinedRoom.clients.size,
+          updatedAt: Date.now(),
+        };
+        broadcastRoomState(joinedRoom);
+        return;
+      }
+
+      if (msg.type === "room:coop-timer") {
+        const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
+        const hostKey = typeof msg.hostKey === "string" ? msg.hostKey : "";
+        const record = findRoomRecord(roomId);
+        if (!record || hostKey !== record.hostKey) {
+          return;
+        }
+        record.lastActivityAt = Date.now();
+        record.state = {
+          ...record.state,
+          coopTimer: sanitizeCoopTimer(msg.coopTimer),
+          participants: computeRoomParticipants(record),
+          listenerCount: record.clients.size,
+          updatedAt: Date.now(),
+        };
+        broadcastRoomState(record, ws);
+        return;
+      }
+
       if (msg.type === "room:host-update") {
         const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
         const hostKey = typeof msg.hostKey === "string" ? msg.hostKey : "";
-        const record = liveRooms.get(roomId);
+        const record = findRoomRecord(roomId);
         if (!record || hostKey !== record.hostKey) {
           ws.send(
             JSON.stringify({
@@ -825,7 +985,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         record.state = buildSanitizedRoomState(
           record.roomId,
           record.state,
-          rawPatch,
+          { ...rawPatch, participants: computeRoomParticipants(record) },
           record.clients.size,
         );
         broadcastRoomState(record, ws);
@@ -835,20 +995,20 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
       if (msg.type === "room:host-end") {
         const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
         const hostKey = typeof msg.hostKey === "string" ? msg.hostKey : "";
-        const record = liveRooms.get(roomId);
+        const record = findRoomRecord(roomId);
         if (!record || hostKey !== record.hostKey || record.state.isServerManaged) {
           return;
         }
         const endedPayload = JSON.stringify({
           type: "room:error",
-          message: "The host wrapped this listening booth session.",
+          message: "The host wrapped this Co-Op study table.",
         });
         for (const client of record.clients) {
           if (client.ws !== ws && client.ws.readyState === WebSocket.OPEN) {
             client.ws.send(endedPayload);
           }
         }
-        liveRooms.delete(roomId);
+        liveRooms.delete(record.roomId);
         return;
       }
 
