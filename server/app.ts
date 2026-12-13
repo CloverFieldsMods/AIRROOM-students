@@ -19,8 +19,11 @@ import {
 import {
   attachLiveRoomWebSocketServer,
   createLiveRoom,
+  ensureCampusPublicBoothReady,
   getLiveRoomState,
   getSnapshot,
+  listPublicRooms,
+  PUBLIC_COMMONS_ROOM_ID,
   saveSnapshot,
 } from "./rooms.ts";
 import { synthesizeBanterAudio } from "./tts.ts";
@@ -623,6 +626,11 @@ export async function createPopStudioServer(
             }
           : null;
       const isStationId = Boolean(rawBody?.isStationId) || body?.kind === "station-id";
+      const listenerCount =
+        typeof rawBody?.listenerCount === "number" && Number.isFinite(rawBody.listenerCount)
+          ? Math.max(0, Math.min(10_000, Math.floor(rawBody.listenerCount)))
+          : undefined;
+      const isPublicBooth = Boolean(rawBody?.isPublicBooth);
 
       const kind: BreakKind =
         body?.kind === "intro" ||
@@ -678,6 +686,8 @@ export async function createPopStudioServer(
           callInNote,
           clockContext,
           isStationId,
+          listenerCount,
+          isPublicBooth,
         });
         res.status(proxied.status).json(proxied.data);
         return;
@@ -689,7 +699,11 @@ export async function createPopStudioServer(
         : "";
       const callInSig = callInNote ? `${callInNote.callerName}:${callInNote.transcript.slice(0, 40)}` : "";
       const clockSig = clockContext ? `${clockContext.timeLabel}:${clockContext.weatherSummary ?? ""}` : "";
-      const cacheKey = `${broadcastSeed ?? ""}|${nonce}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${deepDive ? "deep" : "std"}`;
+      const audienceSig =
+        typeof listenerCount === "number" || isPublicBooth
+          ? `${isPublicBooth ? "pub" : "live"}:${listenerCount ?? 0}`
+          : "";
+      const cacheKey = `${broadcastSeed ?? ""}|${nonce}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${deepDive ? "deep" : "std"}`;
       const cached = breakCache.get(cacheKey);
       if (cached && cached.audio) {
         res.json(cached);
@@ -715,6 +729,8 @@ export async function createPopStudioServer(
         callInNote,
         clockContext,
         isStationId,
+        listenerCount,
+        isPublicBooth,
       });
 
       try {
@@ -955,8 +971,20 @@ export async function createPopStudioServer(
     }
   });
 
-  app.get("/api/rooms/:id", (req: Request, res: Response) => {
-    const id = String(req.params.id ?? "");
+  app.get("/api/rooms/public", async (_req: Request, res: Response) => {
+    try {
+      await ensureCampusPublicBoothReady();
+      res.json({ rooms: listPublicRooms() });
+    } catch {
+      res.json({ rooms: listPublicRooms() });
+    }
+  });
+
+  app.get("/api/rooms/:id", async (req: Request, res: Response) => {
+    const id = String(req.params.id ?? "").trim();
+    if (id === PUBLIC_COMMONS_ROOM_ID) {
+      await ensureCampusPublicBoothReady();
+    }
     const state = getLiveRoomState(id);
     if (!state) {
       res.status(404).json({ error: "Live room not found or has ended." });
@@ -1197,6 +1225,9 @@ export async function createPopStudioServer(
       resolve();
     });
   });
+
+  // Pre-warm the canonical Campus Commons Public Booth in the background
+  void ensureCampusPublicBoothReady();
 
   const address = server.address();
   const actualPort =

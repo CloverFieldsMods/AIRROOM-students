@@ -27,6 +27,105 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidStreakState(streak) {
+      return streak is map
+        && streak.keys().hasAll([
+          'currentStreak',
+          'longestStreak',
+          'lastStudyDateKey',
+          'studiedDateKeys',
+          'claimedMilestoneIds'
+        ])
+        && streak.keys().hasOnly([
+          'currentStreak',
+          'longestStreak',
+          'lastStudyDateKey',
+          'studiedDateKeys',
+          'claimedMilestoneIds'
+        ])
+        && streak.currentStreak is int
+        && streak.currentStreak >= 0
+        && streak.currentStreak <= 3650
+        && streak.longestStreak is int
+        && streak.longestStreak >= streak.currentStreak
+        && streak.longestStreak <= 3650
+        && (streak.lastStudyDateKey == null || (
+          streak.lastStudyDateKey is string
+          && streak.lastStudyDateKey.size() == 10
+        ))
+        && streak.studiedDateKeys is list
+        && streak.studiedDateKeys.size() <= 90
+        && (streak.studiedDateKeys.size() == 0 || streak.studiedDateKeys[0] is string)
+        && streak.claimedMilestoneIds is list
+        && streak.claimedMilestoneIds.size() <= 32
+        && (streak.claimedMilestoneIds.size() == 0 || streak.claimedMilestoneIds[0] is string);
+    }
+
+    function isValidLockedWildcard(wc) {
+      return wc is map
+        && wc.keys().hasAll([
+          'collectionId',
+          'title',
+          'artist',
+          'year',
+          'genre',
+          'art',
+          'trackCount'
+        ])
+        && wc.keys().hasOnly([
+          'collectionId',
+          'title',
+          'artist',
+          'year',
+          'genre',
+          'art',
+          'trackCount'
+        ])
+        && wc.collectionId is string
+        && wc.collectionId.size() > 0
+        && wc.collectionId.size() <= 64
+        && wc.title is string
+        && wc.title.size() > 0
+        && wc.title.size() <= 160
+        && wc.artist is string
+        && wc.artist.size() > 0
+        && wc.artist.size() <= 160
+        && wc.year is string
+        && wc.year.size() <= 16
+        && wc.genre is string
+        && wc.genre.size() <= 64
+        && (wc.art == null || (wc.art is string && wc.art.size() <= 512))
+        && wc.trackCount is int
+        && wc.trackCount >= 1
+        && wc.trackCount <= 50;
+    }
+
+    function isValidDailyStoreState(store) {
+      return store is map
+        && store.keys().hasAll([
+          'dateKey',
+          'purchasedOfferIds',
+          'wildcardUsedDate'
+        ])
+        && store.keys().hasOnly([
+          'dateKey',
+          'purchasedOfferIds',
+          'wildcardUsedDate',
+          'lockedWildcard'
+        ])
+        && store.dateKey is string
+        && store.dateKey.size() == 10
+        && store.purchasedOfferIds is list
+        && store.purchasedOfferIds.size() <= 12
+        && (store.wildcardUsedDate == null || (
+          store.wildcardUsedDate is string
+          && store.wildcardUsedDate.size() == 10
+        ))
+        && (!('lockedWildcard' in store)
+          || store.lockedWildcard == null
+          || isValidLockedWildcard(store.lockedWildcard));
+    }
+
     // Validation Blueprint: StudentProfile
     function isValidStudentProfile(data) {
       return data.keys().hasAll([
@@ -50,6 +149,7 @@ service cloud.firestore {
           'settings',
           'tasteProfile',
           'dailyStoreState',
+          'streakState',
           'hasPickedStarterPlaylist',
           'createdAt',
           'updatedAt'
@@ -75,7 +175,8 @@ service cloud.firestore {
         && data.settings is map
         && data.settings.size() <= 32
         && (!('tasteProfile' in data) || (data.tasteProfile is map && data.tasteProfile.size() <= 8))
-        && (!('dailyStoreState' in data) || (data.dailyStoreState is map && data.dailyStoreState.size() <= 8))
+        && (!('dailyStoreState' in data) || isValidDailyStoreState(data.dailyStoreState))
+        && (!('streakState' in data) || isValidStreakState(data.streakState))
         && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -254,7 +355,7 @@ service cloud.firestore {
         && data.pricePaid >= 0
         && data.pricePaid <= 500
         && data.source is string
-        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks']
+        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks', 'streak-milestone']
         && data.isPinned is bool
         && data.shelfOrder is int
         && data.shelfOrder >= 0
@@ -278,6 +379,12 @@ service cloud.firestore {
         && incoming().totalStudyMinutes == 0
         && incoming().completedSessions == 0
         && incoming().unlockedItems.size() == 0
+        && (!('streakState' in incoming()) || (
+          incoming().streakState.currentStreak == 0
+          && incoming().streakState.longestStreak == 0
+          && incoming().streakState.claimedMilestoneIds.size() == 0
+          && incoming().streakState.studiedDateKeys.size() == 0
+        ))
         && (!('hasPickedStarterPlaylist' in incoming()) || incoming().hasPickedStarterPlaylist == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -289,15 +396,22 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Complete study session and credit earned coins
+          // Action 1: Complete study session, credit earned coins, and update daily streak progress
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalStudyMinutes', 'completedSessions', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalStudyMinutes', 'completedSessions', 'streakState', 'updatedAt'])
             && incoming().coins > existing().coins
             && (incoming().coins - existing().coins) <= 360
             && (incoming().totalStudyMinutes - existing().totalStudyMinutes) >= 5
             && (incoming().totalStudyMinutes - existing().totalStudyMinutes) <= 180
             && (incoming().coins - existing().coins) == (incoming().totalStudyMinutes - existing().totalStudyMinutes) * 2
             && incoming().completedSessions == existing().completedSessions + 1
+            && (
+              !('streakState' in incoming())
+              || (!('streakState' in existing()) && incoming().streakState.claimedMilestoneIds.size() == 0)
+              || ('streakState' in existing()
+                && incoming().streakState.claimedMilestoneIds == existing().streakState.claimedMilestoneIds
+                && incoming().streakState.longestStreak >= existing().streakState.longestStreak)
+            )
           )
           // Action 2: Spend coins on a Coin Shop unlock (and optionally equip in settings)
           || (
@@ -330,6 +444,28 @@ service cloud.firestore {
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
             && incoming().coins == existing().coins + 1000
+          )
+          // Action 8: Claim a study streak milestone reward (coins, optional shop feature unlock, and optional bonus album)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins',
+              'unlockedItems',
+              'settings',
+              'streakState',
+              'tasteProfile',
+              'updatedAt'
+            ])
+            && 'streakState' in incoming()
+            && incoming().coins >= existing().coins
+            && (incoming().coins - existing().coins) <= 500
+            && incoming().unlockedItems.hasAll(existing().unlockedItems)
+            && incoming().unlockedItems.size() <= existing().unlockedItems.size() + 1
+            && (
+              (!('streakState' in existing()) && incoming().streakState.claimedMilestoneIds.size() == 1)
+              || ('streakState' in existing()
+                && incoming().streakState.claimedMilestoneIds.size() == existing().streakState.claimedMilestoneIds.size() + 1
+                && incoming().streakState.claimedMilestoneIds.hasAll(existing().streakState.claimedMilestoneIds))
+            )
           )
         );
 
@@ -409,6 +545,19 @@ service cloud.firestore {
               && getAfter(/databases/$(database)/documents/users/$(userId)).data.coins
                  == get(/databases/$(database)/documents/users/$(userId)).data.coins - incoming().pricePaid
             )
+            || (
+              incoming().source == 'streak-milestone'
+              && incoming().pricePaid == 0
+              && incoming().isFullAlbum == true
+              && 'streakState' in getAfter(/databases/$(database)/documents/users/$(userId)).data
+              && (
+                (!('streakState' in get(/databases/$(database)/documents/users/$(userId)).data)
+                  && getAfter(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size() == 1)
+                || ('streakState' in get(/databases/$(database)/documents/users/$(userId)).data
+                  && getAfter(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size()
+                     == get(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size() + 1)
+              )
+            )
           );
 
         allow update: if isValidId(userId)
@@ -464,6 +613,34 @@ service cloud.firestore {
                 'unlockedPressingTiers',
                 'isFullAlbum',
                 'pricePaid',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().pricePaid == existing().pricePaid
+              && incoming().tracks.size() >= existing().tracks.size()
+              && incoming().isFullAlbum == true
+              && 'streakState' in getAfter(/databases/$(database)/documents/users/$(userId)).data
+              && (
+                (!('streakState' in get(/databases/$(database)/documents/users/$(userId)).data)
+                  && getAfter(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size() == 1)
+                || ('streakState' in get(/databases/$(database)/documents/users/$(userId)).data
+                  && getAfter(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size()
+                     == get(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size() + 1)
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'collectionId',
+                'title',
+                'artist',
+                'year',
+                'genre',
+                'art',
+                'trackCount',
+                'totalAlbumTracks',
+                'tracks',
+                'pressing',
+                'unlockedPressingTiers',
+                'isFullAlbum',
                 'updatedAt'
               ])
             )

@@ -4,6 +4,7 @@ import type {
   CollectedAlbum,
   DailyStoreState,
   DiscArtMetadata,
+  LockedWildcardAlbum,
   PressingVariant,
   RecordStoreOffer,
   StudentTasteProfile,
@@ -104,6 +105,65 @@ export function createDefaultDailyStoreState(
     dateKey,
     purchasedOfferIds: [],
     wildcardUsedDate: null,
+    lockedWildcard: null,
+  };
+}
+
+export function sanitizeLockedWildcardAlbum(
+  raw: unknown,
+): LockedWildcardAlbum | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Partial<LockedWildcardAlbum>;
+  const collectionId =
+    typeof rec.collectionId === "string" ? rec.collectionId.trim().slice(0, 64) : "";
+  const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 160) : "";
+  const artist = typeof rec.artist === "string" ? rec.artist.trim().slice(0, 160) : "";
+  if (!collectionId || !title || !artist) return null;
+  const year = typeof rec.year === "string" ? rec.year.trim().slice(0, 16) : "";
+  const genre =
+    typeof rec.genre === "string" && rec.genre.trim()
+      ? rec.genre.trim().slice(0, 64)
+      : "Music";
+  const art =
+    typeof rec.art === "string" && rec.art.trim()
+      ? rec.art.trim().slice(0, 512)
+      : null;
+  const trackCount =
+    typeof rec.trackCount === "number" && Number.isFinite(rec.trackCount)
+      ? Math.max(1, Math.min(50, Math.round(rec.trackCount)))
+      : 1;
+  return {
+    collectionId,
+    title,
+    artist,
+    year,
+    genre,
+    art,
+    trackCount,
+  };
+}
+
+export function buildLockedWildcardFromOffer(offer: {
+  collectionId: string;
+  title: string;
+  artist: string;
+  year?: string;
+  genre?: string;
+  art?: string | null;
+  trackCount?: number;
+  tracks?: readonly Track[];
+}): LockedWildcardAlbum {
+  return {
+    collectionId: offer.collectionId.trim().slice(0, 64) || `wc-${Date.now()}`,
+    title: offer.title.trim().slice(0, 160) || "Selected Release",
+    artist: offer.artist.trim().slice(0, 160) || "Artist",
+    year: (offer.year || "").trim().slice(0, 16),
+    genre: (offer.genre || "Music").trim().slice(0, 64),
+    art: offer.art?.trim() ? offer.art.trim().slice(0, 512) : null,
+    trackCount: Math.max(
+      1,
+      Math.min(50, Math.round(offer.tracks?.length || offer.trackCount || 1)),
+    ),
   };
 }
 
@@ -154,19 +214,26 @@ export function sanitizeDailyStoreState(
     /^\d{4}-\d{2}-\d{2}$/.test(rec.wildcardUsedDate)
       ? rec.wildcardUsedDate
       : null;
+  const lockedToday = wildcardUsedDate === currentDateKey;
 
   if (rawDate !== currentDateKey) {
     return {
       dateKey: currentDateKey,
       purchasedOfferIds: [],
-      wildcardUsedDate: wildcardUsedDate === currentDateKey ? currentDateKey : null,
+      wildcardUsedDate: lockedToday ? currentDateKey : null,
+      lockedWildcard: lockedToday
+        ? sanitizeLockedWildcardAlbum(rec.lockedWildcard)
+        : null,
     };
   }
 
   return {
     dateKey: currentDateKey,
     purchasedOfferIds: sanitizeStringArray(rec.purchasedOfferIds, 12, 96),
-    wildcardUsedDate: wildcardUsedDate === currentDateKey ? currentDateKey : null,
+    wildcardUsedDate: lockedToday ? currentDateKey : null,
+    lockedWildcard: lockedToday
+      ? sanitizeLockedWildcardAlbum(rec.lockedWildcard)
+      : null,
   };
 }
 
@@ -439,16 +506,6 @@ export function isSameAlbumIdentity(
   const keyA = normalizeAlbumLookupKey(a.artist, a.title);
   const keyB = normalizeAlbumLookupKey(b.artist, b.title);
   return Boolean(keyA && keyA !== "::" && keyA === keyB);
-}
-
-export function getLockedInProgressAlbum(
-  collectedAlbums: readonly CollectedAlbum[],
-): CollectedAlbum | null {
-  return (
-    collectedAlbums.find(
-      (album) => album.pricePaid > 0 && !album.isFullAlbum,
-    ) ?? null
-  );
 }
 
 export function calculateAlbumDiscount(
@@ -855,14 +912,17 @@ export function sanitizeCollectedAlbum(
   const source: CollectedAlbum["source"] =
     raw.source === "wildcard" ||
     raw.source === "starter-playlist" ||
-    raw.source === "single-tracks"
+    raw.source === "single-tracks" ||
+    raw.source === "streak-milestone"
       ? raw.source
       : "daily-pick";
 
   const isFullAlbum =
     typeof raw.isFullAlbum === "boolean"
       ? raw.isFullAlbum
-      : source === "daily-pick" || source === "wildcard";
+      : source === "daily-pick" ||
+        source === "wildcard" ||
+        source === "streak-milestone";
 
   const rawTotal = Number(raw.totalAlbumTracks ?? tracks.length);
   const totalAlbumTracks = Number.isFinite(rawTotal)
@@ -870,11 +930,12 @@ export function sanitizeCollectedAlbum(
     : tracks.length;
 
   const rawPrice = Number(
-    raw.pricePaid ?? (source === "starter-playlist" ? 0 : 40),
+    raw.pricePaid ??
+      (source === "starter-playlist" || source === "streak-milestone" ? 0 : 40),
   );
   const pricePaid = Number.isFinite(rawPrice)
     ? Math.max(0, Math.min(500, Math.round(rawPrice)))
-    : source === "starter-playlist"
+    : source === "starter-playlist" || source === "streak-milestone"
       ? 0
       : 40;
 

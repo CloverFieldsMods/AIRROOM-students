@@ -202,6 +202,13 @@ export interface ShareSnapshotPayload {
   jCardNote?: string;
 }
 
+export interface PublicRoomCheckIn {
+  id: string;
+  alias: string;
+  focusGoal: string;
+  createdAt: number;
+}
+
 export interface LiveRoomState {
   roomId: string;
   showName: string;
@@ -219,6 +226,27 @@ export interface LiveRoomState {
   selectedPressings?: Record<string, PressingVariant>;
   statusLine?: string;
   listenerCount: number;
+  isPublic?: boolean;
+  isServerManaged?: boolean;
+  vibeTag?: string;
+  trackStartedAt?: number;
+  checkIns?: PublicRoomCheckIn[];
+  updatedAt: number;
+}
+
+export interface PublicRoomSummary {
+  roomId: string;
+  showName: string;
+  hostLabel: string;
+  currentTrack: {
+    title: string;
+    artist: string;
+    art: string | null;
+  } | null;
+  listenerCount: number;
+  isServerManaged: boolean;
+  vibeTag?: string;
+  checkInCount: number;
   updatedAt: number;
 }
 
@@ -395,10 +423,21 @@ export interface StudentTasteProfile {
   recentSeeds: string[];
 }
 
+export interface LockedWildcardAlbum {
+  collectionId: string;
+  title: string;
+  artist: string;
+  year: string;
+  genre: string;
+  art: string | null;
+  trackCount: number;
+}
+
 export interface DailyStoreState {
   dateKey: string;
   purchasedOfferIds: string[];
   wildcardUsedDate: string | null;
+  lockedWildcard?: LockedWildcardAlbum | null;
 }
 
 export interface AlbumPressingSpec {
@@ -435,6 +474,13 @@ export interface RecordStoreOffer {
   isWildcardSlot?: boolean;
 }
 
+export type CollectedAlbumSource =
+  | "daily-pick"
+  | "wildcard"
+  | "starter-playlist"
+  | "single-tracks"
+  | "streak-milestone";
+
 export interface CollectedAlbum {
   id: string;
   uid: string;
@@ -451,11 +497,42 @@ export interface CollectedAlbum {
   unlockedPressingTiers: VinylPressingTier[];
   isFullAlbum: boolean;
   pricePaid: number;
-  source: "daily-pick" | "wildcard" | "starter-playlist" | "single-tracks";
+  source: CollectedAlbumSource;
   isPinned: boolean;
   shelfOrder: number;
   personalNote: string;
   purchasedAtMs: number;
+}
+
+export interface StudyStreakState {
+  currentStreak: number;
+  longestStreak: number;
+  lastStudyDateKey: string | null;
+  studiedDateKeys: string[];
+  claimedMilestoneIds: string[];
+}
+
+export interface StreakMilestoneAlbumSeed {
+  title: string;
+  artist: string;
+  year: string;
+  genre: string;
+  fallbackCollectionId: string;
+  fallbackTracks: string[];
+  editionNote: string;
+}
+
+export interface StreakMilestoneDefinition {
+  id: string;
+  requiredDays: number;
+  title: string;
+  subtitle: string;
+  badgeLabel: string;
+  coins: number;
+  featureItemId?: ShopItemId;
+  featureFallbackCoins?: number;
+  albumReward?: StreakMilestoneAlbumSeed;
+  albumFallbackCoins?: number;
 }
 
 export interface StudentProfile {
@@ -468,6 +545,7 @@ export interface StudentProfile {
   settings: StudioSettings;
   tasteProfile: StudentTasteProfile;
   dailyStoreState: DailyStoreState;
+  streakState: StudyStreakState;
   hasPickedStarterPlaylist: boolean;
 }
 

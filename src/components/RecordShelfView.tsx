@@ -697,11 +697,17 @@ export default function RecordShelfView({
                       ? "Starter Playlist Album"
                       : activeAlbum.source === "single-tracks"
                         ? "Single-Track Collection"
-                        : activeAlbum.source === "wildcard"
-                          ? "Wildcard Collection Edition"
-                          : "Daily Store Collection Edition"}{" "}
+                        : activeAlbum.source === "streak-milestone"
+                          ? "Streak Milestone Reward"
+                          : activeAlbum.source === "wildcard"
+                            ? "Wildcard Collection Edition"
+                            : "Daily Store Collection Edition"}{" "}
                     · {activeAlbum.isFullAlbum ? "Full Album (All Pressings)" : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)} tracks`}
-                    {activeAlbum.pricePaid > 0 ? ` · ${activeAlbum.pricePaid}c spent` : " · Free starter"}
+                    {activeAlbum.pricePaid > 0
+                      ? ` · ${activeAlbum.pricePaid}c spent`
+                      : activeAlbum.source === "streak-milestone"
+                        ? " · Milestone reward"
+                        : " · Free starter"}
                   </p>
                   <h2
                     id="sleeve-viewer-title"

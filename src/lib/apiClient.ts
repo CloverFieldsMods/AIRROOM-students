@@ -383,6 +383,8 @@ function buildDirectDeviceBreak(
     stationFrequency?: string;
     stationTagline?: string;
     bridgeContext?: TransitionBridgeContext | null;
+    listenerCount?: number;
+    isPublicBooth?: boolean;
   },
   wikiFact: { fact: string; source: BreakSource } | null,
 ): BreakResponse {
@@ -418,18 +420,28 @@ function buildDirectDeviceBreak(
                 : "long";
 
   const turns: BanterTurn[] = [];
+  const attendanceSnippet =
+    typeof params.listenerCount === "number" &&
+    params.listenerCount > 0 &&
+    (params.isPublicBooth || params.listenerCount > 1)
+      ? params.isPublicBooth
+        ? params.listenerCount === 1
+          ? " Today we have 1 listener tuned into the public booth kicking off the study block."
+          : ` Today we have ${params.listenerCount} listeners locked into the public booth studying together.`
+        : ` Today we have ${params.listenerCount} listeners tuned into this booth right now.`
+      : "";
 
   if (kind === "outro") {
     turns.push({
       host: hostA.name,
       slot: "A",
-      text: `That closes out ${params.prev?.title ? `${params.prev.artist}'s "${params.prev.title}" and ` : ""}tonight's crate on ${station} (${freq}).`,
+      text: `That closes out ${params.prev?.title ? `${params.prev.artist}'s "${params.prev.title}" and ` : ""}tonight's study block on ${station} (${freq}).${attendanceSnippet}`,
     });
     if (!solo) {
       turns.push({
         host: hostB.name,
         slot: "B",
-        text: `Thanks for hanging with us in the booth.${tagline ? ` ${tagline}.` : ""} Catch you next spin.`,
+        text: `Save your tabs and notes—thanks for studying with us.${tagline ? ` ${tagline}.` : ""} Catch you next session.`,
       });
     }
   } else if (kind === "intro" && params.next) {
@@ -438,15 +450,15 @@ function buildDirectDeviceBreak(
     turns.push({
       host: hostA.name,
       slot: "A",
-      text: `Welcome to ${station} on ${freq}! I'm ${hostA.name}${solo ? "" : `, here with ${hostB.name}`}, opening tonight's ${params.trackCount || "fresh"}-record stack with ${t.artist}'s "${t.title}"${yearNote}.`,
+      text: `Welcome to ${station} on ${freq}! I'm ${hostA.name}${solo ? "" : `, here with ${hostB.name}`}.${attendanceSnippet} Opening tonight's ${params.trackCount || "fresh"}-record study stack with ${t.artist}'s "${t.title}"${yearNote}.`,
     });
     if (!solo && pacing !== "short") {
       turns.push({
         host: hostB.name,
         slot: "B",
         text: wikiFact
-          ? `Love starting here — ${wikiFact.fact}`
-          : `Honestly I've had "${t.title}" stuck in my head since breakfast—let's kick the night off right.`,
+          ? `Love starting a focus sprint here — ${wikiFact.fact}`
+          : `Honestly I've had "${t.title}" stuck in my head since my morning coffee run—let's lock into the session.`,
       });
     }
   } else if (params.next) {
@@ -499,15 +511,15 @@ function buildDirectDeviceBreak(
     } else if (pacing === "short") {
       const shortOptions: Array<Array<{ slot: "A" | "B"; text: string }>> = [
         [
-          { slot: "B", text: prev ? `Tough act to follow after "${prev.title}".` : `Cueing up our next record.` },
+          { slot: "B", text: prev ? `Tough act to follow after "${prev.title}".${attendanceSnippet}` : `Cueing up our next study record.${attendanceSnippet}` },
           { slot: "A", text: `Good thing "${next.title}" by ${next.artist} is ready right behind it.` },
         ],
         [
-          { slot: "A", text: prev ? `Clean contrast out of ${prev.artist}.` : `Setting the next mood on ${station}.` },
+          { slot: "A", text: prev ? `Clean contrast out of ${prev.artist}.` : `Resetting the focus pace on ${station}.` },
           { slot: "B", text: `Rolling "${next.title}" from ${next.artist}${next.year ? ` (${next.year})` : ""}.` },
         ],
         [
-          { slot: "B", text: `Drive-with-the-windows-down energy next with "${next.title}".` },
+          { slot: "B", text: `Late library lock-in energy next with "${next.title}".` },
           { slot: "A", text: `All yours, ${next.artist}.` },
         ],
       ];
@@ -579,6 +591,8 @@ export async function generateBreakSmart(payload: {
   callInNote?: { callerName: string; transcript: string } | null;
   clockContext?: ClockWeatherContext | null;
   isStationId?: boolean;
+  listenerCount?: number;
+  isPublicBooth?: boolean;
 }): Promise<BreakResponse | null> {
   if (hasBackendApi()) {
     try {
@@ -690,6 +704,20 @@ export async function fetchLiveRoomSmart(
     return (await res.json()) as LiveRoomState;
   } catch {
     return null;
+  }
+}
+
+export async function fetchPublicRoomsSmart(): Promise<import("../types").PublicRoomSummary[]> {
+  if (!hasBackendApi()) return [];
+  try {
+    const res = await fetch(apiUrl("/api/rooms/public"));
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      rooms?: import("../types").PublicRoomSummary[];
+    };
+    return Array.isArray(data.rooms) ? data.rooms : [];
+  } catch {
+    return [];
   }
 }
 

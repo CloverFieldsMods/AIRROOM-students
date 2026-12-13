@@ -5,13 +5,11 @@ import {
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
   classifyPressingTier,
-  getNextLockedPressingTier,
   sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import { buildSplatterVisuals, hexToRgba, RAINBOW_SPLATTER_HEXES } from "../lib/vinylAppearance";
 import type {
-  CollectedAlbum,
   DiscArtMetadata,
   PressingVariant,
   Track,
@@ -27,20 +25,9 @@ interface PressingPickerModalProps {
   allVariantsOverride?: PressingVariant[];
   unlockedTiers?: VinylPressingTier[];
   isFullAlbum?: boolean;
-  matchedAlbum?: CollectedAlbum | null;
-  profileCoins?: number;
-  isUnlockingTier?: boolean;
-  isFocusLocked?: boolean;
-  lockedAlbumTitle?: string | null;
   onClose: () => void;
   onSelectVariant: (variant: PressingVariant) => void;
   onResetAuto: () => void;
-  onUnlockTier?: (
-    album: CollectedAlbum,
-    tier: VinylPressingTier,
-    variant: PressingVariant,
-    availableTiers?: readonly VinylPressingTier[],
-  ) => Promise<void> | void;
   onOpenStoreForAlbum?: () => void;
 }
 
@@ -64,15 +51,9 @@ export default function PressingPickerModal({
   allVariantsOverride,
   unlockedTiers,
   isFullAlbum = false,
-  matchedAlbum = null,
-  profileCoins = 0,
-  isUnlockingTier = false,
-  isFocusLocked = false,
-  lockedAlbumTitle = null,
   onClose,
   onSelectVariant,
   onResetAuto,
-  onUnlockTier,
   onOpenStoreForAlbum,
 }: PressingPickerModalProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -128,23 +109,9 @@ export default function PressingPickerModal({
     return [];
   }, [allVariantsOverride, discInfo]);
 
-  const availableTiers = useMemo<VinylPressingTier[]>(() => {
-    const present = PRESSING_TIER_ORDER.filter((t) =>
-      variants.some((v) => classifyPressingTier(v) === t),
-    );
-    return present.length > 0 ? present : ["black"];
-  }, [variants]);
-
   const unlockedSet = useMemo(
     () => new Set<VinylPressingTier>(effectiveUnlockedTiers),
     [effectiveUnlockedTiers],
-  );
-  const nextLockedTier = useMemo(
-    () =>
-      isFullAlbum
-        ? null
-        : getNextLockedPressingTier(effectiveUnlockedTiers, availableTiers),
-    [isFullAlbum, effectiveUnlockedTiers, availableTiers],
   );
 
   const filtered = useMemo(() => {
@@ -241,13 +208,9 @@ export default function PressingPickerModal({
             {/* Progression Status Strip */}
             <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ps-muted)]">
-                {isFullAlbum ? (
-                  "Full album owned — all verified Discogs & vault pressings unlocked & playable."
-                ) : (
-                  <>
-                    Order: Black → Color (10c) → Translucent (15c) → Splatter (20c) → Liquid (25c)
-                  </>
-                )}
+                {isFullAlbum
+                  ? "Full album owned — all verified Discogs & vault pressings unlocked & playable."
+                  : "Vinyl editions and pressing tiers are collected exclusively in the Record Store."}
               </span>
               {!isFullAlbum && onOpenStoreForAlbum && (
                 <button
@@ -258,7 +221,7 @@ export default function PressingPickerModal({
                   }}
                   className="text-xs font-semibold text-[var(--ps-ink)] underline underline-offset-4 hover:opacity-80 whitespace-nowrap"
                 >
-                  Buy full album to unlock all →
+                  Open Record Store →
                 </button>
               )}
             </div>
@@ -314,16 +277,6 @@ export default function PressingPickerModal({
                     const tier = classifyPressingTier(variant);
                     const tierMeta = PRESSING_TIER_META[tier];
                     const isUnlocked = unlockedSet.has(tier);
-                    const isNextLocked = nextLockedTier === tier;
-                    const tierPos = availableTiers.indexOf(tier);
-                    const prevTierIdx = Math.max(0, tierPos - 1);
-                    const prevTierLabel =
-                      PRESSING_TIER_META[availableTiers[prevTierIdx] ?? "black"].shortLabel;
-                    const canUnlockNow =
-                      Boolean(matchedAlbum && onUnlockTier && isNextLocked) &&
-                      !isFocusLocked &&
-                      profileCoins >= tierMeta.price &&
-                      !isUnlockingTier;
 
                     const isSelected = selectedVariant
                       ? selectedVariant.id === variant.id
@@ -446,31 +399,10 @@ export default function PressingPickerModal({
                                   Apply
                                 </button>
                               )
-                            ) : isNextLocked && matchedAlbum && onUnlockTier ? (
-                              <button
-                                type="button"
-                                disabled={!canUnlockNow}
-                                onClick={() =>
-                                  void onUnlockTier(matchedAlbum, tier, variant, availableTiers)
-                                }
-                                className="px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold font-mono tabular-nums disabled:opacity-45 whitespace-nowrap"
-                              >
-                                {isUnlockingTier
-                                  ? "Unlocking…"
-                                  : profileCoins >= tierMeta.price
-                                    ? `Unlock · ${tierMeta.price}c`
-                                    : `Need ${tierMeta.price - profileCoins}c`}
-                              </button>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--ps-muted)] whitespace-nowrap">
                                 <Lock className="w-3 h-3" aria-hidden="true" />
-                                <span>
-                                  {lockedAlbumTitle
-                                    ? `Finish "${lockedAlbumTitle}" first`
-                                    : matchedAlbum
-                                      ? `Unlock ${prevTierLabel} first`
-                                      : "Collect album"}
-                                </span>
+                                <span>In Store</span>
                               </span>
                             )}
                           </div>

@@ -71,6 +71,8 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       stationTagline?: string;
       nonce?: string;
       bridgeContext?: unknown;
+      listenerCount?: unknown;
+      isPublicBooth?: unknown;
     };
 
     const prev = body?.prev ?? null;
@@ -109,6 +111,11 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       typeof body?.nonce === "string" && body.nonce.trim()
         ? body.nonce.trim().slice(0, 48)
         : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const listenerCount =
+      typeof body?.listenerCount === "number" && Number.isFinite(body.listenerCount)
+        ? Math.max(0, Math.min(10000, Math.floor(body.listenerCount)))
+        : undefined;
+    const isPublicBooth = Boolean(body?.isPublicBooth);
     const rawBridge =
       body?.bridgeContext && typeof body.bridgeContext === "object"
         ? (body.bridgeContext as Record<string, unknown>)
@@ -169,7 +176,8 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
     const bridgeSig = bridgeContext
       ? `${bridgeContext.mode}:${bridgeContext.fromTrackId}->${bridgeContext.toTrackId}`
       : "";
-    const cacheKey = `${nonce}|${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${deepDive ? "deep" : "std"}`;
+    const audienceSig = listenerCount !== undefined ? `L${listenerCount}:${isPublicBooth ? "pub" : "priv"}` : "";
+    const cacheKey = `${nonce}|${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${deepDive ? "deep" : "std"}`;
     const cached = breakCache.get(cacheKey);
     if (cached && cached.audio) {
       sendJson(res, 200, cached);
@@ -190,6 +198,8 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       stationFrequency,
       stationTagline,
       bridgeContext,
+      listenerCount,
+      isPublicBooth,
     });
 
     try {

@@ -5,12 +5,16 @@ import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import { sanitizeHostDuo } from "../src/lib/hosts.ts";
 import { sanitizeStudioSettings } from "../src/lib/studioSettings.ts";
+import { lookupPlaylist } from "./itunes.ts";
+import { generateBanterScript } from "./llm.ts";
 import type {
   BanterMode,
   BanterTurn,
   LiveRoomState,
   PlaybackPhase,
   PressingVariant,
+  PublicRoomCheckIn,
+  PublicRoomSummary,
   ShareSnapshotPayload,
   Track,
 } from "../src/types.ts";
@@ -19,6 +23,23 @@ const DATA_DIR = path.resolve(process.cwd(), ".pop-studio-data");
 const SNAPSHOTS_FILE = path.join(DATA_DIR, "snapshots.json");
 const MAX_SNAPSHOTS = 400;
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
+export const PUBLIC_COMMONS_ROOM_ID = "campus-study-booth";
+const COMMONS_BREAK_MS = 10_000;
+const COMMONS_TRACK_MS = 32_000;
+const COMMONS_SEED_QUERY = [
+  "Frank Ocean - Pink + White",
+  "Clairo - Sofia",
+  "Nujabes - Feather",
+  "Steve Lacy - Bad Habit",
+  "Faye Webster - Kingston",
+  "Men I Trust - Show Me How",
+  "Tame Impala - Borderline",
+  "SZA - Snooze",
+  "Mac DeMarco - Chamber of Reflection",
+  "Mitski - My Love Mine All Mine",
+  "Kaytranada - 10%",
+  "Sabrina Carpenter - Espresso",
+].join("\n");
 
 interface StoredSnapshot extends ShareSnapshotPayload {
   id: string;
@@ -220,6 +241,28 @@ function sanitizeTurnsList(raw: unknown): BanterTurn[] {
   return out;
 }
 
+function sanitizeCheckIns(raw: unknown): PublicRoomCheckIn[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PublicRoomCheckIn[] = [];
+  for (const item of raw.slice(-24)) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Partial<PublicRoomCheckIn>;
+    const alias = typeof row.alias === "string" ? row.alias.trim().slice(0, 32) : "";
+    const focusGoal = typeof row.focusGoal === "string" ? row.focusGoal.trim().slice(0, 90) : "";
+    if (!alias && !focusGoal) continue;
+    out.push({
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, 24) : generateShortId(8),
+      alias: alias || "Student",
+      focusGoal: focusGoal || "Deep focus session",
+      createdAt:
+        typeof row.createdAt === "number" && Number.isFinite(row.createdAt)
+          ? row.createdAt
+          : Date.now(),
+    });
+  }
+  return out;
+}
+
 function sanitizeRoomPhase(raw: unknown): PlaybackPhase {
   if (
     raw === "loading-break" ||
@@ -293,9 +336,261 @@ function buildSanitizedRoomState(
       typeof patch.statusLine === "string"
         ? patch.statusLine.slice(0, 120)
         : prev?.statusLine,
+    isPublic:
+      typeof patch.isPublic === "boolean" ? patch.isPublic : prev?.isPublic ?? false,
+    isServerManaged: prev?.isServerManaged ?? Boolean(patch.isServerManaged),
+    vibeTag:
+      typeof patch.vibeTag === "string" && patch.vibeTag.trim()
+        ? patch.vibeTag.trim().slice(0, 64)
+        : prev?.vibeTag,
+    trackStartedAt:
+      typeof patch.trackStartedAt === "number" && Number.isFinite(patch.trackStartedAt)
+        ? patch.trackStartedAt
+        : prev?.trackStartedAt,
+    checkIns:
+      patch.checkIns !== undefined
+        ? sanitizeCheckIns(patch.checkIns)
+        : prev?.checkIns ?? [],
     listenerCount,
     updatedAt: Date.now(),
   };
+}
+
+let commonsInitPromise: Promise<RoomRecord | null> | null = null;
+let commonsCycleTimer: ReturnType<typeof setTimeout> | null = null;
+let commonsCycleActive = false;
+
+function stopCommonsBroadcastLoop(): void {
+  commonsCycleActive = false;
+  if (commonsCycleTimer) {
+    clearTimeout(commonsCycleTimer);
+    commonsCycleTimer = null;
+  }
+  const commons = liveRooms.get(PUBLIC_COMMONS_ROOM_ID);
+  if (commons && commons.clients.size === 0) {
+    commons.state = {
+      ...commons.state,
+      phase: "idle",
+      isPlaying: false,
+      activeTurnIndex: -1,
+      listenerCount: 0,
+      updatedAt: Date.now(),
+    };
+  }
+}
+
+async function runCommonsBroadcastStep(isInitialJoin = false): Promise<void> {
+  const commons = liveRooms.get(PUBLIC_COMMONS_ROOM_ID);
+  if (!commons || commons.clients.size === 0 || commons.state.tracks.length === 0) {
+    stopCommonsBroadcastLoop();
+    return;
+  }
+
+  commonsCycleActive = true;
+  const tracks = commons.state.tracks;
+  const prevIdx = (commons.state.currentIndex - 1 + tracks.length) % tracks.length;
+  const nextTrack = tracks[commons.state.currentIndex] ?? tracks[0];
+  const prevTrack = isInitialJoin ? null : tracks[prevIdx] ?? null;
+  const upcomingTrack = tracks[(commons.state.currentIndex + 1) % tracks.length] ?? null;
+  const activeCount = commons.clients.size;
+
+  let turns = commons.state.turns;
+  try {
+    const script = await generateBanterScript(prevTrack, nextTrack, false, {
+      kind: isInitialJoin ? "intro" : "break",
+      showName: commons.state.showName,
+      trackCount: tracks.length,
+      trackIndex: commons.state.currentIndex,
+      upcomingTrack,
+      hosts: commons.state.hosts,
+      hostFormat: commons.state.settings.hostFormat,
+      banterLength: "short",
+      customVibe: "Studying students 18-26 in the shared campus listening booth",
+      stationFrequency: commons.state.settings.stationFrequency,
+      stationTagline: commons.state.settings.stationTagline,
+      listenerCount: activeCount,
+      isPublicBooth: true,
+    });
+    if (script.turns.length > 0) {
+      turns = script.turns;
+    }
+  } catch {
+    // Keep previous turns if generator momentarily errors
+  }
+
+  // Re-check clients after async generation
+  if (commons.clients.size === 0) {
+    stopCommonsBroadcastLoop();
+    return;
+  }
+
+  const liveCountAfterGen = commons.clients.size;
+  const countLabel =
+    liveCountAfterGen === 1
+      ? "Today we have 1 listener tuned into the Public Booth"
+      : `Today we have ${liveCountAfterGen} listeners tuned into the Public Booth`;
+
+  commons.lastActivityAt = Date.now();
+  commons.state = {
+    ...commons.state,
+    phase: "playing-break",
+    isPlaying: true,
+    turns,
+    activeTurnIndex: turns.length > 0 ? 0 : -1,
+    statusLine: countLabel,
+    listenerCount: liveCountAfterGen,
+    updatedAt: Date.now(),
+  };
+  broadcastRoomState(commons);
+
+  if (commonsCycleTimer) clearTimeout(commonsCycleTimer);
+  commonsCycleTimer = setTimeout(() => {
+    const room = liveRooms.get(PUBLIC_COMMONS_ROOM_ID);
+    if (!room || room.clients.size === 0) {
+      stopCommonsBroadcastLoop();
+      return;
+    }
+    const now = Date.now();
+    const count = room.clients.size;
+    room.lastActivityAt = now;
+    room.state = {
+      ...room.state,
+      phase: "playing-track",
+      isPlaying: true,
+      currentTime: 0,
+      duration: 30,
+      trackStartedAt: now,
+      activeTurnIndex: -1,
+      statusLine:
+        count === 1
+          ? "Today we have 1 listener in the Public Booth"
+          : `Today we have ${count} listeners in the Public Booth`,
+      listenerCount: count,
+      updatedAt: now,
+    };
+    broadcastRoomState(room);
+
+    commonsCycleTimer = setTimeout(() => {
+      const nextRoom = liveRooms.get(PUBLIC_COMMONS_ROOM_ID);
+      if (!nextRoom || nextRoom.clients.size === 0 || nextRoom.state.tracks.length === 0) {
+        stopCommonsBroadcastLoop();
+        return;
+      }
+      nextRoom.state = {
+        ...nextRoom.state,
+        currentIndex: (nextRoom.state.currentIndex + 1) % nextRoom.state.tracks.length,
+        updatedAt: Date.now(),
+      };
+      void runCommonsBroadcastStep(false);
+    }, COMMONS_TRACK_MS);
+    commonsCycleTimer.unref?.();
+  }, COMMONS_BREAK_MS);
+  commonsCycleTimer.unref?.();
+}
+
+export async function ensureCampusPublicBoothReady(): Promise<RoomRecord | null> {
+  const existing = liveRooms.get(PUBLIC_COMMONS_ROOM_ID);
+  if (existing && existing.state.tracks.length > 0) {
+    return existing;
+  }
+  if (commonsInitPromise) {
+    return commonsInitPromise;
+  }
+
+  commonsInitPromise = (async () => {
+    try {
+      const playlist = await lookupPlaylist(COMMONS_SEED_QUERY);
+      const playableTracks = sanitizeTrackList(playlist.tracks).filter(
+        (t) => Boolean(t.preview || t.youtubeId),
+      );
+      if (playableTracks.length === 0) {
+        return null;
+      }
+
+      const hosts = sanitizeHostDuo(undefined);
+      const settings = sanitizeStudioSettings({
+        hostFormat: "duo",
+        banterLength: "short",
+        stationFrequency: "99.3 FM",
+        stationTagline: "Campus Study Commons · Ages 18-26",
+        customVibe: "Late-night campus study sprint, warm synth & indie focus tracks",
+      });
+
+      let initialTurns: BanterTurn[] = [
+        {
+          host: hosts[0].name,
+          slot: "A",
+          text: "Welcome to AIRROOM Campus Commons — pull up a chair, drop your focus goal, and lock in for this study block.",
+        },
+        {
+          host: hosts[1].name,
+          slot: "B",
+          text: `First up on deck is "${playableTracks[0].title}" by ${playableTracks[0].artist}. Headphones on, tabs cleared, let's work.`,
+        },
+      ];
+      try {
+        const script = await generateBanterScript(null, playableTracks[0], false, {
+          kind: "intro",
+          showName: "AIRROOM Campus Commons",
+          trackCount: playableTracks.length,
+          trackIndex: 0,
+          upcomingTrack: playableTracks[1] ?? null,
+          hosts,
+          hostFormat: "duo",
+          banterLength: "short",
+          customVibe: "Studying students 18-26 in the shared campus listening booth",
+          stationFrequency: settings.stationFrequency,
+          stationTagline: settings.stationTagline,
+          listenerCount: 0,
+          isPublicBooth: true,
+        });
+        if (script.turns.length > 0) {
+          initialTurns = script.turns;
+        }
+      } catch {
+        // Keep clean fallback intro
+      }
+
+      const state = buildSanitizedRoomState(
+        PUBLIC_COMMONS_ROOM_ID,
+        null,
+        {
+          showName: "AIRROOM Campus Commons",
+          banterMode: "every",
+          tracks: playableTracks,
+          currentIndex: 0,
+          phase: "idle",
+          isPlaying: false,
+          turns: initialTurns,
+          activeTurnIndex: -1,
+          hosts,
+          settings,
+          isPublic: true,
+          isServerManaged: true,
+          vibeTag: "Campus Study Commons · Ages 18–26",
+          statusLine: "Open study booth · Join to tune in together",
+          checkIns: [],
+        },
+        0,
+      );
+
+      const record: RoomRecord = {
+        roomId: PUBLIC_COMMONS_ROOM_ID,
+        hostKey: generateShortId(24),
+        state,
+        clients: new Set(),
+        lastActivityAt: Date.now(),
+      };
+      liveRooms.set(PUBLIC_COMMONS_ROOM_ID, record);
+      return record;
+    } catch {
+      return null;
+    } finally {
+      commonsInitPromise = null;
+    }
+  })();
+
+  return commonsInitPromise;
 }
 
 export function createLiveRoom(
@@ -303,7 +598,12 @@ export function createLiveRoom(
 ): { roomId: string; hostKey: string; state: LiveRoomState } {
   const roomId = generateShortId(7);
   const hostKey = generateShortId(18);
-  const state = buildSanitizedRoomState(roomId, null, initialPatch, 1);
+  const state = buildSanitizedRoomState(
+    roomId,
+    null,
+    { ...initialPatch, isServerManaged: false },
+    0,
+  );
 
   liveRooms.set(roomId, {
     roomId,
@@ -319,7 +619,54 @@ export function createLiveRoom(
 export function getLiveRoomState(roomId: string): LiveRoomState | null {
   const record = liveRooms.get(roomId.trim());
   if (!record) return null;
-  return record.state;
+  return {
+    ...record.state,
+    listenerCount: record.clients.size,
+  };
+}
+
+export function listPublicRooms(): PublicRoomSummary[] {
+  const rooms: PublicRoomSummary[] = [];
+  for (const room of liveRooms.values()) {
+    if (!room.state.isPublic || room.state.tracks.length === 0) continue;
+    // Only list student-hosted public rooms that currently have an active client or were very recently created
+    if (!room.state.isServerManaged && room.clients.size === 0 && Date.now() - room.lastActivityAt > 30_000) {
+      continue;
+    }
+    const currentTrack = room.state.tracks[room.state.currentIndex] ?? room.state.tracks[0] ?? null;
+    rooms.push({
+      roomId: room.roomId,
+      showName: room.state.showName,
+      hostLabel:
+        room.state.settings.hostFormat === "solo"
+          ? room.state.hosts[0].name
+          : `${room.state.hosts[0].name} & ${room.state.hosts[1].name}`,
+      currentTrack: currentTrack
+        ? {
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            art: currentTrack.art,
+          }
+        : null,
+      listenerCount: room.clients.size,
+      isServerManaged: Boolean(room.state.isServerManaged),
+      vibeTag: room.state.vibeTag,
+      checkInCount: room.state.checkIns?.length ?? 0,
+      updatedAt: room.state.updatedAt,
+    });
+  }
+
+  rooms.sort((a, b) => {
+    if (a.isServerManaged !== b.isServerManaged) {
+      return a.isServerManaged ? -1 : 1;
+    }
+    if (b.listenerCount !== a.listenerCount) {
+      return b.listenerCount - a.listenerCount;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+
+  return rooms;
 }
 
 function broadcastRoomState(record: RoomRecord, excludeSocket?: WebSocket): void {
@@ -358,6 +705,12 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           room.clients.delete(client);
         }
       }
+      if (id === PUBLIC_COMMONS_ROOM_ID) {
+        if (room.clients.size === 0 && commonsCycleActive) {
+          stopCommonsBroadcastLoop();
+        }
+        continue;
+      }
       if (room.clients.size === 0 && now - room.lastActivityAt > ROOM_IDLE_TTL_MS) {
         liveRooms.delete(id);
       }
@@ -367,6 +720,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
 
   wss.on("close", () => {
     clearInterval(heartbeatTimer);
+    stopCommonsBroadcastLoop();
   });
 
   wss.on("connection", (ws: WebSocket) => {
@@ -376,18 +730,23 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
     const handleLeave = () => {
       if (joinedRoom && joinedClient) {
         joinedRoom.clients.delete(joinedClient);
+        const remainingCount = Math.max(0, joinedRoom.clients.size);
         joinedRoom.state = {
           ...joinedRoom.state,
-          listenerCount: Math.max(0, joinedRoom.clients.size),
+          listenerCount: remainingCount,
           updatedAt: Date.now(),
         };
-        broadcastRoomState(joinedRoom);
+        if (joinedRoom.roomId === PUBLIC_COMMONS_ROOM_ID && remainingCount === 0) {
+          stopCommonsBroadcastLoop();
+        } else {
+          broadcastRoomState(joinedRoom);
+        }
       }
       joinedRoom = null;
       joinedClient = null;
     };
 
-    ws.on("message", (rawData) => {
+    ws.on("message", async (rawData) => {
       let msg: Record<string, unknown> | null = null;
       try {
         const text = typeof rawData === "string" ? rawData : rawData.toString("utf8");
@@ -399,7 +758,10 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
 
       if (msg.type === "room:join") {
         const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
-        const record = liveRooms.get(roomId);
+        let record = liveRooms.get(roomId);
+        if (!record && roomId === PUBLIC_COMMONS_ROOM_ID) {
+          record = (await ensureCampusPublicBoothReady()) ?? undefined;
+        }
         if (!record) {
           ws.send(
             JSON.stringify({
@@ -428,9 +790,18 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         };
         record.clients.add(client);
         record.lastActivityAt = Date.now();
+        const nextCount = record.clients.size;
         record.state = {
           ...record.state,
-          listenerCount: record.clients.size,
+          listenerCount: nextCount,
+          ...(record.roomId === PUBLIC_COMMONS_ROOM_ID
+            ? {
+                statusLine:
+                  nextCount === 1
+                    ? "Today we have 1 listener tuned into Campus Commons"
+                    : `Today we have ${nextCount} listeners tuned into Campus Commons`,
+              }
+            : {}),
           updatedAt: Date.now(),
         };
 
@@ -440,6 +811,10 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         // Send full snapshot directly to joining client and broadcast updated count to peers
         ws.send(JSON.stringify({ type: "room:state", state: record.state }));
         broadcastRoomState(record, ws);
+
+        if (record.roomId === PUBLIC_COMMONS_ROOM_ID && !commonsCycleActive) {
+          void runCommonsBroadcastStep(true);
+        }
         return;
       }
 
@@ -456,18 +831,64 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           );
           return;
         }
-        const patch =
-          msg.state && typeof msg.state === "object"
-            ? (msg.state as Partial<LiveRoomState>)
-            : {};
+        const rawPatch =
+          msg.patch && typeof msg.patch === "object"
+            ? (msg.patch as Partial<LiveRoomState>)
+            : msg.state && typeof msg.state === "object"
+              ? (msg.state as Partial<LiveRoomState>)
+              : {};
         record.lastActivityAt = Date.now();
         record.state = buildSanitizedRoomState(
           record.roomId,
           record.state,
-          patch,
-          Math.max(1, record.clients.size),
+          rawPatch,
+          record.clients.size,
         );
         broadcastRoomState(record, ws);
+        return;
+      }
+
+      if (msg.type === "room:host-end") {
+        const roomId = typeof msg.roomId === "string" ? msg.roomId.trim() : "";
+        const hostKey = typeof msg.hostKey === "string" ? msg.hostKey : "";
+        const record = liveRooms.get(roomId);
+        if (!record || hostKey !== record.hostKey || record.state.isServerManaged) {
+          return;
+        }
+        const endedPayload = JSON.stringify({
+          type: "room:error",
+          message: "The host wrapped this listening booth session.",
+        });
+        for (const client of record.clients) {
+          if (client.ws !== ws && client.ws.readyState === WebSocket.OPEN) {
+            client.ws.send(endedPayload);
+          }
+        }
+        liveRooms.delete(roomId);
+        return;
+      }
+
+      if (msg.type === "room:check-in") {
+        if (!joinedRoom) return;
+        const rawAlias = typeof msg.alias === "string" ? msg.alias.trim().slice(0, 32) : "";
+        const rawGoal = typeof msg.focusGoal === "string" ? msg.focusGoal.trim().slice(0, 90) : "";
+        if (!rawAlias && !rawGoal) return;
+        const nextEntry: PublicRoomCheckIn = {
+          id: generateShortId(8),
+          alias: rawAlias || "Student",
+          focusGoal: rawGoal || "Study sprint",
+          createdAt: Date.now(),
+        };
+        const existingCheckIns = joinedRoom.state.checkIns ?? [];
+        const updatedCheckIns = [...existingCheckIns, nextEntry].slice(-24);
+        joinedRoom.lastActivityAt = Date.now();
+        joinedRoom.state = {
+          ...joinedRoom.state,
+          checkIns: updatedCheckIns,
+          listenerCount: joinedRoom.clients.size,
+          updatedAt: Date.now(),
+        };
+        broadcastRoomState(joinedRoom);
       }
     });
 

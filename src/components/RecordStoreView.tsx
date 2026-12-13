@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   Clock,
   Coins,
   Disc3,
+  Flame,
   Library,
   Lock,
   LogIn,
@@ -26,18 +27,29 @@ import {
   searchRecordStoreArtistsSmart,
 } from "../lib/apiClient";
 import {
+  CLASSIC_BLACK_PRESSING,
+  PRESSING_TIER_META,
+  PRESSING_TIER_ORDER,
   SINGLE_TRACK_PRICE,
   calculateAlbumDiscount,
   classifyPressingTier,
+  findMatchingCollectedAlbum,
   formatCountdownToMidnight,
   getLocalDateKey,
-  getLockedInProgressAlbum,
+  getNextLockedPressingTier,
   isSameAlbumIdentity,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
+  sortUnlockedPressingTiers,
 } from "../lib/recordStore";
+import {
+  computeEffectiveStreak,
+  getUnclaimedMilestoneCount,
+  mergeStreakWithSessionHistory,
+} from "../lib/studyStreaks";
 import { vinylSfx } from "../lib/sfx";
 import type {
+  AlbumPressingSpec,
   CollectedAlbum,
   PressingVariant,
   RecordStoreArtistResult,
@@ -48,9 +60,13 @@ import type {
   StudioSettings,
   StudySessionRecord,
   Track,
+  VinylPressingTier,
 } from "../types";
 import CoinShopView from "./CoinShopView";
+import StreakMilestonesView from "./StreakMilestonesView";
 import VinylSleeveVisual from "./VinylSleeveVisual";
+
+export type RecordStoreTab = "records" | "cosmetics" | "streaks";
 
 interface RecordStoreViewProps {
   profile: StudentProfile;
@@ -65,13 +81,24 @@ interface RecordStoreViewProps {
   isPurchasingAlbumId: string | null;
   isPurchasingTrackId: string | null;
   isPurchasingCosmeticId: ShopItemId | null;
+  isUnlockingPressingId?: string | null;
+  claimingMilestoneId: string | null;
+  requestedTab?: RecordStoreTab;
+  requestedTabNonce?: number;
   shopError: string | null;
   prefersReducedMotion: boolean;
   onRefreshDaily: () => void;
   onPurchaseAlbum: (offer: RecordStoreOffer) => Promise<boolean>;
   onPurchaseSingleTrack: (offer: RecordStoreOffer, track: Track) => Promise<boolean>;
+  onUnlockPressingTier?: (
+    album: CollectedAlbum,
+    tier: VinylPressingTier,
+    pressingSpec: AlbumPressingSpec,
+    availableTiers?: readonly VinylPressingTier[],
+  ) => Promise<boolean>;
   onPurchaseCosmetic: (item: ShopItem) => void;
   onEquipCosmetic: (item: ShopItem) => void;
+  onClaimMilestone: (milestoneId: string) => Promise<boolean>;
   onOpenShelf: () => void;
   onOpenBooth: () => void;
   onSignIn: () => void;
@@ -93,19 +120,39 @@ export default function RecordStoreView({
   isPurchasingAlbumId,
   isPurchasingTrackId,
   isPurchasingCosmeticId,
+  isUnlockingPressingId = null,
+  claimingMilestoneId,
+  requestedTab,
+  requestedTabNonce,
   shopError,
   prefersReducedMotion,
   onRefreshDaily,
   onPurchaseAlbum,
   onPurchaseSingleTrack,
+  onUnlockPressingTier,
   onPurchaseCosmetic,
   onEquipCosmetic,
+  onClaimMilestone,
   onOpenShelf,
   onOpenBooth,
   onSignIn,
   onRedeemPromoCode,
 }: RecordStoreViewProps) {
-  const [storeTab, setStoreTab] = useState<"records" | "cosmetics">("records");
+  const [storeTab, setStoreTab] = useState<RecordStoreTab>(
+    requestedTab ?? "records",
+  );
+  useEffect(() => {
+    if (requestedTab) {
+      setStoreTab(requestedTab);
+    }
+  }, [requestedTab, requestedTabNonce]);
+
+  const effectiveStreakSeed = mergeStreakWithSessionHistory(
+    profile.streakState,
+    sessions,
+  );
+  const streakSummary = computeEffectiveStreak(effectiveStreakSeed);
+  const unclaimedStreakCount = getUnclaimedMilestoneCount(effectiveStreakSeed);
   const [countdown, setCountdown] = useState(() => formatCountdownToMidnight());
   const [wildcardQuery, setWildcardQuery] = useState("");
   const [promoBanner, setPromoBanner] = useState<{
@@ -140,6 +187,22 @@ export default function RecordStoreView({
   const todayKey = getLocalDateKey();
   const wildcardUsedToday =
     profile.dailyStoreState?.wildcardUsedDate === todayKey;
+  const lockedWildcard =
+    profile.dailyStoreState?.dateKey === todayKey &&
+    profile.dailyStoreState?.wildcardUsedDate === todayKey
+      ? profile.dailyStoreState.lockedWildcard ?? null
+      : null;
+
+  useEffect(() => {
+    if (wildcardUsedToday) {
+      setWildcardQuery("");
+      setWildcardArtists([]);
+      setWildcardAlbums([]);
+      setSelectedWildcardArtist(null);
+      setSelectedArtistAlbums([]);
+      setHasSearchedWildcard(false);
+    }
+  }, [wildcardUsedToday]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -359,54 +422,54 @@ export default function RecordStoreView({
     ...profile.tasteProfile.topArtists.slice(0, 2),
   ];
 
-  const lockedAlbum = getLockedInProgressAlbum(collectedAlbums);
-
-  const handleOpenLockedAlbumModal = () => {
-    if (!lockedAlbum) return;
-    const matchingDaily = dailyOffers.find((d) =>
-      isSameAlbumIdentity(d, lockedAlbum),
-    );
-    if (matchingDaily) {
-      void handleInspectOffer(matchingDaily);
-      return;
-    }
-    const totalNeeded = Math.max(
-      lockedAlbum.trackCount,
-      lockedAlbum.totalAlbumTracks || lockedAlbum.tracks.length || 1,
-    );
-    const hasAllTracksAlready =
-      lockedAlbum.tracks.length >= totalNeeded && totalNeeded > 1;
-    void handleInspectOffer({
-      offerId: `locked-${lockedAlbum.id}`,
-      collectionId: lockedAlbum.collectionId,
-      title: lockedAlbum.title,
-      artist: lockedAlbum.artist,
-      year: lockedAlbum.year,
-      genre: lockedAlbum.genre,
-      art: lockedAlbum.art,
-      trackCount: totalNeeded,
-      tracks: hasAllTracksAlready ? lockedAlbum.tracks : [],
-      pressing: lockedAlbum.pressing,
-      price: 40,
-      rationale: "Finish completing this album to unlock buying from other albums.",
-      isWildcardSlot: false,
+  const lockedWildcardOffer = useMemo<RecordStoreOffer | null>(() => {
+    if (!lockedWildcard) return null;
+    const matched = findMatchingCollectedAlbum(collectedAlbums, {
+      collectionId: lockedWildcard.collectionId,
+      artist: lockedWildcard.artist,
+      title: lockedWildcard.title,
     });
-  };
+    const totalCount = Math.max(
+      lockedWildcard.trackCount,
+      matched?.totalAlbumTracks ?? 1,
+    );
+    return {
+      offerId: `wildcard-locked-${lockedWildcard.collectionId}`,
+      collectionId: lockedWildcard.collectionId,
+      title: lockedWildcard.title,
+      artist: lockedWildcard.artist,
+      year: lockedWildcard.year || matched?.year || "",
+      genre: lockedWildcard.genre || matched?.genre || "Music",
+      art: lockedWildcard.art || matched?.art || null,
+      trackCount: totalCount,
+      tracks:
+        matched && matched.tracks.length >= totalCount && totalCount > 1
+          ? matched.tracks
+          : [],
+      pressing: matched?.pressing ?? { ...CLASSIC_BLACK_PRESSING },
+      price: 40,
+      rationale:
+        "Locked to your own album choice for today · resets at midnight.",
+      isWildcardSlot: true,
+    };
+  }, [lockedWildcard, collectedAlbums]);
+
+  const lockedWildcardDiscount = useMemo(
+    () =>
+      lockedWildcardOffer
+        ? calculateAlbumDiscount(lockedWildcardOffer, collectedAlbums)
+        : null,
+    [lockedWildcardOffer, collectedAlbums],
+  );
 
   const inspectedDiscount = inspectedOffer
     ? calculateAlbumDiscount(inspectedOffer, collectedAlbums)
     : null;
   const inspectedOwned = Boolean(inspectedDiscount?.isOwnedFull);
-  const inspectedLockedToOther = Boolean(
-    inspectedOffer &&
-      lockedAlbum &&
-      !isSameAlbumIdentity(inspectedOffer, lockedAlbum),
-  );
   const inspectedWildcardBlocked = Boolean(
     inspectedOffer?.isWildcardSlot &&
       wildcardUsedToday &&
-      !inspectedOwned &&
-      !inspectedDiscount?.matchedAlbum,
+      (!lockedWildcard || !isSameAlbumIdentity(inspectedOffer, lockedWildcard)),
   );
   const inspectedEffectivePrice = inspectedDiscount?.finalPrice ?? inspectedOffer?.price ?? 0;
   const inspectedCanAfford = inspectedOffer
@@ -494,23 +557,31 @@ export default function RecordStoreView({
 
           <div className="h-8 w-px bg-[var(--ps-border)]" aria-hidden="true" />
 
-          <div>
+          <button
+            type="button"
+            onClick={() => {
+              vinylSfx.playSoftSwitch();
+              setStoreTab("streaks");
+            }}
+            className="text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded-lg"
+          >
             <p className="text-[11px] font-medium text-[var(--ps-muted)]">
-              Focus Time
+              Study Streak
             </p>
-            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)]">
-              {profile.totalStudyMinutes}m
+            <p className="font-display text-xl font-semibold font-mono tabular-nums text-[var(--ps-ink)] flex items-center gap-1 group-hover:underline">
+              <Flame className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+              <span>{streakSummary.activeStreak}d</span>
             </p>
-          </div>
+          </button>
         </div>
       </div>
 
-      {/* Mode Switcher: Daily Record Store vs Studio Cosmetics */}
+      {/* Mode Switcher: Daily Record Store vs Studio Cosmetics vs Streaks & Milestones */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Store sections"
-          className="inline-flex items-center gap-0.5 p-1 rounded-full obsidian-dock"
+          className="inline-flex flex-wrap items-center gap-0.5 p-1 rounded-full obsidian-dock"
         >
           <button
             type="button"
@@ -545,6 +616,27 @@ export default function RecordStoreView({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Studio Cosmetics</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={storeTab === "streaks"}
+            onClick={() => {
+              vinylSfx.playSoftSwitch();
+              setStoreTab("streaks");
+            }}
+            className={
+              storeTab === "streaks"
+                ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#111318] text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+                : "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-white/75 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            }
+          >
+            <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {unclaimedStreakCount > 0
+                ? `Streaks & Rewards (${unclaimedStreakCount})`
+                : "Streaks & Rewards"}
+            </span>
           </button>
         </div>
 
@@ -604,26 +696,6 @@ export default function RecordStoreView({
         </div>
       )}
 
-      {lockedAlbum && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <span className="flex items-center gap-2 font-medium">
-            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-            <span>
-              Album lock active: finish completing{" "}
-              <strong className="font-semibold">&ldquo;{lockedAlbum.title}&rdquo;</strong>{" "}
-              ({lockedAlbum.tracks.length}/{Math.max(lockedAlbum.trackCount, lockedAlbum.totalAlbumTracks)} tracks) before buying from another album.
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={handleOpenLockedAlbumModal}
-            className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-          >
-            Finish &ldquo;{lockedAlbum.title}&rdquo;
-          </button>
-        </div>
-      )}
-
       {shopError && (
         <div
           role="alert"
@@ -633,7 +705,18 @@ export default function RecordStoreView({
         </div>
       )}
 
-      {storeTab === "cosmetics" ? (
+      {storeTab === "streaks" ? (
+        <StreakMilestonesView
+          profile={profile}
+          sessions={sessions}
+          collectedAlbums={collectedAlbums}
+          isFocusLocked={isFocusLocked}
+          claimingMilestoneId={claimingMilestoneId}
+          onClaimMilestone={onClaimMilestone}
+          onOpenBooth={onOpenBooth}
+          onOpenShelf={onOpenShelf}
+        />
+      ) : storeTab === "cosmetics" ? (
         <CoinShopView
           profile={profile}
           settings={settings}
@@ -714,9 +797,6 @@ export default function RecordStoreView({
                   const owned = discount.isOwnedFull;
                   const canAfford = profile.coins >= discount.finalPrice;
                   const busy = isPurchasingAlbumId === offer.offerId;
-                  const lockedToOther = Boolean(
-                    lockedAlbum && !isSameAlbumIdentity(offer, lockedAlbum),
-                  );
 
                   return (
                     <article
@@ -813,19 +893,15 @@ export default function RecordStoreView({
                         ) : (
                           <button
                             type="button"
-                            disabled={
-                              isFocusLocked || lockedToOther || !canAfford || busy
-                            }
+                            disabled={isFocusLocked || !canAfford || busy}
                             onClick={() => void onPurchaseAlbum(offer)}
                             className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                           >
                             {busy
                               ? "Buying…"
-                              : lockedToOther
-                                ? "Locked to active album"
-                                : canAfford
-                                  ? `${discount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${discount.finalPrice}c`
-                                  : `Need ${discount.finalPrice - profile.coins}c`}
+                              : canAfford
+                                ? `${discount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${discount.finalPrice}c`
+                                : `Need ${discount.finalPrice - profile.coins}c`}
                           </button>
                         )}
                       </div>
@@ -834,26 +910,183 @@ export default function RecordStoreView({
                 })}
 
             {/* 6th Card: Wildcard Selection ("Your own album choice") */}
-            <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border-2 border-dashed border-[var(--ps-border)]">
-              <div className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
-                  <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                    <span>Wildcard selection</span>
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
-                    40–50 coins
-                  </span>
+            {lockedWildcardOffer && lockedWildcardDiscount ? (
+              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border border-[var(--ps-border)]">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
+                      <Lock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                      <span>Your own album choice · Locked</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                      {lockedWildcardDiscount.hasOwnedTracks &&
+                        !lockedWildcardDiscount.isOwnedFull && (
+                          <span className="line-through text-[var(--ps-muted)] font-normal">
+                            {lockedWildcardDiscount.basePrice}c
+                          </span>
+                        )}
+                      <span>
+                        {lockedWildcardDiscount.isOwnedFull
+                          ? "Owned"
+                          : `${lockedWildcardDiscount.finalPrice} coins`}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div
+                    onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                    className="flex items-center justify-center py-2 cursor-pointer"
+                  >
+                    <VinylSleeveVisual
+                      art={lockedWildcardOffer.art}
+                      title={lockedWildcardOffer.title}
+                      artist={lockedWildcardOffer.artist}
+                      pressing={lockedWildcardOffer.pressing}
+                      size="md"
+                      peek
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                      className="text-left block w-full group focus-visible:outline-none"
+                    >
+                      <h3 className="font-display text-base font-semibold text-[var(--ps-ink)] truncate group-hover:underline">
+                        {lockedWildcardOffer.title}
+                      </h3>
+                      <p className="text-xs font-medium text-[var(--ps-muted)] truncate">
+                        {lockedWildcardOffer.artist}
+                      </p>
+                    </button>
+
+                    <p className="mt-1.5 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums truncate">
+                      {[
+                        lockedWildcardOffer.genre,
+                        lockedWildcardOffer.year,
+                        `${lockedWildcardDiscount.totalTrackCount} tracks`,
+                        lockedWildcardDiscount.hasOwnedTracks &&
+                        !lockedWildcardDiscount.isOwnedFull
+                          ? `${lockedWildcardDiscount.ownedTrackCount}/${lockedWildcardDiscount.totalTrackCount} owned`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+
+                    <p className="mt-1 text-[11px] text-[var(--ps-muted)] truncate">
+                      {lockedWildcardOffer.pressing.editionLabel}
+                    </p>
+
+                    <p className="mt-1.5 text-xs text-[var(--ps-ink)]/85 leading-relaxed">
+                      {lockedWildcardDiscount.isOwnedFull
+                        ? "Full edition collected on your shelf · unlocks a new wildcard choice at midnight."
+                        : "Locked to today's choice · finish buying remaining tracks or complete the full release before midnight."}
+                    </p>
+                  </div>
                 </div>
 
-                <div>
-                  <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-                    Your own album choice
-                  </h3>
-                  <p className="mt-1 text-xs text-[var(--ps-muted)] leading-relaxed">
-                    Search any artist or album outside today&apos;s 5 recommendations, inspect tracks &amp; real Discogs pressings, and claim one wildcard pressing per 24h cycle.
-                  </p>
+                <div className="space-y-3">
+                  <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                      className="px-3 py-1.5 rounded-full liquid-glass-control text-xs font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
+                    >
+                      Preview &amp; Tracks
+                    </button>
+
+                    {lockedWildcardDiscount.isOwnedFull ? (
+                      <button
+                        type="button"
+                        onClick={onOpenShelf}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>On Shelf</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          isFocusLocked ||
+                          profile.coins < lockedWildcardDiscount.finalPrice ||
+                          isPurchasingAlbumId === lockedWildcardOffer.offerId
+                        }
+                        onClick={() => void onPurchaseAlbum(lockedWildcardOffer)}
+                        className="px-3.5 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {isPurchasingAlbumId === lockedWildcardOffer.offerId
+                          ? "Buying…"
+                          : profile.coins >= lockedWildcardDiscount.finalPrice
+                            ? `${lockedWildcardDiscount.hasOwnedTracks ? "Complete Full Album" : "Buy Full Album"} · ${lockedWildcardDiscount.finalPrice}c`
+                            : `Need ${lockedWildcardDiscount.finalPrice - profile.coins}c`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
+                    <span className="font-mono tabular-nums">
+                      Resets in {countdown}
+                    </span>
+                    <span>1 pick / day</span>
+                  </div>
                 </div>
+              </article>
+            ) : wildcardUsedToday ? (
+              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border border-[var(--ps-border)]">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
+                      <Lock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                      <span>Wildcard selection · Claimed</span>
+                    </span>
+                    <span className="font-mono tabular-nums">1 pick / day</span>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
+                      Your own album choice
+                    </h3>
+                    <p className="mt-1.5 text-xs text-[var(--ps-muted)] leading-relaxed">
+                      Today&apos;s wildcard pick has already been used. A new pick unlocks at midnight.
+                    </p>
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
+                  <span className="font-mono tabular-nums">
+                    Resets in {countdown}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenShelf}
+                    className="font-semibold text-[var(--ps-ink)] hover:underline"
+                  >
+                    View Shelf
+                  </button>
+                </div>
+              </article>
+            ) : (
+              <article className="liquid-glass-surface rounded-[24px] p-5 flex flex-col justify-between gap-4 border-2 border-dashed border-[var(--ps-border)]">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ps-muted)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--ps-ink)] font-semibold">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                      <span>Wildcard selection</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
+                      40–50 coins
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
+                      Your own album choice
+                    </h3>
+                    <p className="mt-1 text-xs text-[var(--ps-muted)] leading-relaxed">
+                      Search any album, EP, or single outside today&apos;s 5 recommendations. Purchasing a track or full release locks this slot onto that choice until midnight.
+                    </p>
+                  </div>
 
                 <form onSubmit={handleWildcardSearch} className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -1111,14 +1344,11 @@ export default function RecordStoreView({
               </div>
 
               <div className="pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)]">
-                <span>
-                  {wildcardUsedToday
-                    ? `Today's wildcard claimed · resets in ${countdown}`
-                    : "1 wildcard pick available today"}
-                </span>
+                <span>1 wildcard pick available today</span>
                 <span className="font-mono tabular-nums">Free preview</span>
               </div>
             </article>
+            )}
           </div>
         </div>
       )}
@@ -1289,6 +1519,71 @@ export default function RecordStoreView({
                             No special colored or vault pressing verified on Discogs or MusicBrainz — Classic Black 180g standard pressing shown.
                           </p>
                         )}
+                      {inspectedDiscount?.matchedAlbum && !inspectedOwned && (() => {
+                        const matchedAlbum = inspectedDiscount.matchedAlbum;
+                        const unlockedTiers = sortUnlockedPressingTiers(
+                          matchedAlbum.unlockedPressingTiers,
+                        );
+                        const selectedTier = classifyPressingTier(inspectedOffer.pressing);
+                        const availableTiers = PRESSING_TIER_ORDER.filter((t) =>
+                          inspectedVariants.some((v) => classifyPressingTier(v) === t),
+                        );
+                        const nextLockedTier = getNextLockedPressingTier(
+                          unlockedTiers,
+                          availableTiers.length > 0 ? availableTiers : PRESSING_TIER_ORDER,
+                        );
+                        const selectedTierUnlocked = unlockedTiers.includes(selectedTier);
+                        const selectedTierMeta = PRESSING_TIER_META[selectedTier];
+                        const isUnlockingThis =
+                          isUnlockingPressingId === `${matchedAlbum.id}:${selectedTier}`;
+
+                        if (selectedTierUnlocked) {
+                          return (
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                              {selectedTierMeta.label} unlocked on your shelf.
+                            </p>
+                          );
+                        }
+                        if (selectedTier === nextLockedTier && onUnlockPressingTier) {
+                          const canAffordTier = profile.coins >= selectedTierMeta.price;
+                          return (
+                            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ps-border)]">
+                              <span className="text-[11px] text-[var(--ps-muted)]">
+                                Or unlock {selectedTierMeta.label} now, or complete the full release for all tiers.
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isFocusLocked || !canAffordTier || isUnlockingThis}
+                                onClick={() =>
+                                  void onUnlockPressingTier(
+                                    matchedAlbum,
+                                    selectedTier,
+                                    inspectedOffer.pressing,
+                                    availableTiers,
+                                  )
+                                }
+                                className="px-3 py-1 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold font-mono tabular-nums disabled:opacity-40 whitespace-nowrap transition-colors"
+                              >
+                                {isUnlockingThis
+                                  ? "Unlocking…"
+                                  : canAffordTier
+                                    ? `Unlock ${selectedTierMeta.shortLabel} · ${selectedTierMeta.price}c`
+                                    : `Need ${selectedTierMeta.price - profile.coins}c`}
+                              </button>
+                            </div>
+                          );
+                        }
+                        const tierIdx = availableTiers.indexOf(selectedTier);
+                        const prevTier =
+                          tierIdx > 0
+                            ? availableTiers[tierIdx - 1]
+                            : nextLockedTier ?? "black";
+                        return (
+                          <p className="text-[11px] text-[var(--ps-muted)]">
+                            {selectedTierMeta.label} requires {PRESSING_TIER_META[prevTier].shortLabel} first, or complete the full release below.
+                          </p>
+                        );
+                      })()}
                     </>
                   )}
                 </div>
@@ -1381,7 +1676,7 @@ export default function RecordStoreView({
                                   <Check className="w-3 h-3" aria-hidden="true" />
                                   <span>Owned</span>
                                 </span>
-                              ) : inspectedLockedToOther ? (
+                              ) : inspectedWildcardBlocked ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
                                   <Lock className="w-2.5 h-2.5" aria-hidden="true" />
                                   <span>Locked</span>
@@ -1405,21 +1700,23 @@ export default function RecordStoreView({
                 </div>
               </div>
 
-              {inspectedLockedToOther && lockedAlbum && (
+              {inspectedWildcardBlocked && lockedWildcard && (
                 <div className="mx-6 mb-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)] flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-medium">
                     <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
                     <span>
-                      Finish completing &ldquo;{lockedAlbum.title}&rdquo; before buying from another album.
+                      Your own album choice is locked to &ldquo;{lockedWildcard.title}&rdquo; until midnight.
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleOpenLockedAlbumModal}
-                    className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap"
-                  >
-                    Open &ldquo;{lockedAlbum.title}&rdquo;
-                  </button>
+                  {lockedWildcardOffer && (
+                    <button
+                      type="button"
+                      onClick={() => void handleInspectOffer(lockedWildcardOffer)}
+                      className="px-3 py-1 rounded-full liquid-glass-control text-xs font-semibold whitespace-nowrap"
+                    >
+                      Open &ldquo;{lockedWildcard.title}&rdquo;
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1477,14 +1774,13 @@ export default function RecordStoreView({
                   </button>
                 ) : inspectedWildcardBlocked ? (
                   <span className="text-xs font-medium text-[var(--ps-muted)]">
-                    Today&apos;s wildcard pick used · Resets in {countdown}
+                    Today&apos;s wildcard pick locked · Resets in {countdown}
                   </span>
                 ) : (
                   <button
                     type="button"
                     disabled={
                       isFocusLocked ||
-                      inspectedLockedToOther ||
                       !inspectedCanAfford ||
                       isLoadingInspectedDetails ||
                       (inspectedOffer.tracks.length === 0 && Boolean(inspectedError)) ||
@@ -1497,13 +1793,11 @@ export default function RecordStoreView({
                     <span>
                       {isPurchasingAlbumId === inspectedOffer.offerId
                         ? "Buying Full Album…"
-                        : inspectedLockedToOther && lockedAlbum
-                          ? `Finish "${lockedAlbum.title}" first`
-                          : inspectedCanAfford
-                            ? inspectedDiscount?.hasOwnedTracks
-                              ? `Complete Full Album · ${inspectedEffectivePrice} coins`
-                              : `Buy Full Album · ${inspectedEffectivePrice} coins`
-                            : `Need ${inspectedEffectivePrice - profile.coins} more coins`}
+                        : inspectedCanAfford
+                          ? inspectedDiscount?.hasOwnedTracks
+                            ? `Complete Full Album · ${inspectedEffectivePrice} coins`
+                            : `Buy Full Album · ${inspectedEffectivePrice} coins`
+                          : `Need ${inspectedEffectivePrice - profile.coins} more coins`}
                     </span>
                   </button>
                 )}

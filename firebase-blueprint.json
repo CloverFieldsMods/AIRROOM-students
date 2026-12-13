@@ -42,7 +42,11 @@
         },
         "dailyStoreState": {
           "type": "object",
-          "description": "Current daily Record Store dateKey, purchasedOfferIds, and wildcardUsedDate."
+          "description": "Current daily Record Store dateKey, purchasedOfferIds, wildcardUsedDate, and lockedWildcard snapshot."
+        },
+        "streakState": {
+          "type": "object",
+          "description": "Daily study streak counters, studied calendar date keys, and claimed milestone IDs."
         },
         "hasPickedStarterPlaylist": {
           "type": "boolean",
@@ -242,7 +246,7 @@
         },
         "source": {
           "type": "string",
-          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks"],
+          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks", "streak-milestone"],
           "maxLength": 24,
           "description": "How this edition was first added to the shelf."
         },

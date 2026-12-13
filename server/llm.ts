@@ -326,6 +326,23 @@ interface PromptContext {
   stationTagline?: string;
   customVibe?: string;
   wildcardTheme?: string;
+  listenerCount?: number;
+  isPublicBooth?: boolean;
+}
+
+function buildPublicAttendanceClause(
+  listenerCount?: number,
+  isPublicBooth?: boolean,
+): string {
+  if (typeof listenerCount !== "number" || listenerCount <= 0) return "";
+  if (!isPublicBooth && listenerCount <= 1) return "";
+  const noun = listenerCount === 1 ? "listener" : "listeners";
+  if (isPublicBooth) {
+    return listenerCount === 1
+      ? `Today we have 1 listener tuned into the public booth kicking off the study block with us.`
+      : `Today we have ${listenerCount} listeners locked into the public booth studying side by side.`;
+  }
+  return `Today we have ${listenerCount} ${noun} tuned into the live booth together right now.`;
 }
 
 type DialoguePacingTier = "short" | "medium" | "long";
@@ -430,6 +447,18 @@ function buildSystemPrompt(
   const customDirection = ctx.customVibe
     ? `\nListener custom direction: ${ctx.customVibe}`
     : "";
+  const audienceAttendanceLine =
+    typeof ctx.listenerCount === "number" &&
+    ctx.listenerCount > 0 &&
+    (ctx.isPublicBooth || ctx.listenerCount > 1)
+      ? `\nLive Booth Attendance (EXACT REAL SERVER COUNT): Today we have ${ctx.listenerCount} ${
+          ctx.listenerCount === 1 ? "listener" : "listeners"
+        } tuned into ${
+          ctx.isPublicBooth ? "this shared public study booth" : "this live booth"
+        } right now. Mention today's real count naturally on air (e.g., "Today we have ${ctx.listenerCount} ${
+          ctx.listenerCount === 1 ? "listener" : "listeners"
+        } locked in with us...")—NEVER invent or inflate the number.`
+      : "";
 
   const roster = isSolo
     ? `- ${hostA.name} (Solo DJ): ${hostA.persona}`
@@ -444,8 +473,8 @@ function buildSystemPrompt(
     isSolo,
   );
   const hostModeDesc = isSolo
-    ? `a razor-sharp, charismatic solo DJ on ${stationLabel}${freqSuffix}`
-    : `two razor-sharp, genuinely funny, fiercely distinct radio co-hosts on ${stationLabel}${freqSuffix} who have real chemistry like longtime best friends in a live studio booth`;
+    ? `a razor-sharp, charismatic campus/late-night solo DJ on ${stationLabel}${freqSuffix}`
+    : `two razor-sharp, genuinely funny, culturally dialed-in campus/late-night radio co-hosts on ${stationLabel}${freqSuffix} who sound like smart college/twentysomething friends running a live listening booth`;
 
   const openerGuard =
     forbiddenOpeners.length > 0
@@ -457,6 +486,11 @@ function buildSystemPrompt(
       : "";
 
   const craftRules = `
+Audience & Liner-Note Framing (Ages 18–26 Studying Students):
+- Your listeners are college, grad-school, and young-adult students (18–26 Y/O) locking into Pomodoro study sprints, writing papers, debugging code, prepping problem sets, or reading late at dorm desks, campus libraries, apartments, and coffee shops.
+- Speak peer-to-peer—never parental, never cheesy motivational-poster talk, and NEVER default to commuter/highway-traffic/laundry-chore/dinner-cooking clichés. Keep references grounded in campus life, 40 open browser tabs, library quiet floors, iced espresso/matcha runs, and sharp music-nerd liner notes.
+- Remember your dialogue ALSO appears live in the on-screen "Liner Notes" feed while students study—keep every line readable, crisp, and rewarding to glance at between study intervals.
+
 Craft, Intelligence & Anti-Repetition Rules:
 - ${pacingDirective}${leadGuard}${openerGuard}
 - Use the provided researched trivia naturally: weave real producers, samples, recent tour/chart buzz, pop culture callbacks, or track-to-track links into casual conversation—NEVER recite Wikipedia summaries or list facts robotically.
@@ -469,47 +503,49 @@ Craft, Intelligence & Anti-Repetition Rules:
   * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the very start of the opening welcome sentence). Example: {"host": "${hostA.name}", "text": "Haha, wait—you seriously didn't know that?", "speechText": "<laugh> Wait—you seriously didn't know that?"}.`;
 
   if (mode === "intro") {
-    return `You are writing the live opening Show Intro for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+    return `You are writing the live opening Show Intro and Liner Notes for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
 ${roster}
-${taglineLine}${wildcardLine}${customDirection}
+${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel}.
-3. Open with personality—maybe mid-thought, sharing a tiny booth joke, dropping a researched nugget or timely tour/pop-culture hook—welcome listeners to ${stationLabel}${freqSuffix}, and drop smoothly into the opening track.
+3. Open with personality—maybe mid-thought, sharing a crisp booth or study-session observation, dropping a researched nugget or timely tour/pop-culture hook—welcome studying listeners to ${stationLabel}${freqSuffix}${
+      audienceAttendanceLine ? " (and mention today's live listener count if provided)" : ""
+    }, and drop smoothly into the opening track.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
 
   if (mode === "outro") {
-    return `You are writing the live closing Show Outro sign-off for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+    return `You are writing the live closing Show Outro sign-off and closing Liner Notes for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
 ${roster}
-${taglineLine}${wildcardLine}${customDirection}
+${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel}.
-3. React to the closing track, land one memorable final laugh or callback to the session's setlist or vibe, thank listeners warmly without sounding canned, and sign off from ${stationLabel}.
+3. React to the closing track, land one memorable final laugh or callback to the session's setlist or study run, thank everyone who locked in tonight without sounding canned, and sign off from ${stationLabel}.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
 
   if (mode === "deep") {
-    return `You are writing a captivating "Deep Dive" story segment on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+    return `You are writing a captivating "Deep Dive" liner-notes break on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
 ${roster}
-${taglineLine}${wildcardLine}${customDirection}
+${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel} so there's room for real storytelling, reactions, and humor without dragging.
-3. Tell a genuinely surprising, specific story from the researched track facts (a producer quirk, sample mystery, recent tour moment, chart turnaround, or cultural lore) like two excited friends sharing booth gossip—never like reading an encyclopedia.
+3. Tell a genuinely surprising, specific story from the researched track facts (a producer quirk, sample mystery, recent tour moment, chart turnaround, or cultural lore) like two sharp friends in a college radio booth—never like reading an encyclopedia.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
 
-  return `You are writing witty, smart, unscripted-sounding live radio commentary on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+  return `You are writing witty, smart, unscripted-sounding live radio commentary and Liner Notes on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
 ${roster}
-${taglineLine}${wildcardLine}${customDirection}
+${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
@@ -766,85 +802,85 @@ const CONVERSATION_ANGLES: Array<{ id: string; tagKeywords: string[]; prompt: st
     id: "studio-lore",
     tagKeywords: ["studio", "backstory", "recorded", "accident", "liner"],
     prompt:
-      "ARCHETYPE — STUDIO LORE & STORY: Tell a specific, surprising behind-the-scenes story or little-known origin detail about the track like sharing juicy studio gossip. Have the co-host react with genuine surprise or a laugh.",
+      "ARCHETYPE — STUDIO LORE & LINER NOTES: Tell a specific, surprising behind-the-scenes story or little-known origin detail about the track like sharing juicy booth trivia between study blocks. Have the co-host react with genuine surprise or a laugh.",
   },
   {
     id: "micro-story",
-    tagKeywords: ["karaoke", "traffic", "headphone", "train", "night drive", "grocery"],
+    tagKeywords: ["library", "campus", "headphone", "coffee", "dorm", "tabs"],
     prompt:
-      "ARCHETYPE — RELATABLE MICRO-STORY: Spark a short, funny, hyper-specific slice-of-life story triggered by the track's vibe (bad karaoke, late-night drive, grocery-aisle dancing, getting ready too fast) and riff off each other.",
+      "ARCHETYPE — CAMPUS MICRO-STORY: Spark a short, funny, hyper-specific slice-of-life moment familiar to 18–26 students (walking across campus in the rain with headphones on, losing track of 35 browser tabs, 11 PM coffee-shop lock-in, debating a song on the walk back from seminar) and riff off each other.",
   },
   {
     id: "playful-roast",
     tagKeywords: ["guilty", "air-drum", "confess", "tease", "off-air"],
     prompt:
-      "ARCHETYPE — PLAYFUL ROAST & CHEMISTRY: Start with affectionate teasing or catching the co-host in a funny music habit, laugh together, and pivot cleanly into the song.",
+      "ARCHETYPE — PLAYFUL ROAST & CHEMISTRY: Start with affectionate teasing or catching the co-host procrastinating on notes with a weird music habit, laugh together, and pivot cleanly into the song.",
   },
   {
     id: "sonic-whiplash",
     tagKeywords: ["tempo", "bassline", "chord", "key change", "transition"],
     prompt:
-      "ARCHETYPE — SONIC THREAD OR WHIPLASH: Spot a clever musical contrast or connection between what just played and what's coming up—tempo shift, emotional whiplash, bassline lineage, or production trick—explained simply with wit.",
+      "ARCHETYPE — SONIC THREAD OR WHIPLASH: Spot a clever musical contrast or connection between what just played and what's coming up—tempo shift, focus-reset energy, bassline lineage, or production trick—explained simply with wit.",
   },
   {
     id: "hot-take",
     tagKeywords: ["unpopular", "overrated", "underrated", "debate", "bridge"],
     prompt:
-      "ARCHETYPE — FRIENDLY HOT TAKE: Drop a playful opinion about the artist, bridge, or era so the co-host pushes back with humor before agreeing to roll it.",
+      "ARCHETYPE — FRIENDLY HOT TAKE: Drop a playful opinion about the artist, album tracklist, or bridge so the co-host pushes back with humor before agreeing to roll it.",
   },
   {
     id: "scene-setter",
-    tagKeywords: ["diner", "highway", "neon", "sunday", "rain"],
+    tagKeywords: ["library", "rain", "neon", "espresso", "desk"],
     prompt:
-      "ARCHETYPE — CINEMATIC SCENE-SETTER: Paint one vivid mental movie scene where this exact song belongs, trade a quick punchline, and launch the track.",
+      "ARCHETYPE — LATE-NIGHT STUDY SCENE-SETTER: Paint one vivid mental frame where this exact track belongs (fourth-floor reading lamp, iced matcha condensation on a notebook, headphones cutting out café noise), trade a quick punchline, and launch the track.",
   },
   {
     id: "lyric-spotlight",
     tagKeywords: ["lyric", "verse", "chorus", "vocal", "synth", "snare"],
     prompt:
-      "ARCHETYPE — LYRIC OR INSTRUMENT SPOTLIGHT: Zero in on one unforgettable lyric, vocal flip, synth swell, or drum fill that hits harder than people notice.",
+      "ARCHETYPE — LYRIC OR INSTRUMENT SPOTLIGHT: Zero in on one unforgettable lyric, vocal flip, synth swell, or drum fill that hits way harder through study headphones than people expect.",
   },
   {
     id: "cold-open",
     tagKeywords: ["off-air", "mics", "argument", "interrupt"],
     prompt:
-      "ARCHETYPE — COLD-OPEN IN PROGRESS: Start mid-sentence or mid-thought as if the booth mics faded up on a friendly debate, then bring listeners in smoothly.",
+      "ARCHETYPE — COLD-OPEN IN PROGRESS: Start mid-sentence or mid-thought as if the booth mics faded up on a friendly debate, then bring studying listeners back in smoothly.",
   },
   {
     id: "era-time-capsule",
-    tagKeywords: ["year", "decade", "throwback", "era", "radio"],
+    tagKeywords: ["year", "decade", "throwback", "era", "semester"],
     prompt:
-      "ARCHETYPE — TIME CAPSULE SNAPSHOT: Anchor the song in the exact year or cultural moment it dropped—what everyone was wearing, driving, or blasting when it first hit.",
+      "ARCHETYPE — SEMESTER TIME CAPSULE: Anchor the song in the exact year or cultural moment it dropped—first-year dorm speakers, festival clips, or the album rollout everyone had on loop.",
   },
   {
     id: "guilty-confession",
-    tagKeywords: ["sang", "screamed", "window", "repeat", "embarrassing"],
+    tagKeywords: ["repeat", "loop", "playlist", "procrastinat", "embarrassing"],
     prompt:
-      "ARCHETYPE — CANDID LISTENER CONFESSION: Share an oddly specific embarrassing habit tied to this artist or hook—like hitting replay four times in a row before leaving the driveway.",
+      "ARCHETYPE — CANDID STUDY-SESSION CONFESSION: Share an oddly specific habit tied to this artist or hook—like replaying one three-minute song six times just to finish one stubborn paragraph.",
   },
   {
     id: "minimal-cool",
     tagKeywords: ["breath", "quiet", "chill", "mood"],
     prompt:
-      "ARCHETYPE — DRY & DEADPAN MINIMALISM: Underplay the moment with dry wit and zero hype—sometimes a quiet, deadpan observation hits way cooler than big radio energy.",
+      "ARCHETYPE — DRY & DEADPAN MINIMALISM: Underplay the moment with dry wit and zero hype—sometimes a quiet, deadpan liner-note observation hits way cooler than loud radio energy.",
   },
   {
     id: "listener-mood",
-    tagKeywords: ["listening", "drive", "headphones", "late"],
+    tagKeywords: ["studying", "essay", "coding", "sprint", "finals", "headphones"],
     prompt:
-      "ARCHETYPE — BOOTH TO LISTENER CHECK-IN: Address whoever's listening right now (commuting, cooking dinner, stalling on chores) and frame why this song fits that exact moment.",
+      "ARCHETYPE — BOOTH TO STUDY-DESK CHECK-IN: Check in warmly on students ages 18–26 grinding through problem sets, essays, lab slides, or code reviews right now and frame why this track keeps the sprint moving.",
   },
   {
     id: "rapid-fire",
     tagKeywords: ["quick", "fast", "two seconds"],
     prompt:
-      "ARCHETYPE — RAPID-FIRE HANDOFF: Trade brisk, ping-pong one-liners with razor timing and zero wasted words.",
+      "ARCHETYPE — RAPID-FIRE HANDOFF: Trade brisk, ping-pong one-liners with razor timing and zero wasted words so students stay right in flow.",
   },
   {
     id: "unexpected-detail",
     tagKeywords: ["sample", "cover", "demo", "session", "producer"],
     prompt:
-      "ARCHETYPE — PRODUCTION NERD DETAIL: Highlight a clever mix choice, unexpected sample, or arrangement twist that makes the track work.",
+      "ARCHETYPE — PRODUCTION NERD DETAIL: Highlight a clever mix choice, unexpected sample, or arrangement twist that makes the track work as liner-note gold.",
   },
   {
     id: "tour-and-charts",
@@ -862,38 +898,38 @@ const CONVERSATION_ANGLES: Array<{ id: string; tagKeywords: string[]; prompt: st
     id: "pop-culture-callback",
     tagKeywords: ["movie", "show", "viral", "awards", "soundtrack", "TikTok"],
     prompt:
-      "ARCHETYPE — POP CULTURE FLASHBACK: Tie the song to an iconic movie scene, awards show chaos, or pop culture moment with genuine wit.",
+      "ARCHETYPE — POP CULTURE FLASHBACK: Tie the song to an iconic indie film scene, festival chaos, viral edit, or internet lore with genuine twentysomething wit.",
   },
   {
     id: "booth-wager",
     tagKeywords: ["bet", "quiz", "guess", "trivia", "stump"],
     prompt:
-      "ARCHETYPE — BOOTH TRIVIA CHECK: Have one host quiz or tease the other over a quirky detail in the track before revealing the real answer.",
+      "ARCHETYPE — BOOTH TRIVIA CHECK: Have one host quiz or tease the other over a quirky liner-note detail in the track before revealing the real answer.",
   },
   {
     id: "sonic-mirror",
     tagKeywords: ["foil", "contrast", "sequel", "mirror", "pivot"],
     prompt:
-      "ARCHETYPE — SEQUEL & CONTRAST: Treat the upcoming track as an intentional answer, sequel, or complete mood reversal to whatever just finished playing.",
+      "ARCHETYPE — SEQUEL & CONTRAST: Treat the upcoming track as an intentional answer, mental palette cleanser, or complete mood shift after whatever just finished playing.",
   },
   {
     id: "late-night-philosophy",
     tagKeywords: ["honestly", "weirdly", "mood", "midnight", "radio"],
     prompt:
-      "ARCHETYPE — UNFILTERED BOOTH ASIDE: Start with a dry, candid personal observation that somehow loops straight into why this song belongs in the set.",
+      "ARCHETYPE — UNFILTERED 1 AM BOOTH ASIDE: Start with a dry, candid late-night campus observation that somehow loops straight into why this song earns its spot in the study stack.",
   },
 ];
 
 const WILDCARD_THEMES: string[] = [
-  "MIDNIGHT BOOTH CONFESSIONS — Hosts lean into cheeky, candid personal stories and strangely specific listening habits between records.",
-  "SAMPLE & STUDIO DETECTIVE DESK — Hosts obsess over hidden producers, weird drum sounds, and musical lineage like true crate nerds.",
-  "POP CULTURE COURTROOM — Playful lighthearted hot takes, friendly scoring, and dramatic defense of bold hooks or album eras.",
-  "GREEN-ROOM TOUR DIARY — Live gig energy: spotlight tour stories, crowd singalongs, festival chaos, and on-stage quirks.",
-  "SOUNDTRACK & CINEMA BRAIN — Hosts frame tracks like scenes in an indie film, diner montage, or midnight getaway.",
+  "MIDNIGHT LIBRARY LOCK-IN — Hosts keep low-key, smart late-night company for students deep in reading, code, or essays.",
+  "SAMPLE & STUDIO DETECTIVE DESK — Hosts obsess over hidden producers, weird drum sounds, and liner-note lineage like true crate nerds.",
+  "CAMPUS CULTURE COURTROOM — Playful lighthearted hot takes, friendly scoring, and sharp defense of bold hooks or album eras.",
+  "GREEN-ROOM TOUR DIARY — Live gig energy: spotlight tour stories, festival sets, soundcheck chaos, and on-stage quirks.",
+  "SOUNDTRACK & CINEMA BRAIN — Hosts frame tracks like scenes in an A24 montage, rainy campus quad walk, or late-night coffee run.",
   "CRATE-DIGGING RIVALRY — Sharp, affectionate one-upmanship over who clocked an artist, producer, or B-side first.",
-  "UNFILTERED COFFEE-SHOP WIT — Dry humor, subtle deadpan callbacks, and sudden bursts of genuine excitement when a great hook drops.",
-  "YEARBOOK TIME-TRAVELERS — Grounding tracks in vivid cultural flashbacks, fashion memories, and where listeners first heard them.",
-  "WHIPLASH & PLOT-TWIST HOUR — Celebrating unexpected pivots in tempo, mood, heartbreak-to-euphoria shifts, and back-to-back pairings.",
+  "CAMPUS COFFEE-SHOP WIT — Dry humor, subtle deadpan callbacks, iced espresso fuel, and bursts of genuine excitement when a great hook drops.",
+  "SEMESTER TIME-TRAVELERS — Grounding tracks in vivid cultural flashbacks, dorm memories, and where listeners first heard them.",
+  "WHIPLASH & PALETTE-CLEANSER HOUR — Celebrating unexpected pivots in tempo, mood, and back-to-back study-sprint resets.",
   "BEHIND THE BOARD SPOTLIGHT — Putting the limelight on unsung producers, backing vocalists, weird instruments, and final-chorus surprises.",
 ];
 
@@ -914,13 +950,13 @@ const SURPRISE_MOMENTS: Array<{ id: string; tagKeywords: string[]; prompt: strin
     id: "off-mic-fadeup",
     tagKeywords: ["mic", "light's on", "red light", "cut"],
     prompt:
-      "SURPRISE STUDIO MOMENT — LIVE MIC FADE-UP: Open mid-banter as if the studio ON AIR light clicked on half a second early, catch yourselves laughing, and pivot to the listeners.",
+      "SURPRISE STUDIO MOMENT — LIVE MIC FADE-UP: Open mid-banter as if the studio ON AIR light clicked on half a second early, catch yourselves laughing, and wave to everyone studying.",
   },
   {
     id: "ear-candy-check",
     tagKeywords: ["seconds", "headphones", "listen for", "intro"],
     prompt:
-      "SURPRISE STUDIO MOMENT — EAR-CANDY HEADPHONE CUE: Tell listeners one exact sound, lyric, or mix detail to catch in the first 15 seconds of the upcoming track.",
+      "SURPRISE STUDIO MOMENT — EAR-CANDY HEADPHONE CUE: Tell listeners one exact sound, lyric, or mix detail to catch on headphones in the first 15 seconds of the upcoming track.",
   },
   {
     id: "chart-shock",
@@ -930,9 +966,9 @@ const SURPRISE_MOMENTS: Array<{ id: string; tagKeywords: string[]; prompt: strin
   },
   {
     id: "lyric-confession",
-    tagKeywords: ["misheard", "screamed", "lyrics", "car"],
+    tagKeywords: ["misheard", "headphones", "lyrics", "library"],
     prompt:
-      "SURPRISE STUDIO MOMENT — HYPER-SPECIFIC CONFESSION: Slip in a hilarious, hyper-specific confession about singing or mishearing this artist in public.",
+      "SURPRISE STUDIO MOMENT — HYPER-SPECIFIC CONFESSION: Slip in a hilarious, hyper-specific confession about mouthing a lyric silently in a crowded quiet study floor.",
   },
 ];
 
@@ -1104,21 +1140,23 @@ function buildFallbackBanterTurns(
   const station = ctx.stationName || "AIRROOM";
   const freqNote = ctx.stationFrequency ? ` on ${ctx.stationFrequency}` : "";
   const triviaLine = pacing === "short" ? null : cleanWikiTriviaSnippet(wikiSummary, next.title);
+  const attendanceCallout = buildPublicAttendanceClause(ctx.listenerCount, ctx.isPublicBooth);
+  const attendanceSnippet = attendanceCallout ? ` ${attendanceCallout}` : "";
   const trackPos = typeof trackIndex === "number" && trackIndex >= 0 ? trackIndex : prev ? 1 : 0;
 
   if (ctx.hostFormat === "solo") {
     if (!prev) {
       const soloOpeners = [
-        `You're locked into ${station}${freqNote}—I'm ${hostA.name}, kicking off with "${next.title}" by ${next.artist}${yearPhrase}.${requestShoutout}`,
-        `Mics are hot at ${station}${freqNote}. ${hostA.name} here, starting tonight's set with ${next.artist}'s "${next.title}"${yearNote}.${requestShoutout}`,
-        `Welcome to ${station}${freqNote}, I'm ${hostA.name}. First record on the platter is "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
-        `Red light is live in the ${station} booth—${hostA.name} behind the desk, and we're opening bold with "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
-        `Good to have you tuned to ${station}${freqNote}. I'm ${hostA.name}, and "${next.title}" by ${next.artist} felt like the only right tone-setter.${requestShoutout}`,
+        `You're locked into ${station}${freqNote}—I'm ${hostA.name}.${attendanceSnippet} Kicking off this study stack with "${next.title}" by ${next.artist}${yearPhrase}.${requestShoutout}`,
+        `Mics are live at ${station}${freqNote}. ${hostA.name} here.${attendanceSnippet} Starting tonight's focus set with ${next.artist}'s "${next.title}"${yearNote}.${requestShoutout}`,
+        `Welcome to ${station}${freqNote}, I'm ${hostA.name}.${attendanceSnippet} First record on the desk is "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
+        `Red light is on in the ${station} booth—${hostA.name} behind the faders.${attendanceSnippet} Opening bold with "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
+        `Good to have you studying with ${station}${freqNote}.${attendanceSnippet} I'm ${hostA.name}, and "${next.title}" by ${next.artist} felt like the only right opener.${requestShoutout}`,
       ];
       const soloFollowups = [
-        `That ${genreWord} pocket${albumNote} earns its spot in ten seconds flat.`,
-        `Honestly, those first eight bars wake up the whole room.`,
-        `Headphones on—let's see where this opening groove takes us.`,
+        `That ${genreWord} pocket${albumNote} locks your brain straight into work mode in ten seconds flat.`,
+        `Honestly, those first eight bars clear out forty browser tabs' worth of noise.`,
+        `Headphones on, phone face-down—let's see where this opening groove carries the block.`,
         `Clean pressing, zero warm-up needed. Let's roll it.`,
       ];
       const opener = pickRandom(soloOpeners);
@@ -1217,34 +1255,34 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "A",
-          text: `Welcome to ${station}${freqNote}! I'm ${hostA.name}, and ${hostB.name} and I just spent five minutes debating our opener.`,
+          text: `Welcome to ${station}${freqNote}! I'm ${hostA.name} with ${hostB.name}.${attendanceSnippet} We just spent five minutes debating track one before your timer started.`,
         },
         {
           slot: "B",
-          text: `Haha, I wasn't debating—I was proving "${next.title}" by ${next.artist}${yearPhrase} sets the tone every time.${requestShoutout}`,
-          speechText: `<laugh> I wasn't debating, |yeah| I was proving "${next.title}" by ${next.artist}${yearPhrase} sets the tone every time.${requestShoutout}`,
+          text: `Haha, I wasn't debating—I was proving "${next.title}" by ${next.artist}${yearPhrase} locks in a study session every single time.${requestShoutout}`,
+          speechText: `<laugh> I wasn't debating, |yeah| I was proving "${next.title}" by ${next.artist}${yearPhrase} locks in a study session every single time.${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "A" as const,
-                text: triviaLine || `Fair point—that ${genreWord} arrangement${albumNote} wins the room in ten seconds.`,
+                text: triviaLine || `Fair point—that ${genreWord} arrangement${albumNote} clears mental clutter in ten seconds.`,
               },
               {
                 slot: "B" as const,
-                text: `Red light's on, levels are good—here we go.`,
+                text: `Coffee's poured, red light's on—here we go.`,
               },
             ]),
       ],
       [
         {
           slot: "B",
-          text: `Mics are live on ${station}${freqNote}! I'm ${hostB.name} alongside ${hostA.name}, and we're launching straight into ${next.artist}.`,
+          text: `Mics are live on ${station}${freqNote}! I'm ${hostB.name} alongside ${hostA.name}.${attendanceSnippet} Launching straight into ${next.artist}.`,
         },
         {
           slot: "A",
-          text: `Starting with "${next.title}"${yearNote} feels like stepping onto a balcony right as dusk hits.${requestShoutout}`,
+          text: `Starting a reading or coding sprint with "${next.title}"${yearNote} feels like snagging the quiet corner booth at the café.${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
@@ -1255,28 +1293,28 @@ function buildFallbackBanterTurns(
               },
               {
                 slot: "A" as const,
-                text: `Crate's stacked—let's drop the first record.`,
+                text: `Crate's stacked—let's kick off this block.`,
               },
             ]),
       ],
       [
         {
           slot: "A",
-          text: `You're tuned into ${station}${freqNote} with ${hostA.name} and ${hostB.name}. Kicking right off with ${next.artist} and "${next.title}"${yearNote}.${requestShoutout}`,
+          text: `You're tuned into ${station}${freqNote} with ${hostA.name} and ${hostB.name}.${attendanceSnippet} Opening right up with ${next.artist} and "${next.title}"${yearNote}.${requestShoutout}`,
         },
         {
           slot: "B",
           text: pacing === "short"
-            ? `Strong opening statement—zero warm-up needed with this one.`
-            : `Remember hearing this out of a parked car at midnight and blanking on the title for a week?`,
+            ? `Strong opening statement—zero warm-up needed before opening those notes.`
+            : `Remember hearing this walking across campus at 1 AM with dead AirPods and blanking on the title for a week?`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "A" as const,
-                text: triviaLine || `Haha, you hummed four bars into my voicemail before we figured it out.`,
-                speechText: `<laugh> You hummed four bars into my voicemail before we figured it out.`,
+                text: triviaLine || `Haha, you hummed four bars into a voice memo after lecture before we figured it out.`,
+                speechText: `<laugh> You hummed four bars into a voice memo after lecture before we figured it out.`,
               },
               {
                 slot: "B" as const,
@@ -1287,58 +1325,58 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `${hostA.name}, tell the truth—did you rearrange track one when I went to grab coffee?`,
+          text: `${hostA.name}, tell the truth—did you rearrange track one while I went to grab an iced espresso?`,
         },
         {
           slot: "A",
-          text: `Only because "${next.title}" by ${next.artist}${yearPhrase} deserved the curtain-raiser spot on ${station}${freqNote}.${requestShoutout}`,
+          text: `Only because "${next.title}" by ${next.artist}${yearPhrase} deserved the curtain-raiser spot on ${station}${freqNote}.${attendanceSnippet}${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "B" as const,
-                text: triviaLine || `Honestly, I can't even stay mad when the opening bassline hits like that.`,
+                text: triviaLine || `Honestly, I can't even stay mad when the opening bassline settles the room like that.`,
               },
               {
                 slot: "A" as const,
-                text: `Coffee's poured, faders are up—welcome to the show.`,
+                text: `Notebooks open, faders up—welcome to the session.`,
               },
             ]),
       ],
       [
         {
           slot: "A",
-          text: `Live from the ${station} desk${freqNote}—${hostA.name} here with ${hostB.name}, and zero slow fade-ins tonight.`,
+          text: `Live from the ${station} desk${freqNote}—${hostA.name} here with ${hostB.name}.${attendanceSnippet} Zero slow fade-ins tonight.`,
         },
         {
           slot: "B",
-          text: `We're jumping straight into "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
+          text: `Jumping straight into "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "A" as const,
-                text: triviaLine || `That crisp ${genreWord} hook wakes up every speaker in the building.`,
+                text: triviaLine || `That crisp ${genreWord} hook locks headphones in before you even finish opening your docs.`,
               },
             ]),
       ],
       [
         {
           slot: "B",
-          text: `Welcome in, everybody—${hostB.name} and ${hostA.name} checking in on ${station}${freqNote} with a fresh stack of sleeves.`,
+          text: `Welcome in, everyone—${hostB.name} and ${hostA.name} checking into ${station}${freqNote}.${attendanceSnippet}`,
         },
         {
           slot: "A",
-          text: `First sleeve off the top: "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
+          text: `First sleeve off the study stack: "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "B" as const,
-                text: triviaLine || `Great call—that first verse grabs you before you even finish setting your keys down.`,
+                text: triviaLine || `Great call—that first verse keeps you locked in without fighting your focus.`,
               },
             ]),
       ],
@@ -1434,15 +1472,15 @@ function buildFallbackBanterTurns(
     // Track 3 short riffs
     [
       [
-        { slot: "A", text: `Always forget how weird and brilliant the bridge on "${prev.title}" is until it plays loud.` },
+        { slot: "A", text: `Always forget how weird and brilliant the bridge on "${prev.title}" is until it plays loud on headphones.` },
         { slot: "B", text: `Same—watch how smoothly "${next.title}" from ${next.artist}${albumNote} answers it.${requestShoutout}` },
       ],
       [
-        { slot: "B", text: `Anyone driving with the windows down just got an instant upgrade after "${prev.title}".` },
-        { slot: "A", text: `Rolling "${next.title}" by ${next.artist}${yearNote} right on cue.${requestShoutout}` },
+        { slot: "B", text: `Anyone locking into a late library sprint just got an instant momentum boost after "${prev.title}".` },
+        { slot: "A", text: `Rolling "${next.title}" by ${next.artist}${yearNote} right on cue.${attendanceSnippet}${requestShoutout}` },
       ],
       [
-        { slot: "A", text: `Okay, two killer records down and zero slowdown in sight.` },
+        { slot: "A", text: `Okay, two killer records down and the study pace feels effortless.${attendanceSnippet}` },
         { slot: "B", text: `Track three on ${station}: "${next.title}" from ${next.artist}.${requestShoutout}` },
       ],
       [
@@ -1453,15 +1491,15 @@ function buildFallbackBanterTurns(
     // Track 4 short riffs
     [
       [
-        { slot: "B", text: `Had to stop myself from air-drumming over the desk during "${prev.title}".` },
+        { slot: "B", text: `Had to stop myself from air-drumming on my desk during "${prev.title}".` },
         { slot: "A", text: `Wait till the beat drops on "${next.title}" by ${next.artist}${yearNote}.${requestShoutout}` },
       ],
       [
-        { slot: "A", text: `Leaving ${prev.artist}'s "${prev.title}" in the rearview for a quick left turn.` },
+        { slot: "A", text: `Leaving ${prev.artist}'s "${prev.title}" behind for a crisp mental reset.${attendanceSnippet}` },
         { slot: "B", text: `Here's "${next.title}" by ${next.artist}${albumNote} on ${station}.${requestShoutout}` },
       ],
       [
-        { slot: "B", text: `Quick breather after "${prev.title}"—though not for long.` },
+        { slot: "B", text: `Quick breather between paragraphs after "${prev.title}"—though not for long.` },
         { slot: "A", text: `${next.artist}'s "${next.title}"${yearPhrase} is locked and ready.${requestShoutout}` },
       ],
       [
@@ -1472,12 +1510,12 @@ function buildFallbackBanterTurns(
     // Track 5+ short riffs
     [
       [
-        { slot: "A", text: `Still riding high off "${prev.title}"—that ${genreWord} groove doesn't quit.` },
-        { slot: "B", text: `Doubling down with "${next.title}" by ${next.artist}${yearNote}.${requestShoutout}` },
+        { slot: "A", text: `Still riding steady off "${prev.title}"—that ${genreWord} groove doesn't quit.` },
+        { slot: "B", text: `Doubling down with "${next.title}" by ${next.artist}${yearNote}.${attendanceSnippet}${requestShoutout}` },
       ],
       [
-        { slot: "B", text: `Deep in the crate now and ${prev.artist} just raised the bar.` },
-        { slot: "A", text: `See if ${next.artist}'s "${next.title}"${albumNote} clears it.${requestShoutout}` },
+        { slot: "B", text: `Deep in the study block now and ${prev.artist} just kept everyone awake.` },
+        { slot: "A", text: `See if ${next.artist}'s "${next.title}"${albumNote} tops it.${requestShoutout}` },
       ],
       [
         { slot: "A", text: `Every time "${prev.title}" ends, I check the sleeve like there's a hidden extra verse.` },
@@ -1514,12 +1552,12 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "A",
-          text: `Haha, please tell me it wasn't one of those misheard lyrics you defended at dinner.`,
-          speechText: `<laugh> Please tell me it wasn't one of those misheard lyrics you defended at dinner.`,
+          text: `Haha, please tell me you didn't write that misheard lyric in the margin of your notebook.`,
+          speechText: `<laugh> Please tell me you didn't write that misheard lyric in the margin of your notebook.`,
         },
         {
           slot: "B",
-          text: triviaLine || `I'm changing the subject with "${next.title}" by ${next.artist}${yearPhrase}.${requestShoutout}`,
+          text: triviaLine || `I'm changing the subject with "${next.title}" by ${next.artist}${yearPhrase}.${attendanceSnippet}${requestShoutout}`,
         },
         ...(pacing === "long"
           ? [
@@ -1537,7 +1575,7 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "A",
-          text: `Can we talk about how "${prev.title}" sets up the whole room in under three minutes?`,
+          text: `Can we talk about how "${prev.title}" clears your head in under three minutes?${attendanceSnippet}`,
         },
         {
           slot: "B",
@@ -1545,7 +1583,7 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "A",
-          text: triviaLine || `That ${genreWord} texture${albumNote} flips the lighting in the studio instantaneously.`,
+          text: triviaLine || `That ${genreWord} texture${albumNote} flips the energy around your study desk instantaneously.`,
         },
         ...(pacing === "long"
           ? [
@@ -1559,7 +1597,7 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `Wait—were you quietly conducting the chorus of "${prev.title}" while the red light was off?`,
+          text: `Wait—were you quietly conducting the chorus of "${prev.title}" across the library table while the mic was off?`,
         },
         {
           slot: "A",
@@ -1568,13 +1606,13 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "B",
-          text: triviaLine || `Keep that same energy—"${next.title}" by ${next.artist}${yearNote} is ready on deck two.${requestShoutout}`,
+          text: triviaLine || `Keep that momentum rolling—"${next.title}" by ${next.artist}${yearNote} is queued up next.${attendanceSnippet}${requestShoutout}`,
         },
         ...(pacing === "long"
           ? [
               {
                 slot: "A" as const,
-                text: `Hands off the desk, let's let ${next.artist} take over on ${station}.`,
+                text: `Back to the screen, let's let ${next.artist} carry this sprint on ${station}.`,
               },
             ]
           : []),
@@ -1582,15 +1620,15 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "A",
-          text: `Fun confession right after "${prev.title}": that opening riff is what convinced me to start buying records again.`,
+          text: `Fun confession right after "${prev.title}": that opening riff carried me through two whole semesters of late-night papers.`,
         },
         {
           slot: "B",
-          text: triviaLine || `Meanwhile, "${next.title}" by ${next.artist}${albumNote} is the sleeve I reach for whenever a set needs instant spark.${requestShoutout}`,
+          text: triviaLine || `Meanwhile, "${next.title}" by ${next.artist}${albumNote} is the sleeve I reach for whenever a session needs instant spark.${requestShoutout}`,
         },
         {
           slot: "A",
-          text: `Both picks belong side by side. Drop the needle on ${next.artist}.`,
+          text: `Both picks belong side by side.${attendanceSnippet} Cueing ${next.artist}.`,
         },
         ...(pacing === "long"
           ? [
@@ -1604,11 +1642,11 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `If "${prev.title}" is the opening scene of the movie, what scene are we walking into right now?`,
+          text: `If "${prev.title}" is chapter one of tonight's focus block, what scene are we walking into right now?`,
         },
         {
           slot: "A",
-          text: `Neon diner at 11 PM, rain on the glass—because "${next.title}" by ${next.artist}${yearNote} owns that exact mood.${requestShoutout}`,
+          text: `Fourth-floor campus library at 11 PM, rain on the glass—because "${next.title}" by ${next.artist}${yearNote} owns that exact mood.${requestShoutout}`,
         },
         {
           slot: "B",
@@ -1636,17 +1674,17 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "B",
-          text: `Pairing that with "${next.title}" by ${next.artist}${albumNote} feels like stepping out of a crowded room into cool night air.${requestShoutout}`,
+          text: `Pairing that with "${next.title}" by ${next.artist}${albumNote} feels like stepping out of a packed lecture hall into cool night air.${requestShoutout}`,
         },
         {
           slot: "A",
-          text: triviaLine || `Wait for how quickly that ${genreWord} rhythm locks in once the beat arrives.`,
+          text: triviaLine || `Wait for how quickly that ${genreWord} rhythm locks in once the beat arrives.${attendanceSnippet}`,
         },
         ...(pacing === "long"
           ? [
               {
                 slot: "B" as const,
-                text: `Honestly, whoever sequenced those two back to back deserves a tiny trophy.`,
+                text: `Honestly, whoever sequenced those two back to back deserves extra credit.`,
               },
             ]
           : []),
@@ -1654,7 +1692,7 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `Quick studio quiz off "${prev.title}"—guess how many times that track got replayed on my headphones this week.`,
+          text: `Quick studio quiz off "${prev.title}"—guess how many times that track got replayed on my headphones during finals week.`,
         },
         {
           slot: "A",
@@ -1668,7 +1706,7 @@ function buildFallbackBanterTurns(
           ? [
               {
                 slot: "A" as const,
-                text: `Consider this track three therapy for anyone stuck in traffic right now.`,
+                text: `Consider this track-three fuel for anyone staring down a blank doc right now.`,
               },
             ]
           : []),
@@ -1684,8 +1722,8 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "A",
-          text: `Haha, I can see you drumming your pen on the desk like you produced the session.`,
-          speechText: `<laugh> I can see you drumming your pen on the desk like you produced the session.`,
+          text: `Haha, I can see you tapping your pen on the desk like you produced the session.`,
+          speechText: `<laugh> I can see you tapping your pen on the desk like you produced the session.`,
         },
         ...(pacing === "long"
           ? [
@@ -1699,7 +1737,7 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `Anybody tuning into ${station} mid-commute just hit the sweet spot of the crate.`,
+          text: `Anybody tuning into ${station} mid-Pomodoro just hit the sweet spot of the crate.${attendanceSnippet}`,
         },
         {
           slot: "A",
@@ -1707,7 +1745,7 @@ function buildFallbackBanterTurns(
         },
         {
           slot: "B",
-          text: `Keep the volume right where it is—the opening synth line on this one cuts right through.`,
+          text: `Keep your volume right where it is—the opening synth line on this one cuts straight through.`,
         },
         ...(pacing === "long"
           ? [
@@ -1741,7 +1779,7 @@ function buildFallbackBanterTurns(
           ? [
               {
                 slot: "B" as const,
-                text: `Okay, I'll let listeners judge for themselves—rolling "${next.title}"${yearNote}.`,
+                text: `Okay, I'll let everyone in the booth judge for themselves—rolling "${next.title}"${yearNote}.`,
               },
             ]
           : []),
@@ -1749,21 +1787,21 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `Track four check-in on ${station}${freqNote}—if you're cooking dinner or putting off laundry, we see you.`,
+          text: `Track four check-in on ${station}${freqNote}—if you've got forty tabs open and an iced coffee that ran dry an hour ago, we see you.${attendanceSnippet}`,
         },
         {
           slot: "A",
-          text: triviaLine || `Also "${prev.title}" just bought you three extra minutes of procrastination, and "${next.title}" by ${next.artist}${yearNote} is about to buy four more.${requestShoutout}`,
+          text: triviaLine || `Also "${prev.title}" just got you through one more section, and "${next.title}" by ${next.artist}${yearNote} is built for the next page.${requestShoutout}`,
         },
         {
           slot: "B",
-          text: `Honestly, folding socks to ${next.artist} feels dramatically more cinematic than it deserves.`,
+          text: `Honestly, editing slides to ${next.artist} feels way more cinematic than it has any right to.`,
         },
         ...(pacing === "long"
           ? [
               {
                 slot: "A" as const,
-                text: `Cueing up "${next.title}"—chore soundtrack officially upgraded.`,
+                text: `Cueing up "${next.title}"—study soundtrack officially upgraded.`,
               },
             ]
           : []),
@@ -1793,22 +1831,22 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `Deadpan observation: ${prev.artist} made "${prev.title}" sound effortless, which is always a trap when you try singing it in the car.`,
+          text: `Deadpan observation: ${prev.artist} made "${prev.title}" sound effortless, which is always a trap when you try mouthing the chorus in a quiet library.`,
         },
         {
           slot: "A",
-          text: `Haha, don't act like you didn't miss the high note on "${next.title}" by ${next.artist} last Friday too.${requestShoutout}`,
-          speechText: `<laugh> Don't act like you didn't miss the high note on "${next.title}" by ${next.artist} last Friday too.${requestShoutout}`,
+          text: `Haha, don't act like you didn't silently lip-sync "${next.title}" by ${next.artist} on the third floor last week too.${requestShoutout}`,
+          speechText: `<laugh> Don't act like you didn't silently lip-sync "${next.title}" by ${next.artist} on the third floor last week too.${requestShoutout}`,
         },
         {
           slot: "B",
-          text: triviaLine || `Window stayed rolled up for a reason. Here comes ${next.artist} on ${station}.`,
+          text: triviaLine || `Headphones stayed on for a reason.${attendanceSnippet} Here comes ${next.artist} on ${station}.`,
         },
         ...(pacing === "long"
           ? [
               {
                 slot: "A" as const,
-                text: `Listeners, feel free to belt this chorus—our mics are the only ones watching.`,
+                text: `If you're studying solo in your dorm, go ahead and sing the chorus—nobody's grading that.`,
               },
             ]
           : []),
@@ -1933,9 +1971,11 @@ function buildFallbackOutroTurns(
   const freqNote = ctx.stationFrequency ? ` on ${ctx.stationFrequency}` : "";
   const countNote =
     trackCount && trackCount > 1 ? ` across ${trackCount} tracks` : "";
+  const attendanceCallout = buildPublicAttendanceClause(ctx.listenerCount, ctx.isPublicBooth);
+  const attendanceNote = attendanceCallout ? ` ${attendanceCallout}` : "";
   const closingLine = prev
-    ? `Letting ${prev.artist}'s "${prev.title}" carry us to the end of ${station} felt weirdly cinematic.`
-    : `That wraps up another great run in the ${station} booth.`;
+    ? `Letting ${prev.artist}'s "${prev.title}" wrap up this ${station} study run felt weirdly cinematic.`
+    : `That wraps up another focused set in the ${station} booth.`;
 
   if (ctx.hostFormat === "solo") {
     const soloOutros: BanterTurn[][] = [
@@ -1943,48 +1983,48 @@ function buildFallbackOutroTurns(
         {
           host: hostA.name,
           slot: "A",
-          text: `${closingLine} Hard to believe we flew through that whole set${countNote}.`,
+          text: `${closingLine} Hard to believe we flew through that whole set${countNote}.${attendanceNote}`,
         },
         {
           host: hostA.name,
           slot: "A",
-          text: `I'm ${hostA.name}—thanks for hanging out on ${station}${freqNote}. Same booth next time.`,
-        },
-      ],
-      [
-        {
-          host: hostA.name,
-          slot: "A",
-          text: `That brings tonight's spin${countNote} to a gentle close${prev ? ` after "${prev.title}" by ${prev.artist}` : ""}.`,
-        },
-        {
-          host: hostA.name,
-          slot: "A",
-          text: `${hostA.name} signing off from ${station}${freqNote}—keep the speakers warm until next round.`,
+          text: `I'm ${hostA.name}—hope you crushed what was on your screen tonight on ${station}${freqNote}. Same desk next session.`,
         },
       ],
       [
         {
           host: hostA.name,
           slot: "A",
-          text: `${prev ? `"${prev.title}" from ${prev.artist}` : "That final sleeve"} was the exact right final note to leave ringing in the room.`,
+          text: `That brings tonight's study spin${countNote} to a clean close${prev ? ` after "${prev.title}" by ${prev.artist}` : ""}.${attendanceNote}`,
         },
         {
           host: hostA.name,
           slot: "A",
-          text: `Thanks for riding along on ${station}${freqNote}. I'm ${hostA.name}—catch you on the next crate.`,
+          text: `${hostA.name} signing off from ${station}${freqNote}—close out those extra tabs and rest up.`,
         },
       ],
       [
         {
           host: hostA.name,
           slot: "A",
-          text: `Crate's empty, red light's fading down on ${station}${freqNote}.`,
+          text: `${prev ? `"${prev.title}" from ${prev.artist}` : "That final sleeve"} was the exact right final note to close the notebook on.${attendanceNote}`,
         },
         {
           host: hostA.name,
           slot: "A",
-          text: `Appreciate every minute you spent with me${countNote}—drive safe and see you next spin.`,
+          text: `Thanks for locking in on ${station}${freqNote}. I'm ${hostA.name}—catch you on the next study block.`,
+        },
+      ],
+      [
+        {
+          host: hostA.name,
+          slot: "A",
+          text: `Crate's empty, red light's fading down on ${station}${freqNote}.${attendanceNote}`,
+        },
+        {
+          host: hostA.name,
+          slot: "A",
+          text: `Appreciate every minute you studied alongside me${countNote}—get some sleep and see you next spin.`,
         },
       ],
     ];
@@ -1996,30 +2036,30 @@ function buildFallbackOutroTurns(
       {
         host: hostA.name,
         slot: "A",
-        text: `${closingLine} Honestly, that whole run${countNote} flew by way too fast.`,
+        text: `${closingLine} Honestly, that whole study set${countNote} flew by way too fast.${attendanceNote}`,
       },
       {
         host: hostB.name,
         slot: "B",
-        text: `Haha, I barely survived resisting a three-hour tangent on that bridge.`,
-        speechText: `<laugh> I barely survived resisting a three-hour tangent on that bridge.`,
+        text: `Haha, I barely survived resisting a three-hour tangent on that bridge while people were trying to focus.`,
+        speechText: `<laugh> I barely survived resisting a three-hour tangent on that bridge while people were trying to focus.`,
       },
       {
         host: hostA.name,
         slot: "A",
-        text: `Thanks for spending the set with ${hostB.name} and me on ${station}${freqNote}.`,
+        text: `Thanks for locking in with ${hostB.name} and me on ${station}${freqNote}.`,
       },
       {
         host: hostB.name,
         slot: "B",
-        text: `Drive safe, tip your local record shop, and we'll catch you next spin.`,
+        text: `Save your notes, hydrate, and we'll catch you on the next block.`,
       },
     ],
     [
       {
         host: hostB.name,
         slot: "B",
-        text: `Closing out the crate${countNote}${prev ? ` with ${prev.artist}'s "${prev.title}"` : ""} hits way sweeter than expected.`,
+        text: `Closing out the crate${countNote}${prev ? ` with ${prev.artist}'s "${prev.title}"` : ""} hits way sweeter than finishing an essay at 1 AM.${attendanceNote}`,
       },
       {
         host: hostA.name,
@@ -2029,36 +2069,36 @@ function buildFallbackOutroTurns(
       {
         host: hostB.name,
         slot: "B",
-        text: `Thanks for keeping ${station}${freqNote} company tonight—we'll stack a fresh crate soon.`,
+        text: `Thanks for keeping ${station}${freqNote} company tonight—we'll stack a fresh study crate soon.`,
       },
     ],
     [
       {
         host: hostA.name,
         slot: "A",
-        text: `${prev ? `"${prev.title}"` : "That closer"} is fading into the quiet—always the bittersweet minute in the ${station} booth.`,
+        text: `${prev ? `"${prev.title}"` : "That closer"} is fading into quiet-floor silence—always the bittersweet minute in the ${station} booth.${attendanceNote}`,
       },
       {
         host: hostB.name,
         slot: "B",
-        text: `Already eyeing which records missed the cut so we can sneak them into the next show.`,
+        text: `Already eyeing which records missed the cut so we can sneak them into tomorrow's session.`,
       },
       {
         host: hostA.name,
         slot: "A",
-        text: `From ${hostB.name} and ${hostA.name} on ${station}${freqNote}: goodnight and keep listening close.`,
+        text: `From ${hostB.name} and ${hostA.name} on ${station}${freqNote}: goodnight and good luck with the rest of your week.`,
       },
     ],
     [
       {
         host: hostB.name,
         slot: "B",
-        text: `That's a wrap on ${station}${freqNote}${countNote}! Zero skips, mild booth chaos, plenty of good grooves.`,
+        text: `That's a wrap on ${station}${freqNote}${countNote}! Zero skips, solid focus, plenty of good grooves.${attendanceNote}`,
       },
       {
         host: hostA.name,
         slot: "A",
-        text: `Big love to everyone listening from the road, kitchen, or desk tonight.`,
+        text: `Big love to everyone studying from a dorm desk, campus library, or late-night coffee table tonight.`,
       },
       {
         host: hostB.name,
@@ -2118,6 +2158,8 @@ export interface BanterScriptOptions {
   callInNote?: { callerName: string; transcript: string } | null;
   clockContext?: ClockWeatherContext | null;
   isStationId?: boolean;
+  listenerCount?: number;
+  isPublicBooth?: boolean;
 }
 
 export async function generateBanterScript(
@@ -2142,6 +2184,11 @@ export async function generateBanterScript(
 
   const showLabel = options.showName?.trim() || "AIRROOM";
   const wildcardTheme = pickWildcardTheme(options.broadcastSeed);
+  const listenerCount =
+    typeof options.listenerCount === "number" && Number.isFinite(options.listenerCount)
+      ? Math.max(0, Math.floor(options.listenerCount))
+      : undefined;
+  const isPublicBooth = Boolean(options.isPublicBooth);
   const promptCtx: PromptContext = {
     hostFormat,
     banterLength,
@@ -2150,6 +2197,8 @@ export async function generateBanterScript(
     stationTagline: options.stationTagline?.trim().slice(0, 64),
     customVibe: options.customVibe?.trim().slice(0, 160),
     wildcardTheme,
+    listenerCount,
+    isPublicBooth,
   };
 
   const recentLines = (options.recentBreaks ?? [])
@@ -2211,9 +2260,18 @@ export async function generateBanterScript(
         ? `\nOptional earlier-set callback: We also played "${pickRandom(options.earlierTracks).title}" earlier in this show.`
         : "";
 
+    const attendancePromptHint =
+      typeof listenerCount === "number" &&
+      listenerCount > 0 &&
+      (isPublicBooth || listenerCount > 1)
+        ? `\nLive booth attendance: Today we have ${listenerCount} ${
+            listenerCount === 1 ? "listener" : "listeners"
+          } tuned in.`
+        : "";
+
     const outroPrompt = prev
-      ? `Closing song that just finished: ${formatTrackDescription(prev)}.\nStation / show name: ${showLabel} (${countLabel}).${outroResearchLine}${outroCallback}${continuityBlock}\nCreative direction: ${angleCue}\nWrite the closing Show Outro with ${speakerLabel} landing one sharp final laugh or callback, thanking listeners warmly, and signing off.`
-      : `Station / show name: ${showLabel} (${countLabel}).${continuityBlock}\nCreative direction: Vary your closing wording freshly.\nWrite the closing Show Outro with ${speakerLabel} thanking listeners and signing off.`;
+      ? `Closing song that just finished: ${formatTrackDescription(prev)}.\nStation / show name: ${showLabel} (${countLabel}).${attendancePromptHint}${outroResearchLine}${outroCallback}${continuityBlock}\nCreative direction: ${angleCue}\nWrite the closing Show Outro with ${speakerLabel} landing one sharp final laugh or callback for studying students (ages 18–26), thanking listeners warmly, and signing off.`
+      : `Station / show name: ${showLabel} (${countLabel}).${attendancePromptHint}${continuityBlock}\nCreative direction: Vary your closing wording freshly.\nWrite the closing Show Outro with ${speakerLabel} thanking studying listeners (ages 18–26) and signing off.`;
 
     if (!process.env.GEMINI_API_KEY) {
       return {
@@ -2387,6 +2445,17 @@ export async function generateBanterScript(
   }
   const collectedSources = Array.from(combinedSourcesMap.values()).slice(0, 3);
 
+  const attendancePromptLine =
+    typeof listenerCount === "number" &&
+    listenerCount > 0 &&
+    (isPublicBooth || listenerCount > 1)
+      ? `\nLive Public Booth Attendance: Today we have ${listenerCount} ${
+          listenerCount === 1 ? "listener" : "listeners"
+        } tuned into this booth right now—mention today's listener count naturally on air (e.g., "Today we have ${listenerCount} ${
+          listenerCount === 1 ? "listener" : "listeners"
+        } locked in with us...").`
+      : "";
+
   const stationIdDirective = isStationId
     ? `\nSTATION ID SWEEPER BREAK: Write a crisp, punchy 2-turn radio Station ID break celebrating "${showLabel}"${
         promptCtx.stationFrequency ? ` on ${promptCtx.stationFrequency}` : ""
@@ -2399,18 +2468,26 @@ export async function generateBanterScript(
             }`
           : ""
       }${
+        typeof listenerCount === "number" &&
+        listenerCount > 0 &&
+        (isPublicBooth || listenerCount > 1)
+          ? `, noting that today we have ${listenerCount} ${
+              listenerCount === 1 ? "listener" : "listeners"
+            } in the booth`
+          : ""
+      }${
         rotatedFacts[0] ? ` (optionally tease: ${rotatedFacts[0].text})` : ""
-      }, and welcoming everyone back into "${next.title}" by ${next.artist}.`
+      }, and welcoming studying students (ages 18–26) back into "${next.title}" by ${next.artist}.`
     : "";
 
   const basePrompt =
     resolvedKind === "intro" || !prev
-      ? `Opening the "${showLabel}" broadcast (${countLabel}).${
+      ? `Opening the "${showLabel}" broadcast (${countLabel}) for 18–26 studying students.${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a vivid, smart, ultra-human opening Show Intro with ${speakerLabel} welcoming listeners and launching straight into this opening record.`
-      : `Station: "${showLabel}"${positionCue}.${
+        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a vivid, smart, ultra-human opening Show Intro & Liner Notes with ${speakerLabel} welcoming listeners and launching straight into this opening record.`
+      : `Station: "${showLabel}"${positionCue} (audience: 18–26 studying students).${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, character-rich radio break between these two tracks with ${speakerLabel}—make sure its length and rhythm match the pacing directive and avoid repeating anything from earlier breaks.`;
+        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, character-rich radio break & Liner Notes between these two tracks with ${speakerLabel}—make sure its length and rhythm match the pacing directive and avoid repeating anything from earlier breaks.`;
 
   if (!process.env.GEMINI_API_KEY) {
     if (options.callInNote) {
@@ -2431,7 +2508,7 @@ export async function generateBanterScript(
               {
                 host: hostA.name,
                 slot: "A",
-                text: `That voice note from ${caller} just made my night.${snippet}`,
+                text: `That voice note from ${caller} just made my study shift.${snippet}`,
               },
               {
                 host: hostB.name,
@@ -2450,32 +2527,34 @@ export async function generateBanterScript(
               : ""
           }.`
         : "";
+      const attendanceCallout = buildPublicAttendanceClause(listenerCount, isPublicBooth);
+      const attendanceTag = attendanceCallout ? ` ${attendanceCallout}` : "";
       const freqTag = promptCtx.stationFrequency ? ` on ${promptCtx.stationFrequency}` : "";
       if (hostFormat === "solo") {
         const soloStationIds: BanterTurn[][] = [
-          [{ host: hostA.name, slot: "A", text: `Quick station check—you're locked into ${showLabel}${freqTag}.${timeTag} Back to "${next.title}" by ${next.artist}.` }],
-          [{ host: hostA.name, slot: "A", text: `${showLabel}${freqTag} rolling uninterrupted.${timeTag} Next sleeve up: "${next.title}" from ${next.artist}.` }],
-          [{ host: hostA.name, slot: "A", text: `Don't touch the dial—${hostA.name} keeping the booth warm on ${showLabel}${freqTag}.${timeTag} Here's ${next.artist} with "${next.title}".` }],
-          [{ host: hostA.name, slot: "A", text: `Station check on ${showLabel}${freqTag}.${timeTag} Spinning straight into "${next.title}" by ${next.artist}.` }],
+          [{ host: hostA.name, slot: "A", text: `Quick station check—you're locked into ${showLabel}${freqTag}.${timeTag}${attendanceTag} Back into "${next.title}" by ${next.artist}.` }],
+          [{ host: hostA.name, slot: "A", text: `${showLabel}${freqTag} rolling steady for your study block.${timeTag}${attendanceTag} Next sleeve up: "${next.title}" from ${next.artist}.` }],
+          [{ host: hostA.name, slot: "A", text: `Stay locked in—${hostA.name} keeping the booth warm on ${showLabel}${freqTag}.${timeTag}${attendanceTag} Here's ${next.artist} with "${next.title}".` }],
+          [{ host: hostA.name, slot: "A", text: `Booth check on ${showLabel}${freqTag}.${timeTag}${attendanceTag} Rolling straight into "${next.title}" by ${next.artist}.` }],
         ];
         return { turns: pickRandom(soloStationIds), deepDive: false, sources: [], kind: "station-id" };
       }
       const duoStationIds: FallbackTemplateLine[][] = [
         [
-          { slot: "A", text: `You're locked into ${showLabel}${freqTag}.${timeTag}` },
-          { slot: "B", text: `Keeping the crate turning with "${next.title}" from ${next.artist}.` },
+          { slot: "A", text: `You're locked into ${showLabel}${freqTag}.${timeTag}${attendanceTag}` },
+          { slot: "B", text: `Keeping the study crate turning with "${next.title}" from ${next.artist}.` },
         ],
         [
-          { slot: "B", text: `Quick station ID on ${showLabel}${freqTag}—${hostB.name} and ${hostA.name} in the booth.${timeTag}` },
+          { slot: "B", text: `Quick station ID on ${showLabel}${freqTag}—${hostB.name} and ${hostA.name} in the booth.${timeTag}${attendanceTag}` },
           { slot: "A", text: `Sliding straight into "${next.title}" by ${next.artist}.` },
         ],
         [
-          { slot: "A", text: `Dial stays right here on ${showLabel}${freqTag}.${timeTag}` },
+          { slot: "A", text: `Stay locked right here on ${showLabel}${freqTag}.${timeTag}${attendanceTag}` },
           { slot: "B", text: `Cueing up ${next.artist}'s "${next.title}" right now.` },
         ],
         [
-          { slot: "B", text: `Fresh needle, clean levels on ${showLabel}${freqTag}.${timeTag}` },
-          { slot: "A", text: `Back into the music with "${next.title}" by ${next.artist}.` },
+          { slot: "B", text: `Fresh needle, clean levels on ${showLabel}${freqTag}.${timeTag}${attendanceTag}` },
+          { slot: "A", text: `Back into focus with "${next.title}" by ${next.artist}.` },
         ],
       ];
       const chosenId = pickFreshTemplate(duoStationIds, recentLines);

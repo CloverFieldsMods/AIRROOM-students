@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import {
   CheckCircle2,
   Coins,
+  Flame,
+  Gift,
   Lock,
   Pause,
   Play,
@@ -16,7 +18,17 @@ import {
   calculateStudyCoins,
   clampStudyMinutes,
 } from "../lib/studentShop";
-import type { StudyTimerPhase } from "../types";
+import {
+  computeEffectiveStreak,
+  getNextPendingMilestone,
+  getUnclaimedMilestoneCount,
+  mergeStreakWithSessionHistory,
+} from "../lib/studyStreaks";
+import type {
+  StudySessionRecord,
+  StudyStreakState,
+  StudyTimerPhase,
+} from "../types";
 
 interface StudyTimerPanelProps {
   phase: StudyTimerPhase;
@@ -25,6 +37,8 @@ interface StudyTimerPanelProps {
   lastEarnedCoins: number;
   totalStudyMinutes: number;
   completedSessions: number;
+  streakState: StudyStreakState;
+  sessions: readonly StudySessionRecord[];
   isSignedIn: boolean;
   onSelectMinutes: (minutes: number) => void;
   onStartTimer: () => void;
@@ -33,6 +47,7 @@ interface StudyTimerPanelProps {
   onAbandonTimer: () => void;
   onResetCompleted: () => void;
   onOpenShop: () => void;
+  onOpenStreaks: () => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -53,6 +68,8 @@ export default function StudyTimerPanel({
   lastEarnedCoins,
   totalStudyMinutes,
   completedSessions,
+  streakState,
+  sessions,
   isSignedIn,
   onSelectMinutes,
   onStartTimer,
@@ -61,6 +78,7 @@ export default function StudyTimerPanel({
   onAbandonTimer,
   onResetCompleted,
   onOpenShop,
+  onOpenStreaks,
 }: StudyTimerPanelProps) {
   const [showCustomInput, setShowCustomInput] = useState(
     !STUDY_TIMER_PRESETS.some((p) => p.minutes === selectedMinutes),
@@ -77,6 +95,11 @@ export default function StudyTimerPanel({
           Math.min(100, ((totalSeconds - remainingSeconds) / totalSeconds) * 100),
         )
       : 0;
+  const isTimerLocked = phase === "running" || phase === "paused";
+  const effectiveSeed = mergeStreakWithSessionHistory(streakState, sessions);
+  const streakSummary = computeEffectiveStreak(effectiveSeed);
+  const unclaimedCount = getUnclaimedMilestoneCount(effectiveSeed);
+  const nextMilestone = getNextPendingMilestone(effectiveSeed);
 
   const handleCustomCommit = () => {
     const parsed = Number.parseInt(customDraft, 10);
@@ -334,7 +357,65 @@ export default function StudyTimerPanel({
         </div>
       )}
 
-      <div className="mt-3.5 pt-3 border-t border-[var(--ps-border)] flex items-center justify-between text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
+      {/* Daily Study Streak & Milestone Shortcut */}
+      <div className="mt-3.5 pt-3 border-t border-[var(--ps-border)] flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ps-ink)]">
+            <Flame
+              className={`w-3.5 h-3.5 shrink-0 ${
+                streakSummary.activeStreak > 0
+                  ? "text-amber-500"
+                  : "text-[var(--ps-muted)]"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="font-mono tabular-nums">
+              {streakSummary.activeStreak}d streak
+            </span>
+            <span
+              className={`text-[11px] font-medium truncate ${
+                streakSummary.studiedToday
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : streakSummary.isAtRisk
+                    ? "text-amber-700 dark:text-amber-300"
+                    : "text-[var(--ps-muted)]"
+              }`}
+            >
+              ·{" "}
+              {streakSummary.studiedToday
+                ? "Today logged"
+                : streakSummary.isAtRisk
+                  ? "Study today to keep"
+                  : "Day 1 ready"}
+            </span>
+          </div>
+          {nextMilestone && (
+            <p className="mt-0.5 text-[11px] font-mono tabular-nums text-[var(--ps-muted)] truncate">
+              Next: {nextMilestone.badgeLabel} ({Math.min(streakSummary.bestAchievedStreak, nextMilestone.requiredDays)}/{nextMilestone.requiredDays}d · {nextMilestone.title})
+            </p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={isTimerLocked}
+          onClick={onOpenStreaks}
+          className={
+            unclaimedCount > 0
+              ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-[11px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+              : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          }
+        >
+          <Gift className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>
+            {unclaimedCount > 0
+              ? `Claim (${unclaimedCount})`
+              : "Rewards"}
+          </span>
+        </button>
+      </div>
+
+      <div className="mt-3 pt-2.5 border-t border-[var(--ps-border)] flex items-center justify-between text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
         <span>{completedSessions} sessions done</span>
         <span>{totalStudyMinutes} min total focus</span>
       </div>
