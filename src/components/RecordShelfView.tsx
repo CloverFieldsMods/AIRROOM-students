@@ -30,7 +30,10 @@ import {
   pressingVariantToSpec,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
-import { WINTER_GIFT_PRESSING } from "../lib/winterGift";
+import {
+  buildWinterGiftFiveTierData,
+  isWinterGiftAlbum,
+} from "../lib/winterGift";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -177,6 +180,11 @@ export default function RecordShelfView({
       }));
     }
 
+    if (isWinterGiftAlbum(activeAlbum)) {
+      setLoadingPressingsAlbumId(null);
+      return;
+    }
+
     if (!existingMeta) {
       setLoadingPressingsAlbumId(activeAlbum.id);
       void lookupDiscArtSmart({
@@ -277,8 +285,13 @@ export default function RecordShelfView({
 
   const canPinMore = pinnedAlbums.length < MAX_PINNED_SHELF_ALBUMS;
 
+  const isActiveWinterGift = isWinterGiftAlbum(activeAlbum);
+
   const activeFiveTier = useMemo(() => {
     if (!activeAlbum) return null;
+    if (isWinterGiftAlbum(activeAlbum)) {
+      return buildWinterGiftFiveTierData(activeAlbum.art);
+    }
     return buildFiveTierPressingVariants(
       discMetaByAlbumId[activeAlbum.id],
       activeAlbum.artist,
@@ -289,51 +302,27 @@ export default function RecordShelfView({
 
   const activeExtraPressingVariants = useMemo(() => {
     if (!activeAlbum || !activeFiveTier) return [];
+    if (isWinterGiftAlbum(activeAlbum)) {
+      return [];
+    }
     const primaryIds = new Set(
       PRESSING_TIER_ORDER.map((t) => activeFiveTier.byTier[t][0]?.id).filter(Boolean),
     );
-    const extras = activeFiveTier.all.filter((v) => !primaryIds.has(v.id));
-    if (
-      activeAlbum.source === "winter-gift" ||
-      activeAlbum.pressing.patternType === "snowflake"
-    ) {
-      const snowflakeVariant = {
-        id: "winter-gift-snowflake",
-        label: WINTER_GIFT_PRESSING.editionLabel,
-        pressingType: "color" as const,
-        primaryHex: WINTER_GIFT_PRESSING.primaryHex,
-        secondaryHex: WINTER_GIFT_PRESSING.secondaryHex ?? null,
-        colors: WINTER_GIFT_PRESSING.colors ?? null,
-        patternType: "snowflake" as const,
-        finish: "translucent" as const,
-        splatterColors: null,
-        splatterStyle: null,
-        isTranslucent: true,
-        format: '7" Single',
-        vaultTag: "Winter Gift",
-        artUrl: activeAlbum.art,
-        pressingPhotoUrl: null,
-        source: "winter-gift",
-      };
-      return [
-        snowflakeVariant,
-        ...extras.filter((v) => v.patternType !== "snowflake"),
-      ];
-    }
-    return extras;
+    return activeFiveTier.all.filter((v) => !primaryIds.has(v.id));
   }, [activeAlbum, activeFiveTier]);
 
   const activeAvailableTiers = useMemo<VinylPressingTier[]>(() => {
     if (!activeFiveTier) return ["black"];
+    if (isActiveWinterGift) return ["translucent", "color"];
     return PRESSING_TIER_ORDER.filter(
       (tier) => activeFiveTier.byTier[tier].length > 0,
     );
-  }, [activeFiveTier]);
+  }, [activeFiveTier, isActiveWinterGift]);
 
   const activeUnlockedTiers = useMemo<VinylPressingTier[]>(() => {
-    void activeAlbum;
+    if (isActiveWinterGift) return ["color", "translucent"];
     return [...PRESSING_TIER_ORDER];
-  }, [activeAlbum]);
+  }, [isActiveWinterGift]);
 
   const activeCanonicalOffer = useMemo<RecordStoreOffer | null>(() => {
     if (!activeAlbum || activeAlbum.isFullAlbum) return null;
@@ -923,8 +912,17 @@ export default function RecordShelfView({
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                            {PRESSING_TIER_ORDER.map((tier) => {
+                          <div
+                            className={`grid gap-2 ${
+                              isActiveWinterGift
+                                ? "grid-cols-1 sm:grid-cols-2"
+                                : "grid-cols-1 sm:grid-cols-5"
+                            }`}
+                          >
+                            {(isActiveWinterGift
+                              ? (["translucent", "color"] as const)
+                              : PRESSING_TIER_ORDER
+                            ).map((tier) => {
                               const meta = PRESSING_TIER_META[tier];
                               const tierVariants = activeFiveTier.byTier[tier];
                               const variant = tierVariants[0];

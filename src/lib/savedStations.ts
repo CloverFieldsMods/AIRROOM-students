@@ -1,8 +1,11 @@
-import { sanitizeHostDuo } from "./hosts";
-import { sanitizeStudioSettings } from "./studioSettings";
-import type { BanterMode, HostDuo, SavedStation, StudioSettings, Track } from "../types";
+import { sanitizeHostDuo } from "./hosts.ts";
+import { readMigratedBrowserStorage } from "./storageMigration.ts";
+import { sanitizeStudioSettings } from "./studioSettings.ts";
+import { normalizeWinterGiftArt } from "./winterGift.ts";
+import type { BanterMode, HostDuo, SavedStation, StudioSettings, Track } from "../types.ts";
 
-export const SAVED_STATIONS_STORAGE_KEY = "pop-studio-saved-stations-v1";
+export const LEGACY_SAVED_STATIONS_STORAGE_KEY = "pop-studio-saved-stations-v1";
+export const SAVED_STATIONS_STORAGE_KEY = "airroom-saved-stations-v1";
 export const FREE_CUSTOM_PLAYLIST_LIMIT = 1;
 const MAX_SAVED_STATIONS = 24;
 
@@ -32,7 +35,7 @@ export function sanitizePortableTracks(rawTracks: unknown): Track[] {
     if (!title) continue;
 
     const preview = isSafeMediaUrl(rec.preview) ? rec.preview : null;
-    const art = isSafeMediaUrl(rec.art) ? rec.art : null;
+    const art = isSafeMediaUrl(rec.art) ? normalizeWinterGiftArt(rec.art.trim()) : null;
     const youtubeId =
       typeof rec.youtubeId === "string" && /^[A-Za-z0-9_-]{11}$/.test(rec.youtubeId)
         ? rec.youtubeId
@@ -76,7 +79,9 @@ function sanitizeBanterMode(raw: unknown): BanterMode {
 export function loadSavedStations(): SavedStation[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(SAVED_STATIONS_STORAGE_KEY);
+    const raw = readMigratedBrowserStorage(SAVED_STATIONS_STORAGE_KEY, [
+      LEGACY_SAVED_STATIONS_STORAGE_KEY,
+    ]);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];

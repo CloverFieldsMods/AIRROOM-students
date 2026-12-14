@@ -147,7 +147,7 @@ export default function WeeklyWrappedModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141614]/90"
       role="dialog"
       aria-modal="true"
       aria-labelledby="weekly-wrapped-title"
@@ -157,7 +157,7 @@ export default function WeeklyWrappedModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.97, y: 8 }}
         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-xl liquid-glass-modal rounded-[30px] overflow-hidden shadow-2xl border border-[var(--ps-border)]"
+        className="w-full max-w-xl wrapped-solid-modal rounded-[30px] overflow-hidden"
       >
         {/* Story Progress Bars + Header */}
         <div className="px-6 pt-5 pb-4 border-b border-[var(--ps-border)] space-y-3">
@@ -188,7 +188,7 @@ export default function WeeklyWrappedModal({
 
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-[#2E6F5E] text-[#FCFBF8] flex items-center justify-center shrink-0">
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
@@ -200,7 +200,7 @@ export default function WeeklyWrappedModal({
                     Weekly Wrapped
                   </h2>
                   {isSamplePreview && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-200 font-mono text-[10px] font-semibold shrink-0">
+                    <span className="px-2 py-0.5 rounded-md bg-[#F8EFE0] text-[#7C5318] dark:bg-[#3A2E1A] dark:text-[#FCD34D] font-mono text-[10px] font-semibold shrink-0">
                       Sample · DBti-4055
                     </span>
                   )}
@@ -219,7 +219,7 @@ export default function WeeklyWrappedModal({
                     vinylSfx.playSoftSwitch();
                     onSwitchToLive();
                   }}
-                  className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)]"
+                  className="px-2.5 py-1 rounded-full wrapped-solid-control text-[11px] font-semibold text-[var(--ps-ink)]"
                 >
                   My Week
                 </button>
@@ -228,7 +228,7 @@ export default function WeeklyWrappedModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close Weekly Wrapped"
-                className="p-2 rounded-full liquid-glass-control text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                className="p-2 rounded-full wrapped-solid-control text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -255,12 +255,12 @@ export default function WeeklyWrappedModal({
           ) : (
             <>
               {aiError && !isSamplePreview && (
-                <div className="mb-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--ps-ink)]">
+                <div className="mb-3 rounded-2xl border border-[#D4A45A] bg-[#F8EFE0] dark:bg-[#3A2E1A] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--ps-ink)]">
                   <span className="truncate">{aiError}</span>
                   <button
                     type="button"
                     onClick={() => setRetryNonce((n) => n + 1)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full liquid-glass-control font-semibold shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full wrapped-solid-control font-semibold shrink-0"
                   >
                     <RefreshCw className="w-3 h-3" aria-hidden="true" />
                     <span>Retry</span>
@@ -284,12 +284,12 @@ export default function WeeklyWrappedModal({
                   {/* SLIDE 1: Hero & Overview */}
                   {slideIndex === 0 && (
                     <div className="space-y-4">
-                      <div className="rounded-[24px] bg-[var(--ps-accent)]/10 border border-[var(--ps-accent)]/25 p-5 space-y-2">
+                      <div className="rounded-[24px] wrapped-solid-hero p-5 space-y-2">
                         <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ps-accent)] font-semibold">
                           7-Day Focus Summary
                         </p>
                         {isLoadingAi ? (
-                          <div className="h-7 w-4/5 rounded-lg bg-[var(--ps-ink)]/10 animate-pulse" />
+                          <div className="h-7 w-4/5 rounded-lg bg-[#DFDAD0] dark:bg-[#323644] animate-pulse" />
                         ) : (
                           <h3 className="font-display text-2xl font-semibold text-[var(--ps-ink)] leading-snug">
                             {activeInsights?.headline ||
@@ -299,7 +299,7 @@ export default function WeeklyWrappedModal({
                       </div>
 
                       <div className="grid grid-cols-3 gap-2.5">
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5">
+                        <div className="rounded-2xl wrapped-solid-card p-3.5">
                           <p className="text-[11px] text-[var(--ps-muted)]">
                             Focus Time
                           </p>
@@ -316,7 +316,7 @@ export default function WeeklyWrappedModal({
                           )}
                         </div>
 
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5">
+                        <div className="rounded-2xl wrapped-solid-card p-3.5">
                           <p className="text-[11px] text-[var(--ps-muted)]">
                             Sessions
                           </p>
@@ -329,7 +329,7 @@ export default function WeeklyWrappedModal({
                           </p>
                         </div>
 
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5">
+                        <div className="rounded-2xl wrapped-solid-card p-3.5">
                           <p className="text-[11px] text-[var(--ps-muted)]">
                             Streak
                           </p>
@@ -373,7 +373,7 @@ export default function WeeklyWrappedModal({
                           return (
                             <div
                               key={course.courseTitle}
-                              className="rounded-2xl liquid-glass-subtle p-3 space-y-1.5"
+                              className="rounded-2xl wrapped-solid-card p-3 space-y-1.5"
                             >
                               <div className="flex items-center justify-between gap-2 text-xs">
                                 <span className="font-semibold text-[var(--ps-ink)] truncate">
@@ -382,7 +382,7 @@ export default function WeeklyWrappedModal({
                                 <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
                                   {course.daysUntilExam !== null &&
                                     course.daysUntilExam >= 0 && (
-                                      <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-200 text-[10px] font-semibold">
+                                      <span className="px-2 py-0.5 rounded bg-[#F8EFE0] text-[#7C5318] dark:bg-[#3A2E1A] dark:text-[#FCD34D] text-[10px] font-semibold">
                                         {course.daysUntilExam === 0
                                           ? "Today"
                                           : `${course.daysUntilExam}d left`}
@@ -408,12 +408,12 @@ export default function WeeklyWrappedModal({
                         })}
                       </div>
 
-                      <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs">
+                      <div className="rounded-2xl wrapped-solid-card p-3.5 text-xs">
                         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ps-accent)] font-semibold mb-1">
                           Exam Focus Note
                         </p>
                         {isLoadingAi ? (
-                          <div className="h-4 w-3/4 rounded bg-[var(--ps-ink)]/10 animate-pulse" />
+                          <div className="h-4 w-3/4 rounded bg-[#DFDAD0] dark:bg-[#323644] animate-pulse" />
                         ) : (
                           <p className="text-[var(--ps-ink)] leading-relaxed">
                             {activeInsights?.examStrategyTip ||
@@ -436,7 +436,7 @@ export default function WeeklyWrappedModal({
                         </span>
                       </div>
 
-                      <div className="rounded-2xl liquid-glass-subtle p-4">
+                      <div className="rounded-2xl wrapped-solid-card p-4">
                         <div className="grid grid-cols-7 gap-2 items-end h-36 pt-4">
                           {displaySummary.dailyBuckets.map((bucket) => {
                             const pct =
@@ -483,8 +483,8 @@ export default function WeeklyWrappedModal({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5 flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] flex items-center justify-center shrink-0">
+                        <div className="rounded-2xl wrapped-solid-card p-3.5 flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-xl bg-[#2E6F5E] text-[#FCFBF8] flex items-center justify-center shrink-0">
                             <Users className="w-4 h-4" aria-hidden="true" />
                           </div>
                           <div className="min-w-0">
@@ -498,9 +498,9 @@ export default function WeeklyWrappedModal({
                           </div>
                         </div>
 
-                        <div className="rounded-2xl liquid-glass-subtle p-3.5 text-xs">
+                        <div className="rounded-2xl wrapped-solid-card p-3.5 text-xs">
                           {isLoadingAi ? (
-                            <div className="h-8 w-full rounded bg-[var(--ps-ink)]/10 animate-pulse" />
+                            <div className="h-8 w-full rounded bg-[#DFDAD0] dark:bg-[#323644] animate-pulse" />
                           ) : (
                             <p className="text-[var(--ps-ink)] leading-relaxed">
                               {activeInsights?.momentumNote ||
@@ -556,7 +556,7 @@ export default function WeeklyWrappedModal({
                               ? displaySummary.topAlbum.title
                               : "Free Vinyl Deck"}
                           </p>
-                          <p className="text-xs text-white/75 truncate">
+                          <p className="text-xs text-[#E5DFD5] truncate">
                             {displaySummary.topAlbum
                               ? `${displaySummary.topAlbum.artist} · ${displaySummary.topAlbum.minutes}m (${displaySummary.topAlbum.sessions} blocks)`
                               : `${displaySummary.totalSessions} focused sessions`}
@@ -564,12 +564,12 @@ export default function WeeklyWrappedModal({
                         </div>
                       </div>
 
-                      <div className="rounded-2xl liquid-glass-subtle p-4 text-xs">
+                      <div className="rounded-2xl wrapped-solid-card p-4 text-xs">
                         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ps-accent)] font-semibold mb-1">
                           Soundtrack Reflection
                         </p>
                         {isLoadingAi ? (
-                          <div className="h-5 w-4/5 rounded bg-[var(--ps-ink)]/10 animate-pulse" />
+                          <div className="h-5 w-4/5 rounded bg-[#DFDAD0] dark:bg-[#323644] animate-pulse" />
                         ) : (
                           <p className="text-[var(--ps-ink)] leading-relaxed">
                             {activeInsights?.soundtrackReflection ||
@@ -583,7 +583,7 @@ export default function WeeklyWrappedModal({
                   {/* SLIDE 5: Archetype & PNG Card Export */}
                   {slideIndex === 4 && (
                     <div className="space-y-4">
-                      <div className="rounded-[24px] bg-[#1F2421] text-[#FCFBF8] p-5 space-y-3 border border-white/10">
+                      <div className="rounded-[24px] bg-[#1F2421] text-[#FCFBF8] p-5 space-y-3 border border-[#353B37]">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#A7D7C5]">
                             Study Archetype
@@ -596,8 +596,8 @@ export default function WeeklyWrappedModal({
 
                         {isLoadingAi ? (
                           <div className="space-y-2">
-                            <div className="h-7 w-2/3 rounded bg-white/15 animate-pulse" />
-                            <div className="h-4 w-full rounded bg-white/10 animate-pulse" />
+                            <div className="h-7 w-2/3 rounded bg-[#343B36] animate-pulse" />
+                            <div className="h-4 w-full rounded bg-[#2D342F] animate-pulse" />
                           </div>
                         ) : (
                           <>
@@ -605,7 +605,7 @@ export default function WeeklyWrappedModal({
                               {activeInsights?.archetypeTitle ||
                                 "Steady Desk Scholar"}
                             </h3>
-                            <p className="text-xs text-white/80 leading-relaxed">
+                            <p className="text-xs text-[#D7DDD9] leading-relaxed">
                               {activeInsights?.archetypeTagline ||
                                 `${displaySummary.totalMinutes} minutes across ${displaySummary.totalSessions} blocks.`}
                             </p>
@@ -613,12 +613,12 @@ export default function WeeklyWrappedModal({
                         )}
                       </div>
 
-                      <div className="rounded-2xl liquid-glass-subtle p-4 text-xs space-y-1">
+                      <div className="rounded-2xl wrapped-solid-card p-4 text-xs space-y-1">
                         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ps-accent)] font-semibold">
                           Next Week Goal
                         </p>
                         {isLoadingAi ? (
-                          <div className="h-4 w-3/4 rounded bg-[var(--ps-ink)]/10 animate-pulse" />
+                          <div className="h-4 w-3/4 rounded bg-[#DFDAD0] dark:bg-[#323644] animate-pulse" />
                         ) : (
                           <p className="text-[var(--ps-ink)] font-medium">
                             {activeInsights?.nextWeekGoal ||
@@ -661,7 +661,7 @@ export default function WeeklyWrappedModal({
                 vinylSfx.playSoftSwitch();
                 setSlideIndex((prev) => Math.max(0, prev - 1));
               }}
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-40"
+              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full wrapped-solid-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-40"
             >
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Prev</span>
@@ -699,7 +699,7 @@ export default function WeeklyWrappedModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)]"
+                className="px-4 py-2 rounded-full wrapped-solid-control text-xs font-semibold text-[var(--ps-ink)]"
               >
                 Done
               </button>

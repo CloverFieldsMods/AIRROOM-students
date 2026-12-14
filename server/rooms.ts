@@ -5,6 +5,7 @@ import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import { sanitizeHostDuo } from "../src/lib/hosts.ts";
 import { sanitizeStudioSettings } from "../src/lib/studioSettings.ts";
+import { normalizeWinterGiftArt } from "../src/lib/winterGift.ts";
 import { lookupPlaylist } from "./itunes.ts";
 import { generateBanterScript } from "./llm.ts";
 import { enrichTracksWithYoutube, lookupYoutubeMatch } from "./youtube.ts";
@@ -21,7 +22,14 @@ import type {
   Track,
 } from "../src/types.ts";
 
-const DATA_DIR = path.resolve(process.cwd(), ".pop-studio-data");
+const LEGACY_CWD_DATA_DIR = path.resolve(process.cwd(), ".pop-studio-data");
+const AIRROOM_CWD_DATA_DIR = path.resolve(process.cwd(), ".airroom-data");
+const DATA_DIR =
+  process.env.AIRROOM_DATA_DIR?.trim() ||
+  process.env.POP_STUDIO_DATA_DIR?.trim() ||
+  (fs.existsSync(LEGACY_CWD_DATA_DIR) && !fs.existsSync(AIRROOM_CWD_DATA_DIR)
+    ? LEGACY_CWD_DATA_DIR
+    : AIRROOM_CWD_DATA_DIR);
 const SNAPSHOTS_FILE = path.join(DATA_DIR, "snapshots.json");
 const MAX_SNAPSHOTS = 400;
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -108,8 +116,10 @@ function sanitizeTrackList(rawTracks: unknown): Track[] {
       year: typeof t.year === "string" ? t.year.trim().slice(0, 12) : "",
       genre: typeof t.genre === "string" ? t.genre.trim().slice(0, 60) : "",
       art:
-        typeof t.art === "string" && /^https?:\/\//i.test(t.art)
-          ? t.art
+        typeof t.art === "string" &&
+        ((t.art.startsWith("/assets/") && !t.art.includes("..")) ||
+          /^https?:\/\//i.test(t.art))
+          ? normalizeWinterGiftArt(t.art)
           : null,
       preview,
       youtubeId: typeof t.youtubeId === "string" ? t.youtubeId.slice(0, 20) : null,
@@ -155,8 +165,10 @@ function sanitizeSelectedPressings(
       format: typeof v.format === "string" ? v.format.slice(0, 80) : "Vinyl LP",
       vaultTag: typeof v.vaultTag === "string" ? v.vaultTag.slice(0, 48) : null,
       artUrl:
-        typeof v.artUrl === "string" && /^https?:\/\//i.test(v.artUrl)
-          ? v.artUrl
+        typeof v.artUrl === "string" &&
+        ((v.artUrl.startsWith("/assets/") && !v.artUrl.includes("..")) ||
+          /^https?:\/\//i.test(v.artUrl))
+          ? normalizeWinterGiftArt(v.artUrl)
           : null,
       source: typeof v.source === "string" ? v.source.slice(0, 32) : "manual",
     };

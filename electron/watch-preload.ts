@@ -23,9 +23,9 @@ void webFrame
 
       const injectTrimCss = () => {
         try {
-          if (document.getElementById("pop-studio-watch-trim")) return;
+          if (document.getElementById("airroom-watch-trim")) return;
           const style = document.createElement("style");
-          style.id = "pop-studio-watch-trim";
+          style.id = "airroom-watch-trim";
           style.textContent = \`
             #secondary, #comments, #related, #chat,
             ytd-watch-next-secondary-results-renderer,

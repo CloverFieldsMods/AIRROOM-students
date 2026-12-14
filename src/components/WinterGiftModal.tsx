@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from "motion/react";
 import { Disc3, Play, Snowflake, Sparkles, X } from "lucide-react";
 import {
   WINTER_GIFT_DISC_IMAGE,
-  WINTER_GIFT_JACKET_IMG_STYLE,
   WINTER_GIFT_SLEEVE_IMAGE,
 } from "../lib/winterGift";
 import type { CollectedAlbum } from "../types";
@@ -126,12 +125,11 @@ export default function WinterGiftModal({
                     />
                   </div>
 
-                  {/* Cropped Borderless Night-Sky Winter Jacket */}
+                  {/* Official Winter Single Cover */}
                   <div className="relative z-10 -ml-28 sm:-ml-32 w-40 h-40 sm:w-44 sm:h-44 rounded-xl overflow-hidden shadow-[0_20px_42px_rgba(2,8,24,0.85)] ring-1 ring-white/20 bg-[#101C48]">
                     <img
                       src={WINTER_GIFT_SLEEVE_IMAGE}
                       alt={`${album.title} by ${album.artist} winter single sleeve`}
-                      style={WINTER_GIFT_JACKET_IMG_STYLE}
                       className="w-full h-full object-cover"
                     />
                     <div

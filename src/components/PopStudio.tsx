@@ -77,6 +77,7 @@ import {
   resolveStudioPalette,
   saveStudioSettings,
 } from "../lib/studioSettings";
+import { readMigratedBrowserStorage } from "../lib/storageMigration";
 import {
   CLASSIC_BLACK_PRESSING,
   PRESSING_TIER_META,
@@ -157,7 +158,10 @@ import {
   mergeStreakWithSessionHistory,
   resolveMilestoneRewardPlan,
 } from "../lib/studyStreaks";
-import { fetchClockWeatherContext } from "../lib/clockWeather";
+import {
+  getInstantClockWeatherContext,
+  warmClockWeatherInBackground,
+} from "../lib/clockWeather";
 import {
   computeCassetteSplit,
   getCassetteSideForIndex,
@@ -180,6 +184,13 @@ import {
   resolveWebSocketUrl,
   searchSongsSmart,
 } from "../lib/apiClient";
+import {
+  BOOTH_BANTER_LIVE_BUDGET_MS,
+  BOOTH_BANTER_PREFETCH_BUDGET_MS,
+  awaitBreakWithDeadline,
+  pickRandomBoothNoteScene,
+  type BoothNoteScene,
+} from "../lib/boothTiming";
 import { masterVoiceAudioToBlobUrl } from "../lib/voiceMastering";
 import {
   YOUTUBE_NOMINAL_VOLUME,
@@ -230,6 +241,7 @@ import StudioCustomizerModal from "./StudioCustomizerModal";
 import VinylVariantStrip from "./VinylVariantStrip";
 import WeeklyWrappedModal from "./WeeklyWrappedModal";
 import WinterGiftModal from "./WinterGiftModal";
+import BoothNoteLoadingScreen from "./BoothNoteLoadingScreen";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
   AlbumPressingSpec,
@@ -258,7 +270,7 @@ import type {
   StudentCourse,
   StudentTasteProfile,
   PlaylistResponse,
-  PopStudioDesktopBridge,
+  AirroomDesktopBridge,
   PressingVariant,
   PublicRoomSummary,
   RecordedMixSegment,
@@ -461,12 +473,15 @@ function shouldUseStationId(
   return orderIdx > 0 && orderIdx % 3 === 0;
 }
 
-const HOSTS_STORAGE_KEY = "pop-studio-hosts-v1";
+const LEGACY_HOSTS_STORAGE_KEY = "pop-studio-hosts-v1";
+const HOSTS_STORAGE_KEY = "airroom-hosts-v1";
 
 function loadSavedHosts(): HostDuo {
   if (typeof window === "undefined") return DEFAULT_HOST_DUO;
   try {
-    const raw = window.localStorage.getItem(HOSTS_STORAGE_KEY);
+    const raw = readMigratedBrowserStorage(HOSTS_STORAGE_KEY, [
+      LEGACY_HOSTS_STORAGE_KEY,
+    ]);
     if (!raw) return DEFAULT_HOST_DUO;
     return sanitizeHostDuo(JSON.parse(raw));
   } catch {
@@ -778,8 +793,8 @@ export default function PopStudio() {
   const isDesktopApp =
     typeof window !== "undefined" &&
     Boolean(
-      (window as Window & { popStudioDesktop?: PopStudioDesktopBridge })
-        .popStudioDesktop?.isDesktop,
+      (window as Window & { airroomDesktop?: AirroomDesktopBridge })
+        .airroomDesktop?.isDesktop,
     );
   const [detachMode, setDetachMode] = useState<
     "none" | "desktop" | "pip" | "floating"
@@ -788,9 +803,19 @@ export default function PopStudio() {
   const pipWindowRef = useRef<Window | null>(null);
   const [isFullscreenShowcase, setIsFullscreenShowcase] = useState(false);
   const [isBoothExtrasOpen, setIsBoothExtrasOpen] = useState(false);
+  const [initialBoothScene, setInitialBoothScene] = useState<BoothNoteScene>(() =>
+    pickRandomBoothNoteScene(),
+  );
+  const [isInitialBoothLoading, setIsInitialBoothLoading] = useState(false);
+  useEffect(() => {
+    warmClockWeatherInBackground();
+  }, []);
   useEffect(() => {
     if (studioView !== "booth" || isFullscreenShowcase) {
       setIsBoothExtrasOpen(false);
+    }
+    if (studioView !== "booth") {
+      setIsInitialBoothLoading(false);
     }
   }, [studioView, isFullscreenShowcase]);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -891,6 +916,8 @@ export default function PopStudio() {
   const breakCacheRef = useRef<Map<string, Promise<CachedBreak | null>>>(
     new Map(),
   );
+  const settledBreakKeysRef = useRef<Set<string>>(new Set());
+  const shownInitialLoaderSessionRef = useRef<number>(-1);
   const recentBreaksRef = useRef<string[]>([]);
   const objectUrlsRef = useRef<string[]>([]);
   const callInQueueRef = useRef<CallInNote[]>(callInQueue);
@@ -1563,11 +1590,13 @@ export default function PopStudio() {
     tracks.length,
   ]);
 
-  // Automatically grant the free Billie Eilish "come out and play" Winter Gift when an account enters the shop
+  // Automatically grant the free Billie Eilish "come out and play" Winter Gift when a signed-in account enters the shop
   useEffect(() => {
     if (
       !authReady ||
       !authUser ||
+      isGuestUid(authUser.uid) ||
+      isGuestModeEnabled() ||
       studioView !== "shop" ||
       isLoadingCollectedAlbums
     ) {
@@ -2370,6 +2399,7 @@ export default function PopStudio() {
       options?: {
         callInNote?: CallInNote | null;
         clockContext?: ClockWeatherContext | null;
+        timeoutMs?: number;
       },
     ): Promise<CachedBreak | null> => {
       const showLabel = showNameRef.current;
@@ -2438,44 +2468,53 @@ export default function PopStudio() {
 
       const promise = (async (): Promise<CachedBreak | null> => {
         try {
+          warmClockWeatherInBackground();
           const clockCtx =
-            options?.clockContext ??
-            (await fetchClockWeatherContext().catch(() => null));
+            options?.clockContext ?? getInstantClockWeatherContext();
 
-          const data = await generateBreakSmart({
-            prev: prevTrack,
-            next: nextTrack,
-            upcomingTrack,
-            recentBreaks: recentBreaksRef.current.slice(-6),
-            earlierTracks,
-            deepDive,
-            kind,
-            showName: showLabel,
-            trackCount,
-            trackIndex: targetIndex,
-            hosts: activeHosts,
-            hostFormat: activeSettings.hostFormat,
-            banterLength: activeSettings.banterLength,
-            customVibe: activeSettings.customVibePrompt,
-            stationFrequency: activeSettings.stationFrequency,
-            stationTagline: activeSettings.stationTagline,
-            nonce: `${broadcastSessionSeedRef.current}-r-${breakRoundNonceRef.current}`,
-            broadcastSeed: broadcastSessionSeedRef.current,
-            callInNote: options?.callInNote
-              ? {
-                  callerName: options.callInNote.callerName,
-                  transcript: options.callInNote.transcript,
-                }
-              : null,
-            clockContext: clockCtx,
-            studyContext,
-            isStationId: kind === "station-id",
-            listenerCount: effectiveListenerCount,
-            isPublicBooth: effectiveIsPublicBooth,
-          });
+          const data = await generateBreakSmart(
+            {
+              prev: prevTrack,
+              next: nextTrack,
+              upcomingTrack,
+              recentBreaks: recentBreaksRef.current.slice(-6),
+              earlierTracks,
+              deepDive,
+              kind,
+              showName: showLabel,
+              trackCount,
+              trackIndex: targetIndex,
+              hosts: activeHosts,
+              hostFormat: activeSettings.hostFormat,
+              banterLength: activeSettings.banterLength,
+              customVibe: activeSettings.customVibePrompt,
+              stationFrequency: activeSettings.stationFrequency,
+              stationTagline: activeSettings.stationTagline,
+              nonce: `${broadcastSessionSeedRef.current}-r-${breakRoundNonceRef.current}`,
+              broadcastSeed: broadcastSessionSeedRef.current,
+              callInNote: options?.callInNote
+                ? {
+                    callerName: options.callInNote.callerName,
+                    transcript: options.callInNote.transcript,
+                  }
+                : null,
+              clockContext: clockCtx,
+              studyContext,
+              isStationId: kind === "station-id",
+              listenerCount: effectiveListenerCount,
+              isPublicBooth: effectiveIsPublicBooth,
+            },
+            {
+              timeoutMs: options?.timeoutMs ?? BOOTH_BANTER_LIVE_BUDGET_MS,
+              fallbackOnFail: true,
+            },
+          );
 
           if (!data || !Array.isArray(data.turns) || data.turns.length === 0) {
-            if (!skipCache) breakCacheRef.current.delete(cacheKey);
+            if (!skipCache) {
+              breakCacheRef.current.delete(cacheKey);
+              settledBreakKeysRef.current.delete(cacheKey);
+            }
             return null;
           }
 
@@ -2491,11 +2530,22 @@ export default function PopStudio() {
 
           let audioUrl: string | null = null;
           if (data.audio && data.mimeType) {
-            audioUrl = await masterVoiceAudioToBlobUrl(data.audio, data.mimeType);
-            objectUrlsRef.current.push(audioUrl);
+            try {
+              audioUrl = await Promise.race([
+                masterVoiceAudioToBlobUrl(data.audio, data.mimeType),
+                new Promise<null>((resolve) =>
+                  window.setTimeout(() => resolve(null), 500),
+                ),
+              ]);
+              if (audioUrl) {
+                objectUrlsRef.current.push(audioUrl);
+              }
+            } catch {
+              audioUrl = null;
+            }
           }
 
-          return {
+          const resolved: CachedBreak = {
             turns: data.turns,
             audioUrl,
             kind: data.kind ?? kind,
@@ -2503,13 +2553,21 @@ export default function PopStudio() {
             sources: data.sources,
             ttsError: data.ttsError,
           };
+          if (!skipCache) {
+            settledBreakKeysRef.current.add(cacheKey);
+          }
+          return resolved;
         } catch {
-          if (!skipCache) breakCacheRef.current.delete(cacheKey);
+          if (!skipCache) {
+            breakCacheRef.current.delete(cacheKey);
+            settledBreakKeysRef.current.delete(cacheKey);
+          }
           return null;
         }
       })();
 
       if (!skipCache) {
+        settledBreakKeysRef.current.delete(cacheKey);
         breakCacheRef.current.set(cacheKey, promise);
       }
       return promise;
@@ -2602,9 +2660,10 @@ export default function PopStudio() {
                     nextTrack,
                     false,
                     "break",
+                    { timeoutMs: BOOTH_BANTER_PREFETCH_BUDGET_MS },
                   );
                 }
-              }, 900);
+              }, 350);
             }
           }
           return;
@@ -2630,9 +2689,10 @@ export default function PopStudio() {
               null,
               false,
               "outro",
+              { timeoutMs: BOOTH_BANTER_PREFETCH_BUDGET_MS },
             );
           }
-        }, 900);
+        }, 350);
         return;
       }
 
@@ -2680,9 +2740,10 @@ export default function PopStudio() {
             nextTrack,
             deepDive,
             upcomingKind,
+            { timeoutMs: BOOTH_BANTER_PREFETCH_BUDGET_MS },
           );
         }
-      }, 900);
+      }, 350);
     },
     [
       buildBreakCacheKey,
@@ -2760,7 +2821,7 @@ export default function PopStudio() {
       return;
     }
 
-    const delayMs = isPreBoothTimerOpen ? 200 : 1_100;
+    const delayMs = isPreBoothTimerOpen ? 100 : 250;
     const timer = window.setTimeout(() => {
       if (sessionIdRef.current === activeSession) {
         void getOrPrefetchBreak(
@@ -2770,6 +2831,7 @@ export default function PopStudio() {
           firstPlayableTrack,
           deepDive,
           "intro",
+          { timeoutMs: BOOTH_BANTER_PREFETCH_BUDGET_MS },
         );
       }
     }, delayMs);
@@ -3591,15 +3653,72 @@ export default function PopStudio() {
           desiredKind === "station-id"
             ? false
             : shouldUseDeepDive(playableIndex, modeRef.current, list);
-        const breakData = await getOrPrefetchBreak(
-          activeSession,
-          playableIndex,
+        const introCacheKey = buildBreakCacheKey(
+          desiredKind,
           prevTrack,
           nextTrack,
           deepDive,
-          desiredKind,
-          matchedCallIn ? { callInNote: matchedCallIn } : undefined,
         );
+        const showInitialLoadingOverlay =
+          isShowOpening &&
+          shownInitialLoaderSessionRef.current !== activeSession &&
+          !settledBreakKeysRef.current.has(introCacheKey);
+
+        if (showInitialLoadingOverlay) {
+          shownInitialLoaderSessionRef.current = activeSession;
+          setInitialBoothScene(pickRandomBoothNoteScene());
+          setIsInitialBoothLoading(true);
+        }
+
+        const fallbackParams = {
+          prev: prevTrack,
+          next: nextTrack,
+          upcomingTrack:
+            playableIndex >= 0 && playableIndex + 1 < list.length
+              ? list[playableIndex + 1] ?? null
+              : null,
+          recentBreaks: recentBreaksRef.current.slice(-6),
+          deepDive,
+          kind: desiredKind,
+          showName: showNameRef.current,
+          trackCount: list.length,
+          trackIndex: playableIndex,
+          hosts: hostsRef.current,
+          hostFormat: studioSettingsRef.current.hostFormat,
+          banterLength: studioSettingsRef.current.banterLength,
+          customVibe: studioSettingsRef.current.customVibePrompt,
+          stationFrequency: studioSettingsRef.current.stationFrequency,
+          stationTagline: studioSettingsRef.current.stationTagline,
+        };
+
+        let breakData: CachedBreak | null = null;
+        try {
+          const pendingBreak = getOrPrefetchBreak(
+            activeSession,
+            playableIndex,
+            prevTrack,
+            nextTrack,
+            deepDive,
+            desiredKind,
+            {
+              ...(matchedCallIn ? { callInNote: matchedCallIn } : {}),
+              timeoutMs: BOOTH_BANTER_LIVE_BUDGET_MS,
+            },
+          );
+          const remainingBudgetMs = Math.max(
+            250,
+            BOOTH_BANTER_LIVE_BUDGET_MS - (performance.now() - transitionStart),
+          );
+          breakData = await awaitBreakWithDeadline(
+            pendingBreak,
+            fallbackParams,
+            remainingBudgetMs,
+          );
+        } finally {
+          if (showInitialLoadingOverlay) {
+            setIsInitialBoothLoading(false);
+          }
+        }
 
         if (sessionIdRef.current !== activeSession) {
           return;
@@ -3823,13 +3942,36 @@ export default function PopStudio() {
         vinylSfx.playRadioChime();
       }
 
-      const outroData = await getOrPrefetchBreak(
+      const outroPending = getOrPrefetchBreak(
         sessionId,
         indexRef.current,
         lastTrack,
         null,
         false,
         "outro",
+        { timeoutMs: BOOTH_BANTER_LIVE_BUDGET_MS },
+      );
+      const outroData = await awaitBreakWithDeadline(
+        outroPending,
+        {
+          prev: lastTrack,
+          next: null,
+          recentBreaks: recentBreaksRef.current.slice(-6),
+          deepDive: false,
+          kind: "outro",
+          showName: showNameRef.current,
+          trackCount: tracksRef.current.length,
+          trackIndex: indexRef.current,
+          hosts: hostsRef.current,
+          hostFormat: studioSettingsRef.current.hostFormat,
+          banterLength: studioSettingsRef.current.banterLength,
+          stationFrequency: studioSettingsRef.current.stationFrequency,
+          stationTagline: studioSettingsRef.current.stationTagline,
+        },
+        Math.max(
+          250,
+          BOOTH_BANTER_LIVE_BUDGET_MS - (performance.now() - transitionStart),
+        ),
       );
 
       if (sessionIdRef.current !== sessionId) return;
@@ -4632,6 +4774,8 @@ export default function PopStudio() {
     setActiveCallIn(null);
     clearRecordedMix();
     breakCacheRef.current.clear();
+    settledBreakKeysRef.current.clear();
+    shownInitialLoaderSessionRef.current = -1;
     breakRoundNonceRef.current += 1;
     broadcastSessionSeedRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     playedTrackHistoryRef.current = [];
@@ -4672,6 +4816,7 @@ export default function PopStudio() {
           list[firstIdx],
           deepDiveIntro,
           "intro",
+          { timeoutMs: BOOTH_BANTER_PREFETCH_BUDGET_MS },
         );
       }
       setIsPreBoothTimerOpen(true);
@@ -6611,6 +6756,9 @@ export default function PopStudio() {
           tier: targetTier,
           primaryHex: pressingSpec.primaryHex,
           secondaryHex: pressingSpec.secondaryHex,
+          colors: pressingSpec.colors ?? null,
+          patternType: pressingSpec.patternType ?? null,
+          finish: pressingSpec.finish ?? null,
           splatterColors: pressingSpec.splatterColors,
           splatterStyle: pressingSpec.splatterStyle,
           isTranslucent: pressingSpec.isTranslucent,
@@ -7774,7 +7922,7 @@ export default function PopStudio() {
   const requestMonitorFullscreen = useCallback(async () => {
     const desktopBridge =
       typeof window !== "undefined"
-        ? (window as Window & { popStudioDesktop?: PopStudioDesktopBridge }).popStudioDesktop
+        ? (window as Window & { airroomDesktop?: AirroomDesktopBridge }).airroomDesktop
         : undefined;
 
     if (desktopBridge?.setFullScreen) {
@@ -7904,7 +8052,7 @@ export default function PopStudio() {
 
     const desktopBridge =
       typeof window !== "undefined"
-        ? (window as Window & { popStudioDesktop?: PopStudioDesktopBridge }).popStudioDesktop
+        ? (window as Window & { airroomDesktop?: AirroomDesktopBridge }).airroomDesktop
         : undefined;
     if (desktopBridge?.setFullScreen && enteredDesktopFsRef.current) {
       enteredDesktopFsRef.current = false;
@@ -8651,8 +8799,8 @@ export default function PopStudio() {
     setPipContainer(null);
 
     const bridge = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
     if (bridge) {
       void bridge.close(focusMain);
     } else if (focusMain) {
@@ -8741,8 +8889,8 @@ export default function PopStudio() {
     }
 
     const desktopMini = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
 
     if (desktopMini) {
       desktopMini.sendState(miniPlayerState);
@@ -8846,8 +8994,8 @@ export default function PopStudio() {
   // Listen to actions & close events coming back from the detached Electron mini window
   useEffect(() => {
     const desktopMini = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
     if (!desktopMini) return;
 
     const offAction = desktopMini.onAction((action) => {
@@ -8867,8 +9015,8 @@ export default function PopStudio() {
   useEffect(() => {
     if (detachMode !== "desktop") return;
     const desktopMini = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
     if (!desktopMini) return;
 
     const signature = [
@@ -11832,11 +11980,11 @@ export default function PopStudio() {
                             onClick={() => {
                               void (
                                 window as Window & {
-                                  popStudioDesktop?: {
+                                  airroomDesktop?: {
                                     openConfigFolder?: () => Promise<string>;
                                   };
                                 }
-                              ).popStudioDesktop?.openConfigFolder?.();
+                              ).airroomDesktop?.openConfigFolder?.();
                             }}
                             className="px-2.5 py-1 rounded-full liquid-glass-control text-[11px] font-medium text-[var(--ps-ink)] whitespace-nowrap shrink-0"
                           >
@@ -12263,6 +12411,20 @@ export default function PopStudio() {
           handleOpenShelf();
         }}
         onClose={() => setWinterGiftModalAlbum(null)}
+      />
+
+      <BoothNoteLoadingScreen
+        open={studioView === "booth" && isInitialBoothLoading}
+        scene={initialBoothScene}
+        showName={effectiveShowName}
+        hostLabel={
+          studioSettings.hostFormat === "solo"
+            ? hostA.name
+            : `${hostA.name} & ${hostB.name}`
+        }
+        openingTrackTitle={firstPlayableTrack?.title ?? tracks[0]?.title ?? null}
+        openingTrackArtist={firstPlayableTrack?.artist ?? tracks[0]?.artist ?? null}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
       />
         </>
       )}

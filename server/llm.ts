@@ -2585,24 +2585,24 @@ export async function generateBanterScript(
     nextDossier = trackDossierCache.get(getDossierKey(next)) ?? null;
   } else {
     const dossierBudgetMs = effectiveDeepDive
-      ? 3600
+      ? 2200
       : resolvedKind === "intro"
-        ? 2100
-        : 1800;
-    const pairBudgetMs = effectiveDeepDive ? 2800 : 1500;
+        ? 1100
+        : 1000;
+    const pairBudgetMs = effectiveDeepDive ? 1600 : 900;
     const shouldCheckPair = Boolean(
       prev && (resolvedKind === "break" || Boolean(options.bridgeContext)),
     );
     const [dossierRes, pairRes] = await Promise.all([
       Promise.race([
-        fetchSmartTrackDossier(next, effectiveDeepDive ? 4200 : 3200),
+        fetchSmartTrackDossier(next, effectiveDeepDive ? 3200 : 2400),
         new Promise<null>((resolve) =>
           setTimeout(() => resolve(null), dossierBudgetMs),
         ),
       ]),
       shouldCheckPair && prev
         ? Promise.race([
-            fetchTrackPairingInsight(prev, next, effectiveDeepDive ? 3200 : 2600),
+            fetchTrackPairingInsight(prev, next, effectiveDeepDive ? 2600 : 2000),
             new Promise<null>((resolve) =>
               setTimeout(() => resolve(null), pairBudgetMs),
             ),

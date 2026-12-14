@@ -1,4 +1,4 @@
-package com.popstudio.radio;
+package com.airroom.students;
 
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
@@ -47,7 +47,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
-    webView.addJavascriptInterface(new NativeTtsBridge(), "PopStudioAndroidTts");
+    webView.addJavascriptInterface(new NativeTtsBridge(), "AirroomAndroidTts");
   }
 
   private void initAndroidTts() {
@@ -146,7 +146,7 @@ public class MainActivity extends BridgeActivity {
     final String safeId = JSONObject.quote(utteranceId == null ? "" : utteranceId);
     final String safeStatus = JSONObject.quote(status == null ? "done" : status);
     webView.post(() -> webView.evaluateJavascript(
-      "window.__popStudioNativeTtsEvent && window.__popStudioNativeTtsEvent(" + safeId + "," + safeStatus + ");",
+      "window.__airroomNativeTtsEvent && window.__airroomNativeTtsEvent(" + safeId + "," + safeStatus + ");",
       null
     ));
   }

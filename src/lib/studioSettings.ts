@@ -1,4 +1,5 @@
 import { DEFAULT_AMBIENT_PALETTE, type AlbumPalette } from "./albumPalette.ts";
+import { readMigratedBrowserStorage } from "./storageMigration.ts";
 import type {
   BanterLength,
   EqualizerStyle,
@@ -9,7 +10,8 @@ import type {
   VinylColorMode,
 } from "../types";
 
-export const STUDIO_SETTINGS_STORAGE_KEY = "pop-studio-settings-v1";
+export const LEGACY_STUDIO_SETTINGS_STORAGE_KEY = "pop-studio-settings-v1";
+export const STUDIO_SETTINGS_STORAGE_KEY = "airroom-settings-v1";
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   stationName: "",
@@ -354,7 +356,9 @@ export function sanitizeStudioSettings(raw: unknown): StudioSettings {
 export function loadStudioSettings(): StudioSettings {
   if (typeof window === "undefined") return DEFAULT_STUDIO_SETTINGS;
   try {
-    const raw = window.localStorage.getItem(STUDIO_SETTINGS_STORAGE_KEY);
+    const raw = readMigratedBrowserStorage(STUDIO_SETTINGS_STORAGE_KEY, [
+      LEGACY_STUDIO_SETTINGS_STORAGE_KEY,
+    ]);
     if (!raw) return DEFAULT_STUDIO_SETTINGS;
     return sanitizeStudioSettings(JSON.parse(raw));
   } catch {

@@ -1,16 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLASSIC_BLACK_PRESSING } from "./recordStore.ts";
+import {
+  CLASSIC_BLACK_PRESSING,
+  resolveTrackPressingAccess,
+} from "./recordStore.ts";
 import {
   appendMilestoneStampBounded,
   buildFirestoreAlbumFields,
   buildFirestoreStationFields,
   buildFirestoreStudySessionFields,
   createDefaultStudentProfile,
+  hydrateCollectedAlbumFromDoc,
   sanitizeDocId,
   sanitizeProfileRecord,
 } from "./studentProfileHelpers.ts";
-import { WINTER_GIFT_ALBUM_ID, buildWinterGiftAlbum } from "./winterGift.ts";
+import { readMigratedStorageItem, type StorageLike } from "./storageMigration.ts";
+import {
+  LEGACY_WINTER_GIFT_SLEEVE_IMAGE,
+  WINTER_GIFT_ALBUM_ID,
+  WINTER_GIFT_SLEEVE_IMAGE,
+  buildWinterGiftAlbum,
+  buildWinterGiftFiveTierData,
+} from "./winterGift.ts";
 import type { CollectedAlbum, SavedStation } from "../types.ts";
 
 test("buildFirestoreStudySessionFields enforces rules invariants for solo and co-op sessions", () => {
@@ -154,7 +165,7 @@ test("buildWinterGiftAlbum satisfies Firestore rules bounds and snowflake pressi
   assert.equal(fields.totalAlbumTracks, 1);
   assert.equal((fields.tracks as unknown[]).length, 1);
   assert.equal(typeof fields.art, "string");
-  assert.ok((fields.art as string).length > 0 && (fields.art as string).length <= 512);
+  assert.equal(fields.art, "/assets/come-out-and-play-cover.jpg");
   assert.equal(fields.isFullAlbum, true);
   assert.equal(fields.shelfOrder, 4);
 
@@ -163,4 +174,68 @@ test("buildWinterGiftAlbum satisfies Firestore rules bounds and snowflake pressi
   assert.equal(pressing.primaryHex, "#044497");
   assert.equal(pressing.isTranslucent, true);
   assert.ok(Object.keys(pressing).length <= 12);
+
+  assert.deepEqual(fields.unlockedPressingTiers, ["color", "translucent"]);
+
+  const fiveTier = buildWinterGiftFiveTierData(gift.art);
+  assert.equal(fiveTier.all.length, 2);
+  assert.deepEqual(
+    fiveTier.all.map((v) => v.label),
+    ['Snowflake Cobalt 7"', 'White 7"'],
+  );
+
+  const legacyHydrated = hydrateCollectedAlbumFromDoc(
+    {
+      ...fields,
+      art: LEGACY_WINTER_GIFT_SLEEVE_IMAGE,
+      tracks: [{ ...gift.tracks[0], art: LEGACY_WINTER_GIFT_SLEEVE_IMAGE }],
+    },
+    gift.id,
+    "user123",
+  );
+  assert.ok(legacyHydrated);
+  assert.equal(legacyHydrated.art, WINTER_GIFT_SLEEVE_IMAGE);
+  assert.equal(legacyHydrated.tracks[0]?.art, WINTER_GIFT_SLEEVE_IMAGE);
+
+  const hydrated = hydrateCollectedAlbumFromDoc(fields, gift.id, "user123");
+  assert.ok(hydrated);
+  assert.deepEqual(hydrated.unlockedPressingTiers, ["color", "translucent"]);
+
+  const access = resolveTrackPressingAccess(gift.tracks[0], [hydrated], {
+    discArtUrl: null,
+    vinylColorHex: "#16121F",
+    vinylColorLabel: "Classic Black 180g",
+    pressingType: null,
+    pressingFormat: '12" Vinyl LP',
+    source: "discogs",
+  });
+  assert.deepEqual(
+    access.fiveTierData.all.map((v) => v.label),
+    ['Snowflake Cobalt 7"', 'White 7"'],
+  );
+  assert.deepEqual(access.unlockedTiers, ["color", "translucent"]);
+});
+
+test("readMigratedStorageItem migrates legacy keys forward without overwriting existing AIRROOM data", () => {
+  const backing = new Map<string, string>([
+    ["pop-studio-settings-v1", '{"themePreset":"midnight-booth"}'],
+  ]);
+  const fakeStorage: StorageLike = {
+    getItem: (key) => backing.get(key) ?? null,
+    setItem: (key, value) => {
+      backing.set(key, value);
+    },
+  };
+
+  const migrated = readMigratedStorageItem(fakeStorage, "airroom-settings-v1", [
+    "pop-studio-settings-v1",
+  ]);
+  assert.equal(migrated, '{"themePreset":"midnight-booth"}');
+  assert.equal(backing.get("airroom-settings-v1"), '{"themePreset":"midnight-booth"}');
+
+  backing.set("airroom-settings-v1", '{"themePreset":"warm-analog"}');
+  const existing = readMigratedStorageItem(fakeStorage, "airroom-settings-v1", [
+    "pop-studio-settings-v1",
+  ]);
+  assert.equal(existing, '{"themePreset":"warm-analog"}');
 });

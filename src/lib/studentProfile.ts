@@ -26,6 +26,7 @@ import { sanitizeCourseExamDate, sanitizeMilestoneStamps, sanitizeStudentCourses
 import {
   OperationType,
   auth,
+  authPersistenceReady,
   db,
   handleFirestoreError,
   testFirestoreConnection,
@@ -77,7 +78,11 @@ import {
   mergeStreakWithSessionHistory,
   resolveMilestoneRewardPlan,
 } from "./studyStreaks";
-import { WINTER_GIFT_ALBUM_ID, buildWinterGiftAlbum } from "./winterGift";
+import {
+  WINTER_GIFT_ALBUM_ID,
+  buildWinterGiftAlbum,
+  isWinterGiftAlbum,
+} from "./winterGift";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -239,14 +244,24 @@ function loadGuestAlbums(): CollectedAlbum[] {
   const raw = loadGuestJson<Record<string, unknown>[]>(GUEST_ALBUMS_KEY, []);
   if (!Array.isArray(raw)) return [];
   const out: CollectedAlbum[] = [];
+  let strippedWinterGift = false;
   for (let i = 0; i < raw.length && out.length < MAX_STORED_ALBUMS; i++) {
     const item = raw[i];
     if (!item || typeof item !== "object") continue;
     const id = sanitizeDocId(String(item.id || `album-${i}`), "album");
     const hydrated = hydrateCollectedAlbumFromDoc(item, id, GUEST_UID);
-    if (hydrated) out.push(hydrated);
+    if (!hydrated) continue;
+    if (isWinterGiftAlbum(hydrated)) {
+      strippedWinterGift = true;
+      continue;
+    }
+    out.push(hydrated);
   }
-  return out.sort((a, b) => a.shelfOrder - b.shelfOrder);
+  const sorted = out.sort((a, b) => a.shelfOrder - b.shelfOrder);
+  if (strippedWinterGift) {
+    saveGuestAlbums(sorted);
+  }
+  return sorted;
 }
 
 function saveGuestAlbums(albums: CollectedAlbum[]): void {
@@ -285,6 +300,7 @@ export async function signInWithGoogleStudent(): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   try {
+    await authPersistenceReady;
     const result = await signInWithPopup(auth, provider);
     setGuestModeEnabled(false);
     return result.user;
@@ -305,7 +321,17 @@ export async function signInWithGoogleStudent(): Promise<User> {
     }
     if (code === "auth/popup-blocked") {
       throw new Error(
-        "Your browser blocked the Google sign-in popup. Allow popups for this site or continue in Local Guest Mode below.",
+        "The Google sign-in popup was blocked. Allow popups for this site or continue in Local Guest Mode below.",
+      );
+    }
+    if (code === "auth/network-request-failed") {
+      throw new Error(
+        "Google sign-in needs an internet connection. Check your connection or continue in Local Guest Mode below.",
+      );
+    }
+    if (code === "auth/operation-not-supported-in-this-environment") {
+      throw new Error(
+        "Google sign-in requires an HTTP/HTTPS origin such as http://localhost. Relaunch AIRROOM or continue in Local Guest Mode below.",
       );
     }
     throw error instanceof Error
@@ -2250,20 +2276,13 @@ export async function claimCloudWinterGift(
   currentShelfCount: number,
 ): Promise<CollectedAlbum | null> {
   if (shouldUseGuestStorage()) {
-    const albums = loadGuestAlbums();
-    const alreadyOwned = albums.some(
-      (a) =>
-        a.id === WINTER_GIFT_ALBUM_ID ||
-        a.collectionId === WINTER_GIFT_ALBUM_ID ||
-        a.source === "winter-gift",
-    );
-    if (alreadyOwned) return null;
-    const gift = buildWinterGiftAlbum(GUEST_UID, albums.length);
-    saveGuestAlbums([...albums, gift]);
-    return gift;
+    return null;
   }
 
-  const uid = getActiveCloudUid()!;
+  const uid = getActiveCloudUid();
+  if (!uid || isGuestUid(uid)) {
+    return null;
+  }
   const albumId = WINTER_GIFT_ALBUM_ID;
   const albumPath = `users/${uid}/collectedAlbums/${albumId}`;
   const albumRef = doc(db, "users", uid, "collectedAlbums", albumId);

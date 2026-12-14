@@ -65,13 +65,39 @@ export default function ShareRoomModal({
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(value);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = value;
+        area.setAttribute("readonly", "true");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
       }
       setCopiedTarget(target);
       window.setTimeout(() => {
         setCopiedTarget((prev) => (prev === target ? null : prev));
       }, 2200);
     } catch {
-      // Clipboard blocked
+      try {
+        const area = document.createElement("textarea");
+        area.value = value;
+        area.setAttribute("readonly", "true");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
+        setCopiedTarget(target);
+        window.setTimeout(() => {
+          setCopiedTarget((prev) => (prev === target ? null : prev));
+        }, 2200);
+      } catch {
+        // Clipboard blocked
+      }
     }
   };
 

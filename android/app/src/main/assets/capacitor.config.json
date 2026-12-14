@@ -1,6 +1,6 @@
 {
-	"appId": "com.popstudio.radio",
-	"appName": "POP Studio",
+	"appId": "com.airroom.students",
+	"appName": "AIRROOM",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https"

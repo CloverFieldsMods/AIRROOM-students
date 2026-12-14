@@ -15,8 +15,8 @@ interface AndroidTtsBridge {
 
 declare global {
   interface Window {
-    PopStudioAndroidTts?: AndroidTtsBridge;
-    __popStudioNativeTtsEvent?: (utteranceId: string, status: NativeTtsStatus) => void;
+    AirroomAndroidTts?: AndroidTtsBridge;
+    __airroomNativeTtsEvent?: (utteranceId: string, status: NativeTtsStatus) => void;
   }
 }
 
@@ -24,8 +24,8 @@ const listeners = new Map<string, (status: NativeTtsStatus) => void>();
 
 function ensureGlobalDispatcher() {
   if (typeof window === "undefined") return;
-  if (!window.__popStudioNativeTtsEvent) {
-    window.__popStudioNativeTtsEvent = (utteranceId, status) => {
+  if (!window.__airroomNativeTtsEvent) {
+    window.__airroomNativeTtsEvent = (utteranceId, status) => {
       const cb = listeners.get(utteranceId);
       if (cb) {
         cb(status);
@@ -37,26 +37,26 @@ function ensureGlobalDispatcher() {
 export function hasNativeAndroidTtsBridge(): boolean {
   return (
     typeof window !== "undefined" &&
-    typeof window.PopStudioAndroidTts?.speak === "function"
+    typeof window.AirroomAndroidTts?.speak === "function"
   );
 }
 
 export async function waitForNativeAndroidTtsReady(timeoutMs = 900): Promise<boolean> {
   if (!hasNativeAndroidTtsBridge()) return false;
-  if (window.PopStudioAndroidTts?.isReady?.()) return true;
+  if (window.AirroomAndroidTts?.isReady?.()) return true;
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => window.setTimeout(r, 90));
-    if (window.PopStudioAndroidTts?.isReady?.()) return true;
+    if (window.AirroomAndroidTts?.isReady?.()) return true;
   }
-  return Boolean(window.PopStudioAndroidTts?.isReady?.());
+  return Boolean(window.AirroomAndroidTts?.isReady?.());
 }
 
 export function stopNativeAndroidTts(): void {
   if (typeof window === "undefined") return;
   try {
-    window.PopStudioAndroidTts?.stop?.();
+    window.AirroomAndroidTts?.stop?.();
   } catch {
     // Ignore native bridge errors
   }
@@ -72,12 +72,12 @@ export function speakNativeAndroidTurn(options: {
   onStart?: () => void;
 }): Promise<void> {
   ensureGlobalDispatcher();
-  const bridge = window.PopStudioAndroidTts;
+  const bridge = window.AirroomAndroidTts;
   if (!bridge) {
     return Promise.reject(new Error("Native Android TTS unavailable."));
   }
 
-  const utteranceId = `pop-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const utteranceId = `airroom-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   return new Promise<void>((resolve, reject) => {
     let settled = false;

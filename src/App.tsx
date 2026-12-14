@@ -3,9 +3,9 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import MiniBroadcastPlayer from "./components/MiniBroadcastPlayer";
 import PopStudio from "./components/PopStudio";
 import type {
+  AirroomDesktopBridge,
   MiniBroadcastAction,
   MiniBroadcastState,
-  PopStudioDesktopBridge,
 } from "./types";
 
 function MiniWindowHost() {
@@ -13,8 +13,8 @@ function MiniWindowHost() {
 
   useEffect(() => {
     const bridge = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
     if (!bridge) return;
     return bridge.onState((nextState) => {
       setMiniState(nextState);
@@ -23,8 +23,8 @@ function MiniWindowHost() {
 
   const handleAction = (action: MiniBroadcastAction) => {
     const bridge = (
-      window as Window & { popStudioDesktop?: PopStudioDesktopBridge }
-    ).popStudioDesktop?.miniPlayer;
+      window as Window & { airroomDesktop?: AirroomDesktopBridge }
+    ).airroomDesktop?.miniPlayer;
     bridge?.sendAction(action);
   };
 
@@ -48,4 +48,3 @@ export default function App() {
     </ErrorBoundary>
   );
 }
-

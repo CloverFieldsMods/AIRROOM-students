@@ -7,23 +7,23 @@ export interface DesktopWatchEvent {
   duration: number;
 }
 
-contextBridge.exposeInMainWorld("popStudioDesktop", {
+contextBridge.exposeInMainWorld("airroomDesktop", {
   isDesktop: true,
   platform: process.platform,
   openConfigFolder: (): Promise<string> =>
-    ipcRenderer.invoke("pop-studio:open-config-folder"),
+    ipcRenderer.invoke("airroom:open-config-folder"),
   setFullScreen: (enabled: boolean): Promise<boolean> =>
-    ipcRenderer.invoke("pop-studio:set-fullscreen", { enabled: Boolean(enabled) }),
+    ipcRenderer.invoke("airroom:set-fullscreen", { enabled: Boolean(enabled) }),
   watchPlayer: {
     loadAndPlay: (videoId: string, volume: number): Promise<boolean> =>
-      ipcRenderer.invoke("pop-studio:watch-load", { videoId, volume }),
-    play: (): Promise<void> => ipcRenderer.invoke("pop-studio:watch-play"),
-    pause: (): Promise<void> => ipcRenderer.invoke("pop-studio:watch-pause"),
-    stop: (): Promise<void> => ipcRenderer.invoke("pop-studio:watch-stop"),
+      ipcRenderer.invoke("airroom:watch-load", { videoId, volume }),
+    play: (): Promise<void> => ipcRenderer.invoke("airroom:watch-play"),
+    pause: (): Promise<void> => ipcRenderer.invoke("airroom:watch-pause"),
+    stop: (): Promise<void> => ipcRenderer.invoke("airroom:watch-stop"),
     seekTo: (seconds: number): Promise<void> =>
-      ipcRenderer.invoke("pop-studio:watch-seek", { seconds }),
+      ipcRenderer.invoke("airroom:watch-seek", { seconds }),
     setVolume: (volume: number): Promise<void> =>
-      ipcRenderer.invoke("pop-studio:watch-volume", { volume }),
+      ipcRenderer.invoke("airroom:watch-volume", { volume }),
     onEvent: (listener: (event: DesktopWatchEvent) => void): (() => void) => {
       const handler = (
         _ipcEvent: Electron.IpcRendererEvent,
@@ -33,18 +33,18 @@ contextBridge.exposeInMainWorld("popStudioDesktop", {
           listener(payload);
         }
       };
-      ipcRenderer.on("pop-studio:watch-event", handler);
+      ipcRenderer.on("airroom:watch-event", handler);
       return () => {
-        ipcRenderer.removeListener("pop-studio:watch-event", handler);
+        ipcRenderer.removeListener("airroom:watch-event", handler);
       };
     },
   },
   miniPlayer: {
-    open: (): Promise<boolean> => ipcRenderer.invoke("pop-studio:mini-open"),
+    open: (): Promise<boolean> => ipcRenderer.invoke("airroom:mini-open"),
     close: (focusMain?: boolean): Promise<void> =>
-      ipcRenderer.invoke("pop-studio:mini-close", { focusMain: Boolean(focusMain) }),
+      ipcRenderer.invoke("airroom:mini-close", { focusMain: Boolean(focusMain) }),
     sendState: (state: unknown): void => {
-      ipcRenderer.send("pop-studio:mini-state", state);
+      ipcRenderer.send("airroom:mini-state", state);
     },
     onState: (listener: (state: unknown) => void): (() => void) => {
       const handler = (_ipcEvent: Electron.IpcRendererEvent, state: unknown) => {
@@ -52,13 +52,13 @@ contextBridge.exposeInMainWorld("popStudioDesktop", {
           listener(state);
         }
       };
-      ipcRenderer.on("pop-studio:mini-state", handler);
+      ipcRenderer.on("airroom:mini-state", handler);
       return () => {
-        ipcRenderer.removeListener("pop-studio:mini-state", handler);
+        ipcRenderer.removeListener("airroom:mini-state", handler);
       };
     },
     sendAction: (action: string): void => {
-      ipcRenderer.send("pop-studio:mini-action", action);
+      ipcRenderer.send("airroom:mini-action", action);
     },
     onAction: (listener: (action: string) => void): (() => void) => {
       const handler = (_ipcEvent: Electron.IpcRendererEvent, action: unknown) => {
@@ -66,18 +66,18 @@ contextBridge.exposeInMainWorld("popStudioDesktop", {
           listener(action);
         }
       };
-      ipcRenderer.on("pop-studio:mini-action", handler);
+      ipcRenderer.on("airroom:mini-action", handler);
       return () => {
-        ipcRenderer.removeListener("pop-studio:mini-action", handler);
+        ipcRenderer.removeListener("airroom:mini-action", handler);
       };
     },
     onClosed: (listener: () => void): (() => void) => {
       const handler = () => {
         listener();
       };
-      ipcRenderer.on("pop-studio:mini-closed", handler);
+      ipcRenderer.on("airroom:mini-closed", handler);
       return () => {
-        ipcRenderer.removeListener("pop-studio:mini-closed", handler);
+        ipcRenderer.removeListener("airroom:mini-closed", handler);
       };
     },
   },

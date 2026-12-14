@@ -1,14 +1,20 @@
 import type { CSSProperties } from "react";
-import type { AlbumPressingSpec, CollectedAlbum, Track } from "../types.ts";
+import type {
+  AlbumPressingSpec,
+  CollectedAlbum,
+  PressingVariant,
+  Track,
+  VinylPressingTier,
+} from "../types.ts";
 
 export const WINTER_GIFT_ALBUM_ID = "winter-gift-billie-eilish-come-out-and-play";
 export const WINTER_GIFT_DISC_IMAGE = "/assets/aistudio/image_621efa40.png";
-export const WINTER_GIFT_SLEEVE_IMAGE = "/assets/aistudio/image_edf8fe55.png";
+export const LEGACY_WINTER_GIFT_SLEEVE_IMAGE = "/assets/aistudio/image_edf8fe55.png";
+export const WINTER_GIFT_SLEEVE_IMAGE = "/assets/come-out-and-play-cover.jpg";
 
 /**
- * In public/assets/aistudio/image_edf8fe55.png (1600x1600), the square jacket sits at
- * x: 548..1293 (w=746), y: 428..1171 (h=744). Cropping to that region renders ONLY
- * the night-sky winter town sleeve without surrounding white padding.
+ * Legacy mockup crop style retained strictly for backwards-compatibility if any
+ * cached state still references LEGACY_WINTER_GIFT_SLEEVE_IMAGE.
  */
 export const WINTER_GIFT_JACKET_IMG_STYLE: CSSProperties = {
   position: "absolute",
@@ -20,8 +26,35 @@ export const WINTER_GIFT_JACKET_IMG_STYLE: CSSProperties = {
   objectFit: "cover",
 };
 
+export function normalizeWinterGiftArt(art: string | null | undefined): string | null {
+  if (!art) return null;
+  return art === LEGACY_WINTER_GIFT_SLEEVE_IMAGE ? WINTER_GIFT_SLEEVE_IMAGE : art;
+}
+
 export function isWinterGiftJacketImage(art: string | null | undefined): boolean {
-  return art === WINTER_GIFT_SLEEVE_IMAGE;
+  return art === LEGACY_WINTER_GIFT_SLEEVE_IMAGE;
+}
+
+export function isWinterGiftAlbum(
+  album: Pick<CollectedAlbum, "id" | "collectionId" | "source"> | null | undefined,
+): boolean {
+  if (!album) return false;
+  return (
+    album.source === "winter-gift" ||
+    album.id === WINTER_GIFT_ALBUM_ID ||
+    album.collectionId === WINTER_GIFT_ALBUM_ID
+  );
+}
+
+export function isWinterGiftEntry(
+  matchedAlbum: Pick<CollectedAlbum, "id" | "collectionId" | "source"> | null | undefined,
+  track: Pick<Track, "art"> | null | undefined,
+): boolean {
+  return (
+    isWinterGiftAlbum(matchedAlbum) ||
+    track?.art === WINTER_GIFT_SLEEVE_IMAGE ||
+    track?.art === LEGACY_WINTER_GIFT_SLEEVE_IMAGE
+  );
 }
 
 export const WINTER_GIFT_PRESSING: AlbumPressingSpec = {
@@ -36,6 +69,82 @@ export const WINTER_GIFT_PRESSING: AlbumPressingSpec = {
   isTranslucent: true,
   editionLabel: 'Snowflake Cobalt 7"',
 };
+
+export const WINTER_GIFT_WHITE_PRESSING: AlbumPressingSpec = {
+  pressingType: "color",
+  primaryHex: "#F4F3EF",
+  secondaryHex: "#E3E1DA",
+  colors: ["#F4F3EF", "#E3E1DA"],
+  patternType: "solid",
+  finish: "opaque",
+  splatterColors: null,
+  splatterStyle: null,
+  isTranslucent: false,
+  editionLabel: 'White 7"',
+};
+
+export function buildWinterGiftPressingVariants(
+  artUrl?: string | null,
+): PressingVariant[] {
+  const resolvedArt = artUrl ?? WINTER_GIFT_SLEEVE_IMAGE;
+  return [
+    {
+      id: "winter-gift-snowflake",
+      label: WINTER_GIFT_PRESSING.editionLabel,
+      pressingType: WINTER_GIFT_PRESSING.pressingType,
+      tier: "translucent",
+      primaryHex: WINTER_GIFT_PRESSING.primaryHex,
+      secondaryHex: WINTER_GIFT_PRESSING.secondaryHex,
+      colors: [...(WINTER_GIFT_PRESSING.colors ?? [])],
+      patternType: WINTER_GIFT_PRESSING.patternType ?? "snowflake",
+      finish: WINTER_GIFT_PRESSING.finish ?? "translucent",
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: true,
+      format: '7" Holiday Etched Single',
+      vaultTag: "Winter Gift",
+      artUrl: resolvedArt,
+      pressingPhotoUrl: null,
+      source: "winter-gift",
+    },
+    {
+      id: "winter-gift-white",
+      label: WINTER_GIFT_WHITE_PRESSING.editionLabel,
+      pressingType: WINTER_GIFT_WHITE_PRESSING.pressingType,
+      tier: "color",
+      primaryHex: WINTER_GIFT_WHITE_PRESSING.primaryHex,
+      secondaryHex: WINTER_GIFT_WHITE_PRESSING.secondaryHex,
+      colors: [...(WINTER_GIFT_WHITE_PRESSING.colors ?? [])],
+      patternType: WINTER_GIFT_WHITE_PRESSING.patternType ?? "solid",
+      finish: WINTER_GIFT_WHITE_PRESSING.finish ?? "opaque",
+      splatterColors: null,
+      splatterStyle: null,
+      isTranslucent: false,
+      format: '7" White Vinyl Single',
+      vaultTag: 'Holiday 7"',
+      artUrl: resolvedArt,
+      pressingPhotoUrl: null,
+      source: "winter-gift",
+    },
+  ];
+}
+
+export function buildWinterGiftFiveTierData(artUrl?: string | null): {
+  byTier: Record<VinylPressingTier, PressingVariant[]>;
+  all: PressingVariant[];
+} {
+  const [giftVariant, whiteVariant] = buildWinterGiftPressingVariants(artUrl);
+  return {
+    byTier: {
+      black: [],
+      color: [whiteVariant],
+      translucent: [giftVariant],
+      splatter: [],
+      liquid: [],
+    },
+    all: [giftVariant, whiteVariant],
+  };
+}
 
 export const WINTER_GIFT_TRACK: Track = {
   id: "itunes-1442107933-0",
@@ -70,13 +179,7 @@ export function buildWinterGiftAlbum(uid: string, shelfOrder = 0): CollectedAlbu
       ...WINTER_GIFT_PRESSING,
       colors: [...(WINTER_GIFT_PRESSING.colors ?? [])],
     },
-    unlockedPressingTiers: [
-      "black",
-      "color",
-      "translucent",
-      "splatter",
-      "liquid",
-    ],
+    unlockedPressingTiers: ["color", "translucent"],
     isFullAlbum: true,
     pricePaid: 0,
     source: "winter-gift",

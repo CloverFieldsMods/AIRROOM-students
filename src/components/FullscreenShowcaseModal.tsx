@@ -22,6 +22,7 @@ import {
   getPressingRarityShortLabel,
 } from "../lib/recordStore";
 import { isDeckUnlocked } from "../lib/studentShop";
+import { readMigratedBrowserStorage } from "../lib/storageMigration";
 import type {
   BanterMode,
   BanterTurn,
@@ -102,7 +103,8 @@ interface FullscreenShowcaseModalProps {
   unlockedItems?: ShopItemId[];
 }
 
-const WARM_DIM_STORAGE_KEY = "pop-studio:fullscreen-warm-dim";
+const LEGACY_WARM_DIM_STORAGE_KEY = "pop-studio:fullscreen-warm-dim";
+const WARM_DIM_STORAGE_KEY = "airroom:fullscreen-warm-dim";
 
 const DECK_OPTIONS: Array<{
   id: PlayerDeckMode;
@@ -211,7 +213,11 @@ export default function FullscreenShowcaseModal({
 }: FullscreenShowcaseModalProps) {
   const [warmDim, setWarmDim] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(WARM_DIM_STORAGE_KEY) === "1";
+      return (
+        readMigratedBrowserStorage(WARM_DIM_STORAGE_KEY, [
+          LEGACY_WARM_DIM_STORAGE_KEY,
+        ]) === "1"
+      );
     } catch {
       return false;
     }

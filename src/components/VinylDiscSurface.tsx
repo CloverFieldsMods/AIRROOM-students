@@ -114,14 +114,26 @@ const SNOWFLAKE_MOTIFS = Array.from({ length: 16 }, (_, idx) => {
   const isLarge = idx % 2 === 0;
   const angleDeg = idx * 22.5 - 90;
   const rad = (angleDeg * Math.PI) / 180;
-  const ringR = isLarge ? 76 : 62;
+  const ringR = isLarge ? 77 : 61;
   return {
     id: `sf-${idx}`,
     cx: Number((100 + Math.cos(rad) * ringR).toFixed(2)),
     cy: Number((100 + Math.sin(rad) * ringR).toFixed(2)),
     rotate: angleDeg + 90,
     isLarge,
-    d: buildEtchedSnowflakePaths(isLarge ? 14.5 : 8.2),
+    d: buildEtchedSnowflakePaths(isLarge ? 15.8 : 9.4),
+  };
+});
+
+const SNOWFLAKE_SPARKS = Array.from({ length: 24 }, (_, idx) => {
+  const angleDeg = idx * 15 - 82.5;
+  const rad = (angleDeg * Math.PI) / 180;
+  const ringR = idx % 3 === 0 ? 89 : idx % 3 === 1 ? 69 : 51;
+  return {
+    id: `sf-spark-${idx}`,
+    cx: Number((100 + Math.cos(rad) * ringR).toFixed(2)),
+    cy: Number((100 + Math.sin(rad) * ringR).toFixed(2)),
+    r: idx % 2 === 0 ? 1.05 : 0.75,
   };
 });
 
@@ -397,12 +409,19 @@ export default function VinylDiscSurface({
         >
           <defs>
             <radialGradient id={`snowDisc-${uid}`} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.95" />
-              <stop offset="66%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.92" />
-              <stop offset="69%" stopColor={baseColor || "#044497"} stopOpacity="0.96" />
-              <stop offset="97%" stopColor="#024BA0" stopOpacity="0.98" />
-              <stop offset="100%" stopColor="#033B85" stopOpacity="1" />
+              <stop offset="0%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.96" />
+              <stop offset="66%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.94" />
+              <stop offset="69%" stopColor={baseColor || "#044497"} stopOpacity="0.98" />
+              <stop offset="97%" stopColor="#023E8A" stopOpacity="0.99" />
+              <stop offset="100%" stopColor="#022E6B" stopOpacity="1" />
             </radialGradient>
+            <filter id={`snowGlow-${uid}`} x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation={compact ? "0.55" : "1.1"} result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
           <circle cx="100" cy="100" r="100" fill={`url(#snowDisc-${uid})`} />
           <circle
@@ -410,33 +429,61 @@ export default function VinylDiscSurface({
             cy="100"
             r="68"
             fill="none"
-            stroke="rgba(191, 219, 254, 0.22)"
-            strokeWidth="0.7"
+            stroke="rgba(224, 242, 254, 0.45)"
+            strokeWidth={compact ? "0.95" : "0.85"}
           />
-          {SNOWFLAKE_MOTIFS.map((sf) => (
-            <g
-              key={sf.id}
-              transform={`translate(${sf.cx} ${sf.cy}) rotate(${sf.rotate})`}
-            >
-              <path
-                d={sf.d}
-                fill="none"
-                stroke="rgba(2, 26, 78, 0.44)"
-                strokeWidth={sf.isLarge ? (compact ? 1.35 : 1.1) : compact ? 1.05 : 0.85}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d={sf.d}
-                transform="translate(0.35 0.35)"
-                fill="none"
-                stroke="rgba(186, 230, 253, 0.34)"
-                strokeWidth={sf.isLarge ? (compact ? 0.8 : 0.65) : compact ? 0.65 : 0.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </g>
+          {SNOWFLAKE_SPARKS.map((sp) => (
+            <circle
+              key={sp.id}
+              cx={sp.cx}
+              cy={sp.cy}
+              r={compact ? sp.r * 1.15 : sp.r}
+              fill="rgba(240, 249, 255, 0.85)"
+            />
           ))}
+          <g filter={compact ? undefined : `url(#snowGlow-${uid})`}>
+            {SNOWFLAKE_MOTIFS.map((sf) => (
+              <g
+                key={sf.id}
+                transform={`translate(${sf.cx} ${sf.cy}) rotate(${sf.rotate})`}
+              >
+                {/* Etched recess bevel */}
+                <path
+                  d={sf.d}
+                  transform="translate(0.45 0.45)"
+                  fill="none"
+                  stroke="rgba(2, 18, 56, 0.68)"
+                  strokeWidth={sf.isLarge ? (compact ? 2.2 : 1.75) : compact ? 1.75 : 1.35}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* Icy cyan halo */}
+                <path
+                  d={sf.d}
+                  fill="none"
+                  stroke="rgba(125, 211, 252, 0.62)"
+                  strokeWidth={sf.isLarge ? (compact ? 2.35 : 1.9) : compact ? 1.85 : 1.45}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* Crisp frosted snow-white crystal etching */}
+                <path
+                  d={sf.d}
+                  fill="none"
+                  stroke="rgba(248, 252, 255, 0.96)"
+                  strokeWidth={sf.isLarge ? (compact ? 1.45 : 1.15) : compact ? 1.1 : 0.9}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx="0"
+                  cy="0"
+                  r={sf.isLarge ? (compact ? 1.8 : 1.55) : compact ? 1.25 : 1.05}
+                  fill="rgba(255, 255, 255, 0.98)"
+                />
+              </g>
+            ))}
+          </g>
         </svg>
       )}
 

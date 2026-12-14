@@ -149,9 +149,9 @@ function getDesktopWatchBridge(): DesktopWatchBridge | null {
   if (typeof window === "undefined") return null;
   const desktop = (
     window as Window & {
-      popStudioDesktop?: { watchPlayer?: DesktopWatchBridge };
+      airroomDesktop?: { watchPlayer?: DesktopWatchBridge };
     }
-  ).popStudioDesktop;
+  ).airroomDesktop;
   return desktop?.watchPlayer ?? null;
 }
 

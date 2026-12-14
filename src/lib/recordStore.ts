@@ -16,6 +16,12 @@ import type {
   VinylPressingType,
   VinylSplatterStyle,
 } from "../types";
+import {
+  WINTER_GIFT_SLEEVE_IMAGE,
+  buildWinterGiftFiveTierData,
+  isWinterGiftEntry,
+  normalizeWinterGiftArt,
+} from "./winterGift.ts";
 
 const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v2";
 
@@ -1155,6 +1161,47 @@ export function resolveTrackPressingAccess(
     null;
 
   const isFullAlbum = Boolean(matchedAlbum?.isFullAlbum);
+
+  if (isWinterGiftEntry(matchedAlbum, track)) {
+    const giftFiveTier = buildWinterGiftFiveTierData(
+      matchedAlbum?.art ?? track.art,
+    );
+    const [giftVariant, whiteVariant] = giftFiveTier.all;
+    const isWhiteEquipped =
+      matchedAlbum &&
+      (matchedAlbum.pressing.editionLabel.toLowerCase() ===
+        whiteVariant.label.toLowerCase() ||
+        (matchedAlbum.pressing.patternType === "solid" &&
+          matchedAlbum.pressing.primaryHex.toUpperCase() ===
+            whiteVariant.primaryHex.toUpperCase()));
+    const activeDefault = isWhiteEquipped ? whiteVariant : giftVariant;
+
+    return {
+      matchedAlbum,
+      isFullAlbum,
+      unlockedTiers: ["color", "translucent"],
+      nextLockedTier: null,
+      fiveTierData: giftFiveTier,
+      effectiveDiscInfo: {
+        discArtUrl: activeDefault.artUrl ?? matchedAlbum?.art ?? track.art ?? null,
+        pressingPhotoUrl: null,
+        vinylColorHex: activeDefault.primaryHex,
+        vinylSecondaryHex: activeDefault.secondaryHex,
+        colors: activeDefault.colors ?? null,
+        patternType: activeDefault.patternType ?? null,
+        finish: activeDefault.finish ?? null,
+        splatterColors: null,
+        splatterStyle: null,
+        isTranslucent: activeDefault.isTranslucent,
+        vinylColorLabel: activeDefault.label,
+        pressingType: activeDefault.pressingType,
+        pressingFormat: activeDefault.format,
+        source: "discogs",
+        variants: giftFiveTier.all,
+      },
+    };
+  }
+
   const unlockedTiers: VinylPressingTier[] = [...PRESSING_TIER_ORDER];
   const unlockedSet = new Set<VinylPressingTier>(unlockedTiers);
 
@@ -1165,46 +1212,17 @@ export function resolveTrackPressingAccess(
     track.art,
   );
   const nextLockedTier = null;
-  const winterGiftVariant: PressingVariant | null =
-    matchedAlbum &&
-    (matchedAlbum.pressing.patternType === "snowflake" ||
-      matchedAlbum.source === "winter-gift")
-      ? {
-          id: "winter-gift-snowflake",
-          label: matchedAlbum.pressing.editionLabel,
-          pressingType: matchedAlbum.pressing.pressingType,
-          tier: "translucent",
-          primaryHex: matchedAlbum.pressing.primaryHex,
-          secondaryHex: matchedAlbum.pressing.secondaryHex,
-          colors: matchedAlbum.pressing.colors ?? null,
-          patternType: matchedAlbum.pressing.patternType ?? "snowflake",
-          finish: matchedAlbum.pressing.finish ?? "translucent",
-          splatterColors: matchedAlbum.pressing.splatterColors ?? null,
-          splatterStyle: matchedAlbum.pressing.splatterStyle ?? null,
-          isTranslucent: matchedAlbum.pressing.isTranslucent,
-          format: '7" Holiday Etched Single',
-          vaultTag: "Winter Gift",
-          artUrl: matchedAlbum.art ?? track.art ?? null,
-          source: "winter-gift",
-        }
-      : null;
 
   const unlockedVariantsRaw = fiveTierData.all.filter((v) =>
     unlockedSet.has(classifyPressingTier(v)),
   );
-  const unlockedVariants = winterGiftVariant
-    ? [
-        winterGiftVariant,
-        ...unlockedVariantsRaw.filter((v) => v.id !== winterGiftVariant.id),
-      ]
-    : unlockedVariantsRaw;
+  const unlockedVariants = unlockedVariantsRaw;
 
   // Pick the highest-rarity unlocked variant:
   // liquid > snowflake > splatter & specialty patterns > translucent > color > black
   const rarestUnlocked = unlockedVariants[0] ?? fiveTierData.byTier.black[0];
-  let activeDefault: PressingVariant | undefined = winterGiftVariant ?? rarestUnlocked;
+  let activeDefault: PressingVariant | undefined = rarestUnlocked;
   if (
-    !winterGiftVariant &&
     matchedAlbum &&
     rarestUnlocked &&
     getPressingRarityScore(matchedAlbum.pressing) >=
@@ -1263,23 +1281,7 @@ export function resolveTrackPressingAccess(
         variants: unlockedVariants,
       };
 
-  const effectiveFiveTierData = winterGiftVariant
-    ? {
-        all: [
-          winterGiftVariant,
-          ...fiveTierData.all.filter((v) => v.id !== winterGiftVariant.id),
-        ],
-        byTier: {
-          ...fiveTierData.byTier,
-          translucent: [
-            winterGiftVariant,
-            ...fiveTierData.byTier.translucent.filter(
-              (v) => v.id !== winterGiftVariant.id,
-            ),
-          ],
-        },
-      }
-    : fiveTierData;
+  const effectiveFiveTierData = fiveTierData;
 
   return {
     matchedAlbum,
@@ -1351,7 +1353,12 @@ export function sanitizeCollectedAlbum(
     artist,
     year: typeof raw.year === "string" ? raw.year.trim().slice(0, 16) : "",
     genre: typeof raw.genre === "string" ? raw.genre.trim().slice(0, 64) : "Music",
-    art: typeof raw.art === "string" && raw.art.trim() ? raw.art.trim().slice(0, 512) : null,
+    art:
+      typeof raw.art === "string" && raw.art.trim()
+        ? normalizeWinterGiftArt(raw.art.trim().slice(0, 512))
+        : source === "winter-gift"
+          ? WINTER_GIFT_SLEEVE_IMAGE
+          : null,
     trackCount: tracks.length,
     totalAlbumTracks,
     tracks,

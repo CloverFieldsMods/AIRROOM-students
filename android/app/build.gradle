@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.popstudio.radio"
+    namespace "com.airroom.students"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.popstudio.radio"
+        applicationId "com.airroom.students"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

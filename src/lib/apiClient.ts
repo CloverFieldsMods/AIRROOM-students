@@ -39,8 +39,11 @@ function sanitizeApiBase(raw: string | undefined): string | null {
 }
 
 export function getApiBaseUrl(): string | null {
-  const env = import.meta.env as { VITE_POP_STUDIO_API_URL?: string };
-  return sanitizeApiBase(env.VITE_POP_STUDIO_API_URL);
+  const env = import.meta.env as {
+    VITE_AIRROOM_API_URL?: string;
+    VITE_POP_STUDIO_API_URL?: string;
+  };
+  return sanitizeApiBase(env.VITE_AIRROOM_API_URL || env.VITE_POP_STUDIO_API_URL);
 }
 
 export function isNativeApp(): boolean {
@@ -410,29 +413,31 @@ export function stripLeadingSpeakerPrefix(
   return current;
 }
 
-function buildDirectDeviceBreak(
-  params: {
-    prev: Track | null;
-    next: Track | null;
-    upcomingTrack?: Track | null;
-    recentBreaks?: string[];
-    deepDive?: boolean;
-    kind?: BreakKind;
-    showName?: string;
-    trackCount?: number;
-    trackIndex?: number;
-    hosts?: HostDuo;
-    hostFormat?: HostFormat;
-    banterLength?: BanterLength;
-    customVibe?: string;
-    stationFrequency?: string;
-    stationTagline?: string;
-    bridgeContext?: TransitionBridgeContext | null;
-    listenerCount?: number;
-    isPublicBooth?: boolean;
-    studyContext?: StudyBreakContext | null;
-  },
-  wikiFact: { fact: string; source: BreakSource } | null,
+export interface InstantHostBreakParams {
+  prev: Track | null;
+  next: Track | null;
+  upcomingTrack?: Track | null;
+  recentBreaks?: string[];
+  deepDive?: boolean;
+  kind?: BreakKind;
+  showName?: string;
+  trackCount?: number;
+  trackIndex?: number;
+  hosts?: HostDuo;
+  hostFormat?: HostFormat;
+  banterLength?: BanterLength;
+  customVibe?: string;
+  stationFrequency?: string;
+  stationTagline?: string;
+  bridgeContext?: TransitionBridgeContext | null;
+  listenerCount?: number;
+  isPublicBooth?: boolean;
+  studyContext?: StudyBreakContext | null;
+}
+
+export function buildInstantHostBreak(
+  params: InstantHostBreakParams,
+  wikiFact: { fact: string; source: BreakSource } | null = null,
 ): BreakResponse {
   const hosts = sanitizeHostDuo(params.hosts);
   const hostA = hosts[0];
@@ -650,42 +655,69 @@ export async function prewarmBreakNotesSmart(tracks: Track[]): Promise<void> {
   }
 }
 
-export async function generateBreakSmart(payload: {
-  prev: Track | null;
-  next: Track | null;
-  upcomingTrack?: Track | null;
-  recentBreaks?: string[];
-  deepDive?: boolean;
-  kind?: BreakKind;
-  showName?: string;
-  trackCount?: number;
-  trackIndex?: number;
-  hosts: HostDuo;
-  hostFormat: HostFormat;
-  banterLength: BanterLength;
-  customVibe?: string;
-  stationFrequency?: string;
-  stationTagline?: string;
-  nonce?: string;
-  broadcastSeed?: string;
-  earlierTracks?: Array<{ title: string; artist: string }>;
-  bridgeContext?: TransitionBridgeContext | null;
-  callInNote?: { callerName: string; transcript: string } | null;
-  clockContext?: ClockWeatherContext | null;
-  isStationId?: boolean;
-  listenerCount?: number;
-  isPublicBooth?: boolean;
-  studyContext?: StudyBreakContext | null;
-}): Promise<BreakResponse | null> {
+export async function generateBreakSmart(
+  payload: {
+    prev: Track | null;
+    next: Track | null;
+    upcomingTrack?: Track | null;
+    recentBreaks?: string[];
+    deepDive?: boolean;
+    kind?: BreakKind;
+    showName?: string;
+    trackCount?: number;
+    trackIndex?: number;
+    hosts: HostDuo;
+    hostFormat: HostFormat;
+    banterLength: BanterLength;
+    customVibe?: string;
+    stationFrequency?: string;
+    stationTagline?: string;
+    nonce?: string;
+    broadcastSeed?: string;
+    earlierTracks?: Array<{ title: string; artist: string }>;
+    bridgeContext?: TransitionBridgeContext | null;
+    callInNote?: { callerName: string; transcript: string } | null;
+    clockContext?: ClockWeatherContext | null;
+    isStationId?: boolean;
+    listenerCount?: number;
+    isPublicBooth?: boolean;
+    studyContext?: StudyBreakContext | null;
+  },
+  options?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    fallbackOnFail?: boolean;
+  },
+): Promise<BreakResponse | null> {
   const activeHosts = sanitizeHostDuo(payload.hosts);
   const hostNames = [activeHosts[0].name, activeHosts[1].name];
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+      ? options.timeoutMs
+      : 2800;
+  const fallbackOnFail = options?.fallbackOnFail ?? true;
 
   if (hasBackendApi()) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        return fallbackOnFail ? buildInstantHostBreak(payload, null) : null;
+      }
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    const timer = globalThis.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
     try {
       const response = await fetch(apiUrl("/api/break"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
       const data = (await response.json()) as BreakResponse & { error?: string };
       if (response.ok && Array.isArray(data.turns) && data.turns.length > 0) {
@@ -700,15 +732,26 @@ export async function generateBreakSmart(payload: {
           })),
         };
       }
-      return null;
+      return fallbackOnFail ? buildInstantHostBreak(payload, null) : null;
     } catch {
-      return null;
+      if (options?.signal?.aborted && !timedOut) {
+        return fallbackOnFail ? buildInstantHostBreak(payload, null) : null;
+      }
+      return fallbackOnFail ? buildInstantHostBreak(payload, null) : null;
+    } finally {
+      globalThis.clearTimeout(timer);
+      options?.signal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
   const focusTrack = payload.kind === "outro" ? payload.prev : payload.next;
-  const wikiFact = await fetchWikiSnippetDirect(focusTrack);
-  return buildDirectDeviceBreak(payload, wikiFact);
+  const wikiFact = await Promise.race([
+    fetchWikiSnippetDirect(focusTrack),
+    new Promise<null>((resolve) =>
+      globalThis.setTimeout(() => resolve(null), Math.min(timeoutMs, 1400)),
+    ),
+  ]);
+  return buildInstantHostBreak(payload, wikiFact);
 }
 
 export async function transcribeCallInSmart(

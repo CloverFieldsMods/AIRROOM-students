@@ -422,7 +422,7 @@ export interface MiniBroadcastState {
   palette: MiniBroadcastPalette;
 }
 
-export interface PopStudioDesktopBridge {
+export interface AirroomDesktopBridge {
   isDesktop: boolean;
   platform: string;
   openConfigFolder?: () => Promise<string>;

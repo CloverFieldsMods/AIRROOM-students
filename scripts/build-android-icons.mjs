@@ -61,7 +61,7 @@ async function generateAndroidIcons() {
     );
   }
 
-  console.log("Generated Android mipmap launcher icons from POP Studio vinyl logo.");
+  console.log("Generated Android mipmap launcher icons from AIRROOM vinyl logo.");
 }
 
 await generateAndroidIcons();

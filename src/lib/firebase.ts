@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { browserLocalPersistence, getAuth, setPersistence } from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
@@ -7,6 +7,13 @@ const app = initializeApp(firebaseConfig);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+export const authPersistenceReady: Promise<void> =
+  typeof window !== "undefined"
+    ? setPersistence(auth, browserLocalPersistence).catch(() => {
+        // Keep default Auth persistence if IndexedDB storage is restricted
+      })
+    : Promise.resolve();
 
 export enum OperationType {
   CREATE = "create",

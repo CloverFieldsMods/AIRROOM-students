@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">POP Studio</string>
-    <string name="title_activity_main">POP Studio</string>
-    <string name="package_name">com.popstudio.radio</string>
-    <string name="custom_url_scheme">com.popstudio.radio</string>
+    <string name="app_name">AIRROOM</string>
+    <string name="title_activity_main">AIRROOM</string>
+    <string name="package_name">com.airroom.students</string>
+    <string name="custom_url_scheme">com.airroom.students</string>
 </resources>

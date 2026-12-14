@@ -9,10 +9,13 @@ import {
 import dotenv from "dotenv";
 import fs from "node:fs";
 import path from "node:path";
-import { createPopStudioServer, type PopStudioServerHandle } from "../server/app.ts";
+import { createAirroomServer, type AirroomServerHandle } from "../server/app.ts";
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("host-resolver-rules", "MAP localhost 127.0.0.1");
+
+const DEFAULT_DESKTOP_PORT = 41730;
+const MAX_PORT_ATTEMPTS = 20;
 
 let mainWindow: BrowserWindow | null = null;
 let miniWindow: BrowserWindow | null = null;
@@ -29,12 +32,31 @@ let watchLastState: "playing" | "paused" | "ended" | "error" | null = null;
 let watchLoadStartedAt = 0;
 let watchLastPlayNudgeAt = 0;
 let watchQualityTrimmed = false;
-let serverHandle: PopStudioServerHandle | null = null;
+let serverHandle: AirroomServerHandle | null = null;
 let serverUrl = "";
+
+function migrateLegacyFile(legacyPath: string, targetPath: string): void {
+  try {
+    if (!fs.existsSync(targetPath) && fs.existsSync(legacyPath)) {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.copyFileSync(legacyPath, targetPath);
+    }
+  } catch {
+    // Ignore non-fatal desktop migration errors
+  }
+}
 
 function loadDesktopEnv(): string {
   const userDataDir = app.getPath("userData");
   fs.mkdirSync(userDataDir, { recursive: true });
+
+  const legacyUserDataDir = path.join(path.dirname(userDataDir), "pop-studio");
+  const legacyCwdDataDir = path.resolve(process.cwd(), ".pop-studio-data");
+
+  migrateLegacyFile(
+    path.join(legacyUserDataDir, ".env"),
+    path.join(userDataDir, ".env"),
+  );
 
   const starterExamplePath = path.join(userDataDir, ".env.example");
   if (!fs.existsSync(starterExamplePath)) {
@@ -42,10 +64,10 @@ function loadDesktopEnv(): string {
       starterExamplePath,
       [
         "# Rename a copy of this file to .env and add your API keys",
-        "# OR set POP_STUDIO_API_URL to your deployed AIRROOM backend URL.",
+        "# OR set AIRROOM_API_URL to your deployed AIRROOM backend URL.",
         'GEMINI_API_KEY=""',
         'DISCOGS_TOKEN=""',
-        '# POP_STUDIO_API_URL="https://your-pop-studio-deployment.vercel.app"',
+        '# AIRROOM_API_URL="https://your-airroom-deployment.vercel.app"',
         "",
       ].join("\n"),
       "utf8",
@@ -65,6 +87,23 @@ function loadDesktopEnv(): string {
       dotenv.config({ path: envPath, override: false });
     }
   }
+
+  const resolvedDataDir =
+    process.env.AIRROOM_DATA_DIR?.trim() ||
+    process.env.POP_STUDIO_DATA_DIR?.trim() ||
+    path.join(userDataDir, "data");
+  process.env.AIRROOM_DATA_DIR = resolvedDataDir;
+  fs.mkdirSync(resolvedDataDir, { recursive: true });
+
+  const targetSnapshotsPath = path.join(resolvedDataDir, "snapshots.json");
+  migrateLegacyFile(
+    path.join(legacyUserDataDir, "data", "snapshots.json"),
+    targetSnapshotsPath,
+  );
+  migrateLegacyFile(
+    path.join(legacyCwdDataDir, "snapshots.json"),
+    targetSnapshotsPath,
+  );
 
   return userDataDir;
 }
@@ -149,8 +188,78 @@ function buildDesktopMenu(userDataDir: string): Menu {
 function getCleanChromeUa(): string {
   return app.userAgentFallback
     .replace(/\s+Electron\/[^\s]+/gi, "")
-    .replace(/\s+pop-studio\/[^\s]+/gi, "")
+    .replace(/\s+(?:pop-studio|airroom)\/[^\s]+/gi, "")
     .trim();
+}
+
+function isAuthPopupUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === "about:blank") return true;
+  if (serverUrl && trimmed.startsWith(serverUrl)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "accounts.google.com" ||
+      host === "myaccount.google.com" ||
+      host === "accounts.youtube.com" ||
+      host === "apis.google.com" ||
+      host === "content.googleapis.com" ||
+      host === "gds.google.com" ||
+      host === "ssl.gstatic.com"
+    ) {
+      return true;
+    }
+    if (
+      (host.endsWith(".firebaseapp.com") || host.endsWith(".web.app")) &&
+      (parsed.pathname.startsWith("/__/auth/") ||
+        parsed.pathname.startsWith("/__/firebase/"))
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function startDesktopServer(distDir: string): Promise<AirroomServerHandle> {
+  const rawEnvPort =
+    process.env.AIRROOM_PORT?.trim() || process.env.POP_STUDIO_PORT?.trim();
+  const parsedEnvPort = rawEnvPort ? Number(rawEnvPort) : NaN;
+  const preferredStart =
+    Number.isInteger(parsedEnvPort) && parsedEnvPort > 0 && parsedEnvPort < 65535
+      ? parsedEnvPort
+      : DEFAULT_DESKTOP_PORT;
+
+  for (let offset = 0; offset < MAX_PORT_ATTEMPTS; offset++) {
+    const candidatePort = preferredStart + offset;
+    if (candidatePort >= 65535) break;
+    try {
+      return await createAirroomServer({
+        port: candidatePort,
+        host: "127.0.0.1",
+        distDir,
+        enableViteDev: false,
+      });
+    } catch (err) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+      if (code !== "EADDRINUSE") {
+        throw err;
+      }
+    }
+  }
+
+  return createAirroomServer({
+    port: 0,
+    host: "127.0.0.1",
+    distDir,
+    enableViteDev: false,
+  });
 }
 
 async function createDesktopWindow(userDataDir: string): Promise<void> {
@@ -159,12 +268,7 @@ async function createDesktopWindow(userDataDir: string): Promise<void> {
     : path.resolve(__dirname, "../dist");
 
   if (!serverHandle) {
-    serverHandle = await createPopStudioServer({
-      port: 0,
-      host: "127.0.0.1",
-      distDir,
-      enableViteDev: false,
-    });
+    serverHandle = await startDesktopServer(distDir);
     serverUrl = `http://localhost:${serverHandle.port}`;
   }
 
@@ -195,6 +299,26 @@ async function createDesktopWindow(userDataDir: string): Promise<void> {
   }
 
   const ytSession = win.webContents.session;
+  const desktopAllowedPermissions = new Set([
+    "media",
+    "clipboard-sanitized-write",
+    "clipboard-read",
+    "fullscreen",
+    "notifications",
+  ]);
+  ytSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (!serverUrl || !requestingOrigin.startsWith(serverUrl)) return false;
+    return desktopAllowedPermissions.has(permission);
+  });
+  ytSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const originUrl = webContents.getURL();
+    if (!serverUrl || !originUrl.startsWith(serverUrl)) {
+      callback(false);
+      return;
+    }
+    callback(desktopAllowedPermissions.has(permission));
+  });
+
   ytSession.webRequest.onBeforeSendHeaders(
     {
       urls: [
@@ -226,10 +350,51 @@ async function createDesktopWindow(userDataDir: string): Promise<void> {
   );
 
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          title: "Sign in · AIRROOM",
+          autoHideMenuBar: true,
+          parent: win,
+          modal: false,
+          icon: getAppIconPath(),
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    }
     if (url.startsWith("https://") || url.startsWith("http://")) {
       void shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+
+  win.webContents.on("did-create-window", (childWin) => {
+    if (cleanChromeUserAgent) {
+      childWin.webContents.userAgent = cleanChromeUserAgent;
+    }
+    childWin.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAuthPopupUrl(url)) {
+        return { action: "allow" };
+      }
+      if (url.startsWith("https://") || url.startsWith("http://")) {
+        void shell.openExternal(url);
+      }
+      return { action: "deny" };
+    });
+    childWin.webContents.on("will-navigate", (event, targetUrl) => {
+      if (isAuthPopupUrl(targetUrl)) return;
+      event.preventDefault();
+      if (targetUrl.startsWith("https://") || targetUrl.startsWith("http://")) {
+        void shell.openExternal(targetUrl);
+      }
+    });
   });
 
   win.webContents.on("will-navigate", (event, targetUrl) => {
@@ -281,7 +446,7 @@ async function createOrFocusMiniWindow(): Promise<boolean> {
     miniWindow.show();
     miniWindow.focus();
     if (latestMiniState) {
-      miniWindow.webContents.send("pop-studio:mini-state", latestMiniState);
+      miniWindow.webContents.send("airroom:mini-state", latestMiniState);
     }
     return true;
   }
@@ -326,14 +491,14 @@ async function createOrFocusMiniWindow(): Promise<boolean> {
 
   win.webContents.once("did-finish-load", () => {
     if (!win.isDestroyed() && latestMiniState) {
-      win.webContents.send("pop-studio:mini-state", latestMiniState);
+      win.webContents.send("airroom:mini-state", latestMiniState);
     }
   });
 
   win.on("closed", () => {
     miniWindow = null;
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("pop-studio:mini-closed");
+      mainWindow.webContents.send("airroom:mini-closed");
     }
   });
 
@@ -349,7 +514,7 @@ function emitWatchEvent(payload: {
   duration: number;
 }): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send("pop-studio:watch-event", payload);
+    mainWindow.webContents.send("airroom:watch-event", payload);
   }
 }
 
@@ -483,20 +648,20 @@ const WATCH_CONTROL_SCRIPT = `(() => {
   const consentBtn = document.querySelector('ytd-consent-bump-v2-lightbox button[aria-label*="Reject"], ytd-consent-bump-v2-lightbox button[aria-label*="Accept"]');
   if (consentBtn && typeof consentBtn.click === "function") consentBtn.click();
 
-  if (!document.getElementById('__pop_watch_trim') && document.head) {
+  if (!document.getElementById('__airroom_watch_trim') && document.head) {
     const st = document.createElement('style');
-    st.id = '__pop_watch_trim';
+    st.id = '__airroom_watch_trim';
     st.textContent = '#secondary, #comments, #below, #cinematics, ytd-masthead, ytd-merch-shelf-renderer, #chat, ytd-engagement-panel-section-list-renderer, ytd-watch-next-secondary-results-renderer { display: none !important; }';
     document.head.appendChild(st);
   }
 
-  if (!window.__popQualityTrimmed) {
+  if (!window.__airroomQualityTrimmed) {
     const mp = document.getElementById('movie_player');
     if (mp) {
       try {
         if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange('tiny', 'small');
         if (typeof mp.setPlaybackQuality === 'function') mp.setPlaybackQuality('tiny');
-        window.__popQualityTrimmed = true;
+        window.__airroomQualityTrimmed = true;
       } catch {}
     }
   }
@@ -504,12 +669,12 @@ const WATCH_CONTROL_SCRIPT = `(() => {
   const autonav = document.querySelector('.ytp-autonav-toggle-button[aria-checked="true"]');
   if (autonav && typeof autonav.click === "function") autonav.click();
 
-  if (!window.__popSetWatchVolume) {
-    window.__popSetWatchVolume = (vol) => {
+  if (!window.__airroomSetWatchVolume) {
+    window.__airroomSetWatchVolume = (vol) => {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
-      window.__popTargetWatchVol = clamped;
+      window.__airroomTargetWatchVol = clamped;
       const v = document.querySelector('video');
-      const bus = window.__popAudioBus;
+      const bus = window.__airroomAudioBus;
       if (bus && bus.ctx && bus.ctx.state !== "closed") {
         if (bus.ctx.state === "suspended") {
           void bus.ctx.resume().catch(() => {});
@@ -530,15 +695,15 @@ const WATCH_CONTROL_SCRIPT = `(() => {
     };
   }
 
-  if (!window.__popEnsureBroadcastLeveler) {
-    window.__popEnsureBroadcastLeveler = (v, initialVol) => {
+  if (!window.__airroomEnsureBroadcastLeveler) {
+    window.__airroomEnsureBroadcastLeveler = (v, initialVol) => {
       if (!v) return;
       if (typeof initialVol === "number" && Number.isFinite(initialVol)) {
-        window.__popTargetWatchVol = Math.max(0, Math.min(1, initialVol));
+        window.__airroomTargetWatchVol = Math.max(0, Math.min(1, initialVol));
       }
-      const targetVol = typeof window.__popTargetWatchVol === "number" ? window.__popTargetWatchVol : 1;
+      const targetVol = typeof window.__airroomTargetWatchVol === "number" ? window.__airroomTargetWatchVol : 1;
       try {
-        if (!v.__popAttachedBus) {
+        if (!v.__airroomAttachedBus) {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (!AudioCtx) return;
           const ctx = new AudioCtx();
@@ -596,10 +761,10 @@ const WATCH_CONTROL_SCRIPT = `(() => {
             agcGain.gain.setTargetAtTime(currentGain, ctx.currentTime, 0.08);
           }, 300);
 
-          v.__popAttachedBus = { ctx, agcGain, outputGain };
-          window.__popAudioBus = v.__popAttachedBus;
+          v.__airroomAttachedBus = { ctx, agcGain, outputGain };
+          window.__airroomAudioBus = v.__airroomAttachedBus;
         }
-        const bus = window.__popAudioBus;
+        const bus = window.__airroomAudioBus;
         if (bus && bus.ctx && bus.ctx.state === "suspended") {
           void bus.ctx.resume().catch(() => {});
         }
@@ -734,7 +899,7 @@ async function startWatchPlayer(videoId: string, volume: number): Promise<boolea
                   watchLastPlayNudgeAt = now;
                   await watchWindow.webContents
                     .executeJavaScript(
-                      `(() => { const v = document.querySelector('video'); if (v) { if (window.__popEnsureBroadcastLeveler) window.__popEnsureBroadcastLeveler(v, ${watchTargetVolume}); else { v.muted = false; v.volume = ${watchTargetVolume}; } void v.play().catch(() => {}); } })();`,
+                      `(() => { const v = document.querySelector('video'); if (v) { if (window.__airroomEnsureBroadcastLeveler) window.__airroomEnsureBroadcastLeveler(v, ${watchTargetVolume}); else { v.muted = false; v.volume = ${watchTargetVolume}; } void v.play().catch(() => {}); } })();`,
                       true,
                     )
                     .catch(() => {});
@@ -750,7 +915,7 @@ async function startWatchPlayer(videoId: string, volume: number): Promise<boolea
                       `(() => {
                         const v = document.querySelector('video');
                         if (v) {
-                          if (window.__popEnsureBroadcastLeveler) window.__popEnsureBroadcastLeveler(v, ${watchTargetVolume});
+                          if (window.__airroomEnsureBroadcastLeveler) window.__airroomEnsureBroadcastLeveler(v, ${watchTargetVolume});
                           else { v.muted = false; v.volume = ${watchTargetVolume}; }
                         }
                         const mp = document.getElementById('movie_player');
@@ -771,7 +936,7 @@ async function startWatchPlayer(videoId: string, volume: number): Promise<boolea
                   await watchWindow.webContents
                     .executeJavaScript(
                       `(() => {
-                        if (window.__popSetWatchVolume) { window.__popSetWatchVolume(${watchTargetVolume}); }
+                        if (window.__airroomSetWatchVolume) { window.__airroomSetWatchVolume(${watchTargetVolume}); }
                         else { const v = document.querySelector('video'); if (v) { v.muted = false; v.volume = ${watchTargetVolume}; } }
                       })();`,
                       false,
@@ -824,14 +989,19 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    const cleanUa = getCleanChromeUa();
+    if (cleanUa) {
+      app.userAgentFallback = cleanUa;
+    }
+
     const userDataDir = loadDesktopEnv();
 
-    ipcMain.handle("pop-studio:open-config-folder", async () => {
+    ipcMain.handle("airroom:open-config-folder", async () => {
       return shell.openPath(userDataDir);
     });
 
     ipcMain.handle(
-      "pop-studio:set-fullscreen",
+      "airroom:set-fullscreen",
       async (_event, payload?: { enabled?: boolean }) => {
         if (!mainWindow || mainWindow.isDestroyed()) return false;
         const target = Boolean(payload?.enabled);
@@ -841,7 +1011,7 @@ if (!gotSingleInstanceLock) {
     );
 
     ipcMain.handle(
-      "pop-studio:watch-load",
+      "airroom:watch-load",
       async (_event, payload: { videoId?: string; volume?: number }) => {
         const videoId = typeof payload?.videoId === "string" ? payload.videoId : "";
         const volume =
@@ -852,17 +1022,17 @@ if (!gotSingleInstanceLock) {
       },
     );
 
-    ipcMain.handle("pop-studio:watch-play", async () => {
+    ipcMain.handle("airroom:watch-play", async () => {
       if (!watchWindow || watchWindow.isDestroyed()) return;
       await watchWindow.webContents
         .executeJavaScript(
-          `(() => { const v = document.querySelector('video'); if (v) { if (window.__popEnsureBroadcastLeveler) window.__popEnsureBroadcastLeveler(v, ${watchTargetVolume}); else { v.muted = false; v.volume = ${watchTargetVolume}; } void v.play().catch(() => {}); } })();`,
+          `(() => { const v = document.querySelector('video'); if (v) { if (window.__airroomEnsureBroadcastLeveler) window.__airroomEnsureBroadcastLeveler(v, ${watchTargetVolume}); else { v.muted = false; v.volume = ${watchTargetVolume}; } void v.play().catch(() => {}); } })();`,
           true,
         )
         .catch(() => {});
     });
 
-    ipcMain.handle("pop-studio:watch-pause", async () => {
+    ipcMain.handle("airroom:watch-pause", async () => {
       if (!watchWindow || watchWindow.isDestroyed()) return;
       await watchWindow.webContents
         .executeJavaScript(
@@ -872,12 +1042,12 @@ if (!gotSingleInstanceLock) {
         .catch(() => {});
     });
 
-    ipcMain.handle("pop-studio:watch-stop", async () => {
+    ipcMain.handle("airroom:watch-stop", async () => {
       stopWatchPlayer(false, true);
     });
 
     ipcMain.handle(
-      "pop-studio:watch-seek",
+      "airroom:watch-seek",
       async (_event, payload: { seconds?: number }) => {
         if (!watchWindow || watchWindow.isDestroyed()) return;
         const seconds =
@@ -894,7 +1064,7 @@ if (!gotSingleInstanceLock) {
     );
 
     ipcMain.handle(
-      "pop-studio:watch-volume",
+      "airroom:watch-volume",
       async (_event, payload: { volume?: number }) => {
         const vol =
           typeof payload?.volume === "number" && Number.isFinite(payload.volume)
@@ -909,7 +1079,7 @@ if (!gotSingleInstanceLock) {
         await watchWindow.webContents
           .executeJavaScript(
             `(() => {
-              if (window.__popSetWatchVolume) { window.__popSetWatchVolume(${vol}); }
+              if (window.__airroomSetWatchVolume) { window.__airroomSetWatchVolume(${vol}); }
               else { const v = document.querySelector('video'); if (v) { v.muted = false; v.volume = ${vol}; } }
             })();`,
             false,
@@ -918,25 +1088,25 @@ if (!gotSingleInstanceLock) {
       },
     );
 
-    ipcMain.handle("pop-studio:mini-open", async () => {
+    ipcMain.handle("airroom:mini-open", async () => {
       return createOrFocusMiniWindow();
     });
 
     ipcMain.handle(
-      "pop-studio:mini-close",
+      "airroom:mini-close",
       async (_event, payload?: { focusMain?: boolean }) => {
         closeMiniWindow(Boolean(payload?.focusMain));
       },
     );
 
-    ipcMain.on("pop-studio:mini-state", (_event, state: unknown) => {
+    ipcMain.on("airroom:mini-state", (_event, state: unknown) => {
       latestMiniState = state;
       if (miniWindow && !miniWindow.isDestroyed()) {
-        miniWindow.webContents.send("pop-studio:mini-state", state);
+        miniWindow.webContents.send("airroom:mini-state", state);
       }
     });
 
-    ipcMain.on("pop-studio:mini-action", (_event, action: unknown) => {
+    ipcMain.on("airroom:mini-action", (_event, action: unknown) => {
       if (typeof action !== "string") return;
       if (action === "close") {
         closeMiniWindow(false);
@@ -947,7 +1117,7 @@ if (!gotSingleInstanceLock) {
         return;
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("pop-studio:mini-action", action);
+        mainWindow.webContents.send("airroom:mini-action", action);
       }
     });
 

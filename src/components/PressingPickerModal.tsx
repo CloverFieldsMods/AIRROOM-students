@@ -145,7 +145,14 @@ export default function PressingPickerModal({
     });
   }, [variants, filter]);
 
-  const filterTabs: Array<{ id: PressingFilter; label: string; count: number }> = [
+  const isWinterGiftOnly = useMemo(
+    () =>
+      variants.length > 0 &&
+      variants.every((v) => v.source === "winter-gift"),
+    [variants],
+  );
+
+  const allFilterTabs: Array<{ id: PressingFilter; label: string; count: number }> = [
     { id: "all", label: "All", count: variants.length },
     { id: "black", label: "Black", count: variants.filter((v) => classifyPressingTier(v) === "black").length },
     { id: "color", label: "Color", count: variants.filter((v) => classifyPressingTier(v) === "color").length },
@@ -155,6 +162,9 @@ export default function PressingPickerModal({
     { id: "liquid", label: "Liquid", count: variants.filter((v) => classifyPressingTier(v) === "liquid").length },
     { id: "vaults", label: "Vaults", count: variants.filter((v) => Boolean(v.vaultTag && VAULT_KEYWORDS.test(v.vaultTag))).length },
   ];
+  const filterTabs = allFilterTabs.filter(
+    (tab) => !isWinterGiftOnly || tab.id === "all" || tab.id === "translucent" || tab.id === "color",
+  );
 
   const modalContent = (
     <AnimatePresence>
@@ -226,9 +236,11 @@ export default function PressingPickerModal({
             {/* Status Strip */}
             <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ps-muted)]">
-                {isLoadingDiscArt && variants.length > 0
-                  ? "Scanning Discogs, vaults & MusicBrainz for more editions…"
-                  : "All verified non-picture-disc pressings are unlocked and ready to spin."}
+                {isWinterGiftOnly
+                  ? "Official Winter Gift single pressings: Snowflake Cobalt 7\" & White 7\"."
+                  : isLoadingDiscArt && variants.length > 0
+                    ? "Scanning Discogs, vaults & MusicBrainz for more editions…"
+                    : "All verified non-picture-disc pressings are unlocked and ready to spin."}
               </span>
               {onOpenStoreForAlbum && (
                 <button

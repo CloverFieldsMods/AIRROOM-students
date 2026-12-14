@@ -1,18 +1,18 @@
-# POP Studio
+# AIRROOM
 
-An interactive vinyl radio station powered by two AI co-hosts. Turn any song list, public Spotify/Apple Music link, or local audio files into a live broadcast with custom host personas, album-adaptive glass visuals, deep-dive music trivia, and crossfading playback.
+An interactive vinyl study booth powered by two AI co-hosts. Turn any song list, public Spotify/Apple Music link, or local audio files into a live focus session with custom host personas, album-adaptive glass visuals, deep-dive music trivia, Study Coins, and crossfading playback.
 
-## Use POP Studio
+## Use AIRROOM
 
 ### Option 1: Download the Windows App (`.exe`)
 
 1. Go to this repository's **Releases** page on GitHub (`../../releases/latest`).
 2. Download either:
-   - **`POP-Studio-1.0.0-Setup.exe`** (standard Windows installer), or
-   - **`POP-Studio-1.0.0-Portable.exe`** (single-file portable app — just double-click to run).
-3. Launch **POP Studio**.
-   - **Works immediately with no API key:** Drag and drop local audio files, paste song titles (`Artist - Title`), or import public Spotify / Apple Music links. Browser voices and built-in radio transitions work out of the box.
-   - **Optional AI Studio Voices:** To enable Gemini-written banter and multi-speaker studio voices, open **POP Studio → Open Config Folder (.env)** in the app menu, copy `.env.example` to `.env`, and add your `GEMINI_API_KEY` (or set `POP_STUDIO_API_URL` to a hosted POP Studio backend).
+   - **`AIRROOM.exe`** (single-file portable app — just double-click to run), or
+   - **`AIRROOM-students-1.0.0-Setup.exe`** (Windows installer for **AIRROOM students**).
+3. Launch **AIRROOM**.
+   - **Works immediately with no API key:** Drag and drop local audio files, paste song titles (`Artist - Title`), or import public Spotify / Apple Music links. Browser voices and built-in deck transitions work out of the box.
+   - **Optional AI Studio Voices:** To enable Gemini-written banter and multi-speaker studio voices, open **AIRROOM → Open Config Folder (.env)** in the app menu, copy `.env.example` to `.env`, and add your `GEMINI_API_KEY` (or set `AIRROOM_API_URL` to a hosted AIRROOM backend).
 
 ### Option 2: Run the Web App Locally
 

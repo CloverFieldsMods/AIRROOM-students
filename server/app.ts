@@ -60,14 +60,14 @@ import type {
   WeeklyWrappedSummary,
 } from "../src/types.ts";
 
-export interface PopStudioServerOptions {
+export interface AirroomServerOptions {
   port?: number;
   host?: string;
   distDir: string;
   enableViteDev?: boolean;
 }
 
-export interface PopStudioServerHandle {
+export interface AirroomServerHandle {
   app: Express;
   server: http.Server;
   port: number;
@@ -75,7 +75,9 @@ export interface PopStudioServerHandle {
 }
 
 function getSafeRemoteApiBase(): string | null {
-  const raw = process.env.POP_STUDIO_API_URL?.trim();
+  const raw =
+    process.env.AIRROOM_API_URL?.trim() ||
+    process.env.POP_STUDIO_API_URL?.trim();
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
@@ -91,10 +93,12 @@ function getSafeRemoteApiBase(): string | null {
 }
 
 const DEFAULT_WINDOWS_EXE_URL =
-  "https://github.com/CloverFieldsMods/POP-Studio-EXE/releases/download/POP/POP.Studio.exe";
+  "https://github.com/CloverFieldsMods/AIRROOM/releases/latest/download/AIRROOM.exe";
 
 function getSafeWindowsExeUrl(): string {
   const raw =
+    process.env.AIRROOM_WINDOWS_EXE_URL?.trim() ||
+    process.env.VITE_AIRROOM_WINDOWS_EXE_URL?.trim() ||
     process.env.WINDOWS_EXE_URL?.trim() ||
     process.env.VITE_WINDOWS_EXE_URL?.trim() ||
     DEFAULT_WINDOWS_EXE_URL;
@@ -126,7 +130,13 @@ function findReleaseExe(releaseDir: string): {
 
   exeFiles.sort((a, b) => {
     const rank = (name: string) =>
-      /setup\.exe$/i.test(name) ? 0 : /portable\.exe$/i.test(name) ? 1 : 2;
+      /^airroom\.exe$/i.test(name)
+        ? 0
+        : /setup\.exe$/i.test(name)
+          ? 1
+          : /portable\.exe$/i.test(name)
+            ? 2
+            : 3;
     return rank(a) - rank(b) || a.localeCompare(b);
   });
 
@@ -155,9 +165,9 @@ async function proxyJsonPost(
   return { status: res.status, data };
 }
 
-export async function createPopStudioServer(
-  options: PopStudioServerOptions,
-): Promise<PopStudioServerHandle> {
+export async function createAirroomServer(
+  options: AirroomServerOptions,
+): Promise<AirroomServerHandle> {
   const {
     port = 3000,
     host = "0.0.0.0",
@@ -881,6 +891,16 @@ export async function createPopStudioServer(
           ? body.stationName.trim().slice(0, 48)
           : "AIRROOM";
 
+      const remoteOrigin = getSafeRemoteApiBase();
+      if (remoteOrigin && !process.env.GEMINI_API_KEY) {
+        const proxied = await proxyJsonPost(remoteOrigin, "/api/voice-preview", {
+          host,
+          stationName: station,
+        });
+        res.status(proxied.status).json(proxied.data);
+        return;
+      }
+
       const sampleLine = `Hey, it's ${host.name} on ${station}. Drop a record and let's settle into a clean study flow.`;
       const result = await synthesizeBanterAudio(
         [{ host: host.name, slot: "A", text: sampleLine }],
@@ -1003,6 +1023,16 @@ export async function createPopStudioServer(
 
       if (base64.length > 9_500_000) {
         res.status(413).json({ error: "Voice note is too large (max ~7 MB)." });
+        return;
+      }
+
+      const remoteOrigin = getSafeRemoteApiBase();
+      if (remoteOrigin && !process.env.GEMINI_API_KEY) {
+        const proxied = await proxyJsonPost(remoteOrigin, "/api/transcribe-callin", {
+          audioBase64: rawAudio,
+          mimeType: detectedMime,
+        });
+        res.status(proxied.status).json(proxied.data);
         return;
       }
 
@@ -1268,6 +1298,14 @@ export async function createPopStudioServer(
         res.status(400).json({ error: "Valid weekly study summary is required." });
         return;
       }
+      const remoteOrigin = getSafeRemoteApiBase();
+      if (remoteOrigin && !process.env.GEMINI_API_KEY) {
+        const proxied = await proxyJsonPost(remoteOrigin, "/api/weekly-wrapped", {
+          summary,
+        });
+        res.status(proxied.status).json(proxied.data);
+        return;
+      }
       const insights = await generateWeeklyWrappedInsights(summary);
       res.json({ insights });
     } catch (error) {
@@ -1285,7 +1323,7 @@ export async function createPopStudioServer(
   app.get("/api/desktop-download", (_req: Request, res: Response) => {
     const externalUrl = getSafeWindowsExeUrl();
     if (externalUrl) {
-      let filename = "AIRROOM-Setup.exe";
+      let filename = "AIRROOM.exe";
       try {
         const lastSegment = path.posix.basename(new URL(externalUrl).pathname);
         if (/^[A-Za-z0-9._-]+\.exe$/i.test(lastSegment)) {

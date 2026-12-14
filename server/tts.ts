@@ -10,8 +10,8 @@ import {
 } from "../src/lib/hosts.ts";
 import type { BanterTurn, HostDuo, HostPersona } from "../src/types.ts";
 
-const GEMINI_TTS_TIMEOUT_MS = 13_500;
-const EDGE_TTS_TIMEOUT_MS = 10_000;
+const GEMINI_TTS_TIMEOUT_MS = 8_000;
+const EDGE_TTS_TIMEOUT_MS = 6_500;
 const EDGE_TTS_IDLE_CLOSE_MS = 120_000;
 const EDGE_TTS_MIN_GAP_MS = 35;
 const EDGE_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3";

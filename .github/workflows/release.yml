@@ -44,7 +44,7 @@ jobs:
       - name: Verify .exe artifacts
         shell: pwsh
         run: |
-          $exes = Get-ChildItem -Path release -Filter "AIRROOM-*.exe"
+          $exes = Get-ChildItem -Path release -Filter "AIRROOM*.exe"
           if (-not $exes -or $exes.Count -eq 0) {
             throw "No .exe files were generated in release/"
           }
@@ -54,7 +54,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-installers
-          path: release/AIRROOM-*.exe
+          path: release/AIRROOM*.exe
 
   publish-release:
     name: Publish GitHub Release
@@ -77,4 +77,4 @@ jobs:
           draft: false
           prerelease: false
           files: |
-            release-bundle/AIRROOM-*.exe
+            release-bundle/AIRROOM*.exe

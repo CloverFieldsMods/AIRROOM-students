@@ -24,6 +24,13 @@ import {
   createDefaultStreakState,
   sanitizeStreakState,
 } from "./studyStreaks.ts";
+import {
+  WINTER_GIFT_PRESSING,
+  WINTER_GIFT_SLEEVE_IMAGE,
+  WINTER_GIFT_WHITE_PRESSING,
+  isWinterGiftAlbum,
+  normalizeWinterGiftArt,
+} from "./winterGift.ts";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -242,13 +249,25 @@ export function buildFirestoreAlbumFields(
     trackCount,
     Math.min(50, Math.floor(album.totalAlbumTracks || trackCount)),
   );
-  const cleanTiers = sortUnlockedPressingTiers(album.unlockedPressingTiers);
+  const isWinterGift = isWinterGiftAlbum(album);
+  const cleanTiers = isWinterGift
+    ? (["color", "translucent"] as VinylPressingTier[])
+    : sortUnlockedPressingTiers(album.unlockedPressingTiers);
   const unlockedPressingTiers: VinylPressingTier[] =
     cleanTiers.length > 0 ? cleanTiers.slice(0, 5) : ["black"];
 
   // Firestore rules strictly require `art is string && art.size() <= 512` (never null)
-  const art = typeof album.art === "string" ? album.art.slice(0, 512) : "";
-  const cleanPressing = sanitizeAlbumPressing(album.pressing ?? CLASSIC_BLACK_PRESSING);
+  const art = isWinterGift
+    ? WINTER_GIFT_SLEEVE_IMAGE
+    : typeof album.art === "string"
+      ? (normalizeWinterGiftArt(album.art) ?? "").slice(0, 512)
+      : "";
+  const rawPressing = sanitizeAlbumPressing(album.pressing ?? CLASSIC_BLACK_PRESSING);
+  const cleanPressing = isWinterGift
+    ? rawPressing.editionLabel.toLowerCase() === WINTER_GIFT_WHITE_PRESSING.editionLabel.toLowerCase()
+      ? { ...WINTER_GIFT_WHITE_PRESSING, colors: [...(WINTER_GIFT_WHITE_PRESSING.colors ?? [])] }
+      : { ...WINTER_GIFT_PRESSING, colors: [...(WINTER_GIFT_PRESSING.colors ?? [])] }
+    : rawPressing;
 
   const fields: Record<string, unknown> = {
     uid: album.uid,
@@ -316,7 +335,31 @@ export function hydrateCollectedAlbumFromDoc(
       sanitized.unlockedPressingTiers = tiers;
     }
   }
-  if (sanitized.isFullAlbum) {
+  if (isWinterGiftAlbum(sanitized)) {
+    sanitized.art = WINTER_GIFT_SLEEVE_IMAGE;
+    if (sanitized.tracks[0]) {
+      sanitized.tracks[0] = {
+        ...sanitized.tracks[0],
+        art: WINTER_GIFT_SLEEVE_IMAGE,
+      };
+    }
+    sanitized.unlockedPressingTiers = ["color", "translucent"];
+    const isWhite =
+      sanitized.pressing.editionLabel.toLowerCase() ===
+        WINTER_GIFT_WHITE_PRESSING.editionLabel.toLowerCase() ||
+      (sanitized.pressing.patternType === "solid" &&
+        sanitized.pressing.primaryHex.toUpperCase() ===
+          WINTER_GIFT_WHITE_PRESSING.primaryHex);
+    sanitized.pressing = isWhite
+      ? {
+          ...WINTER_GIFT_WHITE_PRESSING,
+          colors: [...(WINTER_GIFT_WHITE_PRESSING.colors ?? [])],
+        }
+      : {
+          ...WINTER_GIFT_PRESSING,
+          colors: [...(WINTER_GIFT_PRESSING.colors ?? [])],
+        };
+  } else if (sanitized.isFullAlbum) {
     sanitized.unlockedPressingTiers = [...PRESSING_TIER_ORDER];
   }
   return sanitized;

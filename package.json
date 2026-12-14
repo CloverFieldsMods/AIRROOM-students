@@ -1,9 +1,9 @@
 {
-  "name": "pop-studio",
+  "name": "airroom",
   "private": true,
   "version": "1.0.0",
-  "description": "POP Studio interactive vinyl radio show powered by AI co-hosts.",
-  "author": "POP Studio",
+  "description": "AIRROOM interactive vinyl study booth powered by AI co-hosts.",
+  "author": "AIRROOM",
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {

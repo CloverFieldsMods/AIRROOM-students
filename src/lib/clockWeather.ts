@@ -191,6 +191,34 @@ async function resolveWeatherSnapshot(): Promise<{
   return inFlightWeather;
 }
 
+export function getInstantClockWeatherContext(
+  date = new Date(),
+): ClockWeatherContext {
+  const base = getLocalClockContext(date);
+  if (
+    cachedWeather &&
+    Date.now() - cachedWeather.fetchedAt < WEATHER_CACHE_TTL_MS
+  ) {
+    return {
+      ...base,
+      weatherSummary: cachedWeather.summary,
+      temperatureLabel: cachedWeather.temperatureLabel,
+    };
+  }
+  return base;
+}
+
+export function warmClockWeatherInBackground(): void {
+  if (typeof window === "undefined") return;
+  if (
+    cachedWeather &&
+    Date.now() - cachedWeather.fetchedAt < WEATHER_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  void resolveWeatherSnapshot().catch(() => null);
+}
+
 export async function fetchClockWeatherContext(
   _enableWeather = true,
 ): Promise<ClockWeatherContext> {
@@ -208,3 +236,4 @@ export async function fetchClockWeatherContext(
     temperatureLabel: weather.temperatureLabel,
   };
 }
+
