@@ -202,12 +202,15 @@ function isAuthPopupUrl(rawUrl: string): boolean {
     const host = parsed.hostname.toLowerCase();
     if (
       host === "accounts.google.com" ||
+      /^accounts\.google\.[a-z.]+$/.test(host) ||
       host === "myaccount.google.com" ||
+      host === "consent.google.com" ||
+      host === "ogs.google.com" ||
       host === "accounts.youtube.com" ||
-      host === "apis.google.com" ||
-      host === "content.googleapis.com" ||
       host === "gds.google.com" ||
-      host === "ssl.gstatic.com"
+      host.endsWith(".googleapis.com") ||
+      host.endsWith(".gstatic.com") ||
+      host.endsWith(".googleusercontent.com")
     ) {
       return true;
     }

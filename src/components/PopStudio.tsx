@@ -9475,8 +9475,13 @@ export default function PopStudio() {
                 <Disc3 className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--ps-muted)]">
-                  AIRROOM
+                <p className="flex items-baseline gap-1 text-[11px] text-[var(--ps-muted)]">
+                  <span className="font-medium uppercase tracking-[0.12em]">
+                    AIRROOM
+                  </span>
+                  <span className="font-light tracking-normal lowercase text-[10px]">
+                    students
+                  </span>
                 </p>
                 <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ps-ink)] leading-tight [text-wrap:balance]">
                   Your quiet study desk.
@@ -9683,8 +9688,16 @@ export default function PopStudio() {
               aria-label="AIRROOM home"
               className="flex items-center gap-2 min-w-0 rounded-full disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
             >
-              <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--ps-ink)] whitespace-nowrap max-w-[135px] sm:max-w-[190px] truncate">
-                {studioSettings.stationName.trim() || "AIRROOM"}
+              <span className="font-display inline-flex items-baseline gap-1 text-[17px] font-semibold tracking-tight text-[var(--ps-ink)] whitespace-nowrap max-w-[180px] sm:max-w-[235px] truncate">
+                <span className="truncate">
+                  {studioSettings.stationName.trim() || "AIRROOM"}
+                </span>
+                {(!studioSettings.stationName.trim() ||
+                  studioSettings.stationName.trim().toUpperCase() === "AIRROOM") && (
+                  <span className="font-light text-[13.5px] tracking-normal lowercase text-[var(--ps-muted)] shrink-0">
+                    students
+                  </span>
+                )}
               </span>
             </button>
 
