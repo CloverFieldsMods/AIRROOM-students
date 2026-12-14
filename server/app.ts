@@ -16,10 +16,11 @@ import {
 import { curateOrbCrate } from "./orbCurate.ts";
 import {
   fetchAlbumEditionDetails,
-  fetchRecordStoreArtistAlbums,
+  fetchRecordStoreArtistCatalog,
   generateDailyRecordStore,
   searchRecordStoreAlbums,
   searchRecordStoreArtists,
+  searchRecordStoreSingles,
 } from "./recordStore.ts";
 import {
   attachLiveRoomWebSocketServer,
@@ -1315,12 +1316,12 @@ export async function createAirroomServer(
           return;
         }
 
-        const albums = await fetchRecordStoreArtistAlbums({
+        const catalog = await fetchRecordStoreArtistCatalog({
           artistId,
           artistName,
           limit,
         });
-        res.json({ albums });
+        res.json({ albums: catalog.albums, singles: catalog.singles });
       } catch (error) {
         const message =
           error instanceof Error
@@ -1345,6 +1346,24 @@ export async function createAirroomServer(
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Album search failed.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/record-store/singles", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { query?: unknown; limit?: unknown };
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      const limit = typeof body.limit === "number" ? body.limit : 8;
+      if (!query) {
+        res.json({ singles: [] });
+        return;
+      }
+      const singles = await searchRecordStoreSingles(query, limit);
+      res.json({ singles });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Single search failed.";
       res.status(500).json({ error: message });
     }
   });

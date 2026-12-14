@@ -350,6 +350,9 @@ export function sanitizeStudioSettings(raw: unknown): StudioSettings {
       typeof input.studyCheckInsInBreaks === "boolean"
         ? input.studyCheckInsInBreaks
         : DEFAULT_STUDIO_SETTINGS.studyCheckInsInBreaks,
+    ...(input.unlimitedCustomCrates === true
+      ? { unlimitedCustomCrates: true }
+      : {}),
   };
 }
 

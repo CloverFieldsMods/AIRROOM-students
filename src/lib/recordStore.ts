@@ -822,10 +822,14 @@ export function calculateAlbumDiscount(
     artist: offer.artist,
     title: offer.title,
   });
-  const basePrice = Math.max(30, Math.min(50, Math.round(offer.price || 40)));
   const totalTrackCount = Math.max(
     1,
     offer.tracks?.length || offer.trackCount || matchedAlbum?.totalAlbumTracks || 1,
+  );
+  const minAllowedPrice = totalTrackCount <= 3 ? SINGLE_TRACK_PRICE : 30;
+  const basePrice = Math.max(
+    minAllowedPrice,
+    Math.min(50, Math.round(offer.price || 40)),
   );
   const isOwnedFull = Boolean(matchedAlbum?.isFullAlbum);
 

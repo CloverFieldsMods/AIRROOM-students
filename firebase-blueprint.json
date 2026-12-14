@@ -56,6 +56,10 @@
           "type": "array",
           "description": "Bounded list (up to 24) of student courses and upcoming exam target dates."
         },
+        "securityChallenge": {
+          "type": "object",
+          "description": "Student account security question and salted SHA-256 answer hash."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

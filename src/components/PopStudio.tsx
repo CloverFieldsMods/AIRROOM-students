@@ -17,6 +17,8 @@ import {
   Coins,
   Disc,
   Disc3,
+  Eye,
+  EyeOff,
   Globe2,
   GripVertical,
   Headphones,
@@ -39,6 +41,7 @@ import {
   Search,
   Settings,
   Share2,
+  ShieldCheck,
   ShoppingBag,
   Shuffle,
   SkipBack,
@@ -109,25 +112,32 @@ import {
   sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import {
+  PRESET_SECURITY_QUESTIONS,
   batchReorderCloudCollectedAlbums,
   claimCloudStreakMilestone,
   claimCloudWinterGift,
   createDefaultStudentProfile,
   deleteCloudStation,
   enrichCloudCollectedAlbumMeta,
+  fetchCloudSecurityChallenge,
   grantCloudPromoCoins,
+  grantCloudUnlimitedCustomCrates,
   hydrateFirebaseStudentAccount,
   hydrateGuestStudentAccount,
   isGuestModeEnabled,
   isGuestUid,
+  isSecurityQuestionVerifiedOnDevice,
   markCloudStarterPlaylistPicked,
   purchaseCloudAlbum,
   purchaseCloudSingleTrack,
   recordCloudDailyStoreRefresh,
   recordCloudStudyCompletion,
   saveCloudStation,
-  signInWithGoogleStudent,
+  saveStudentSecurityChallenge,
+  sendStudentPasswordReset,
+  signInWithEmailStudent,
   signOutStudent,
+  signUpWithEmailStudent,
   stampCloudAlbumMilestone,
   subscribeToCloudStudentProfile,
   subscribeToStudentAuth,
@@ -137,6 +147,7 @@ import {
   updateCloudCourses,
   updateCloudStudentSettings,
   updateCloudTasteProfile,
+  verifyStudentSecurityAnswer,
   type AccountHydrationPayload,
   type StudyCompletionMeta,
 } from "../lib/studentProfile";
@@ -221,6 +232,7 @@ import {
   WINTER_GIFT_JACKET_IMG_STYLE,
   isWinterGiftJacketImage,
 } from "../lib/winterGift";
+import { auth } from "../lib/firebase";
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
 import ChooseTracksView from "./ChooseTracksView";
@@ -285,6 +297,7 @@ import type {
   SleeveMilestoneStamp,
   StudentAccountUser,
   StudentProfile,
+  StudentSecurityChallenge,
   StudioSettings,
   StudyBreakContext,
   StudySessionRecord,
@@ -639,6 +652,24 @@ export default function PopStudio() {
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authInfoMessage, setAuthInfoMessage] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [displayNameInput, setDisplayNameInput] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showSecurityAnswer, setShowSecurityAnswer] = useState(false);
+  const [signupQuestionChoice, setSignupQuestionChoice] = useState<string>(
+    PRESET_SECURITY_QUESTIONS[0],
+  );
+  const [signupCustomQuestion, setSignupCustomQuestion] = useState("");
+  const [signupSecurityAnswer, setSignupSecurityAnswer] = useState("");
+  const [challengeAnswerInput, setChallengeAnswerInput] = useState("");
+  const [pendingSecurityPrompt, setPendingSecurityPrompt] = useState<{
+    mode: "verify" | "setup";
+    email: string;
+    challenge?: StudentSecurityChallenge;
+  } | null>(null);
   const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
     createDefaultStudentProfile(),
   );
@@ -688,6 +719,11 @@ export default function PopStudio() {
   const [rewardPopupData, setRewardPopupData] =
     useState<StudyRewardPopupData | null>(null);
   const [isPreBoothTimerOpen, setIsPreBoothTimerOpen] = useState(false);
+  const [breakRitualEnabled, setBreakRitualEnabled] = useState<boolean>(false);
+  const [breakRitualPhase, setBreakRitualPhase] = useState<
+    "idle" | "active" | "done"
+  >("idle");
+  const [breakRemainingSec, setBreakRemainingSec] = useState<number>(300);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [isWrappedOpen, setIsWrappedOpen] = useState(false);
   const [wrappedSampleMode, setWrappedSampleMode] = useState(false);
@@ -994,6 +1030,15 @@ export default function PopStudio() {
   const prewarmedNotesRef = useRef<Set<string>>(new Set());
   const detachModeRef = useRef(detachMode);
   const studyEndAtMsRef = useRef<number | null>(null);
+  const breakRitualEnabledRef = useRef<boolean>(breakRitualEnabled);
+  breakRitualEnabledRef.current = breakRitualEnabled;
+  const breakRitualPhaseRef = useRef<"idle" | "active" | "done">(breakRitualPhase);
+  breakRitualPhaseRef.current = breakRitualPhase;
+  const breakEndAtMsRef = useRef<number | null>(null);
+  const breakCueStepRef = useRef<number>(0);
+  const breakCueAudioRef = useRef<HTMLAudioElement | null>(null);
+  const breakCueRunIdRef = useRef<number>(0);
+  const breakCueObjectUrlRef = useRef<string | null>(null);
   const unlockedItemsRef = useRef<ShopItemId[]>(studentProfile.unlockedItems);
   const isFocusLocked =
     studyTimerPhase === "running" || studyTimerPhase === "paused";
@@ -1412,6 +1457,11 @@ export default function PopStudio() {
     setIsLoadingCollectedAlbums(false);
     setWinterGiftModalAlbum(null);
     winterGiftAttemptedUidsRef.current.clear();
+    breakCueRunIdRef.current += 1;
+    breakEndAtMsRef.current = null;
+    setBreakRitualEnabled(false);
+    setBreakRitualPhase("idle");
+    setBreakRemainingSec(300);
     setStudioView("input");
   }, []);
 
@@ -1526,25 +1576,55 @@ export default function PopStudio() {
     const unsubscribe = subscribeToStudentAuth((firebaseUser) => {
       if (cancelled) return;
       if (firebaseUser) {
-        setIsLoadingCollectedAlbums(true);
-        void hydrateFirebaseStudentAccount(firebaseUser)
-          .then((hydration) => {
-            if (cancelled) return;
-            applyAccountHydration(hydration, false);
-            setAuthReady(true);
-          })
-          .catch((err) => {
-            if (cancelled) return;
+        void (async () => {
+          const challenge = await fetchCloudSecurityChallenge(firebaseUser);
+          if (cancelled) return;
+
+          if (!challenge) {
+            setPendingSecurityPrompt({
+              mode: "setup",
+              email: firebaseUser.email || "your account",
+            });
+            authUserRef.current = null;
+            setAuthUser(null);
             setIsLoadingCollectedAlbums(false);
-            setAuthError(
-              err instanceof Error
-                ? err.message
-                : "Could not load your student account.",
-            );
             setAuthReady(true);
-          });
+            return;
+          }
+
+          if (!isSecurityQuestionVerifiedOnDevice(firebaseUser.uid)) {
+            setPendingSecurityPrompt({
+              mode: "verify",
+              email: firebaseUser.email || "your account",
+              challenge,
+            });
+            authUserRef.current = null;
+            setAuthUser(null);
+            setIsLoadingCollectedAlbums(false);
+            setAuthReady(true);
+            return;
+          }
+
+          setPendingSecurityPrompt(null);
+          setIsLoadingCollectedAlbums(true);
+          const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
+          if (cancelled) return;
+          applyAccountHydration(hydration, false);
+          setAuthReady(true);
+        })().catch((err) => {
+          if (cancelled) return;
+          setIsLoadingCollectedAlbums(false);
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : "Could not load your student account.",
+          );
+          setAuthReady(true);
+        });
         return;
       }
+
+      setPendingSecurityPrompt(null);
 
       const wantsAutostart =
         typeof window !== "undefined" &&
@@ -1691,6 +1771,145 @@ export default function PopStudio() {
     studioView,
   ]);
 
+  const stopBreakRitualCue = useCallback(() => {
+    breakCueRunIdRef.current += 1;
+    if (breakCueAudioRef.current) {
+      try {
+        breakCueAudioRef.current.pause();
+        breakCueAudioRef.current.removeAttribute("src");
+        breakCueAudioRef.current.load();
+      } catch {
+        // Ignore
+      }
+    }
+    if (breakCueObjectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(breakCueObjectUrlRef.current);
+      } catch {
+        // Ignore
+      }
+      breakCueObjectUrlRef.current = null;
+    }
+    if (
+      phaseRef.current !== "playing-break" &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }, []);
+
+  const speakBreakRitualCue = useCallback(
+    async (text: string) => {
+      const isHostBreakActive = () => phaseRef.current === "playing-break";
+      stopBreakRitualCue();
+      if (
+        isMutedRef.current ||
+        studioSettingsRef.current.voiceVolume <= 0.02 ||
+        isHostBreakActive()
+      ) {
+        return;
+      }
+      const runId = breakCueRunIdRef.current;
+      const activeHosts = hostsRef.current;
+      const hostPersona = activeHosts[0];
+
+      try {
+        const tts = await synthesizeBreakAudioSmart(
+          [{ host: hostPersona.name, slot: "A", text }],
+          activeHosts,
+          "solo",
+          2600,
+        );
+        if (
+          breakCueRunIdRef.current !== runId ||
+          isMutedRef.current ||
+          isHostBreakActive()
+        ) {
+          return;
+        }
+        if (tts.audio && tts.mimeType) {
+          const url = base64ToRawBlobUrl(tts.audio, tts.mimeType);
+          if (url) {
+            breakCueObjectUrlRef.current = url;
+            const cueAudio = breakCueAudioRef.current ?? new Audio();
+            breakCueAudioRef.current = cueAudio;
+            cueAudio.volume = studioSettingsRef.current.voiceVolume;
+            const cleanupCueUrl = () => {
+              if (breakCueObjectUrlRef.current === url) {
+                try {
+                  URL.revokeObjectURL(url);
+                } catch {
+                  // Ignore
+                }
+                breakCueObjectUrlRef.current = null;
+              }
+            };
+            cueAudio.onended = cleanupCueUrl;
+            cueAudio.onerror = cleanupCueUrl;
+            cueAudio.src = url;
+            triggerSfxDuck(6200, 0.32);
+            await cueAudio.play();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to browser speech synthesis if TTS audio fails
+      }
+
+      if (
+        breakCueRunIdRef.current !== runId ||
+        isMutedRef.current ||
+        isHostBreakActive() ||
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window)
+      ) {
+        return;
+      }
+
+      try {
+        const voices = await getLoadedSpeechVoices();
+        if (
+          breakCueRunIdRef.current !== runId ||
+          isMutedRef.current ||
+          isHostBreakActive()
+        ) {
+          return;
+        }
+        const { voiceA, singleVoice } = pickBrowserSpeechDuo(
+          voices,
+          activeHosts,
+        );
+        window.speechSynthesis.resume();
+        const utterance = new SpeechSynthesisUtterance(text);
+        if (voiceA) {
+          utterance.voice = voiceA;
+          utterance.lang = voiceA.lang || "en-US";
+        } else {
+          utterance.lang = "en-US";
+        }
+        const { rate, pitch } = computeBrowserSpeechProsody(
+          hostPersona,
+          voiceA ?? null,
+          singleVoice,
+          "A",
+        );
+        utterance.rate = rate;
+        utterance.pitch = pitch;
+        utterance.volume = studioSettingsRef.current.voiceVolume;
+        triggerSfxDuck(5200, 0.34);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Ignore browser speech fallback errors
+      }
+    },
+    [stopBreakRitualCue, triggerSfxDuck],
+  );
+
   const finalizeStudyCompletion = useCallback(
     (completedMinutes: number) => {
       studyEndAtMsRef.current = null;
@@ -1731,6 +1950,7 @@ export default function PopStudio() {
       const startedHour =
         studyStartedHourRef.current ?? new Date().getHours();
       studyStartedHourRef.current = null;
+      const breakArmed = breakRitualEnabledRef.current;
 
       setRewardPopupData({
         earnedCoins: earned,
@@ -1740,6 +1960,7 @@ export default function PopStudio() {
         durationMinutes: cleanMinutes,
         streakDays: nextLocalStreak.currentStreak,
         hasNewMilestone: nextUnclaimed > prevUnclaimed,
+        breakRitualArmed: breakArmed,
         courseTitle: currentCourse?.title ?? null,
         examDateIso: currentCourse?.examDateIso ?? null,
         stampTargetAlbum: matchedAlbum
@@ -1750,6 +1971,12 @@ export default function PopStudio() {
             }
           : null,
       });
+
+      if (breakArmed) {
+        void speakBreakRitualCue(
+          `Great focus block — ${cleanMinutes} minutes done. Your optional 5-minute break ritual is ready whenever you want to stretch and rest your eyes.`,
+        );
+      }
 
       const completionMeta: StudyCompletionMeta = {
         courseId: currentCourse?.id ?? null,
@@ -1808,7 +2035,7 @@ export default function PopStudio() {
             : `Study session complete! +${earned} coins · ${nextLocalStreak.currentStreak}d streak logged.`,
       );
     },
-    [],
+    [speakBreakRitualCue],
   );
 
   // Study Timer countdown & completion-only coin payout
@@ -1832,6 +2059,50 @@ export default function PopStudio() {
     return () => window.clearInterval(id);
   }, [finalizeStudyCompletion, studyTimerPhase, studyMinutes]);
 
+  // Optional Host-Guided 5-Minute Break Ritual countdown
+  useEffect(() => {
+    if (breakRitualPhase !== "active") return;
+
+    const tick = () => {
+      const endMs = breakEndAtMsRef.current;
+      if (!endMs) return;
+      const remainingMs = endMs - Date.now();
+      if (remainingMs <= 0) {
+        breakEndAtMsRef.current = null;
+        setBreakRemainingSec(0);
+        setBreakRitualPhase("done");
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        void speakBreakRitualCue(
+          "Five-minute break complete. Ready for your next focus block whenever you are.",
+        );
+        setNotice("5-minute break complete — ready for your next focus block.");
+        return;
+      }
+      const remSec = Math.ceil(remainingMs / 1000);
+      setBreakRemainingSec(remSec);
+      const elapsedSec = 300 - remSec;
+      const nextStep = Math.min(2, Math.floor(elapsedSec / 100));
+      if (nextStep > breakCueStepRef.current) {
+        breakCueStepRef.current = nextStep;
+        if (nextStep === 1) {
+          void speakBreakRitualCue(
+            "Step two of your break: drop your shoulders, unclench your jaw, and roll both wrists.",
+          );
+        } else if (nextStep === 2) {
+          void speakBreakRitualCue(
+            "Final minute and a half of your break: sip some water and take three slow breaths.",
+          );
+        }
+      }
+    };
+
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [breakRitualPhase, speakBreakRitualCue]);
+
   useEffect(() => {
     return () => {
       cancelSkipFade();
@@ -1839,6 +2110,7 @@ export default function PopStudio() {
       cancelPrefetchTimer();
       cancelCommentaryPause();
       cancelBrowserSpeech();
+      stopBreakRitualCue();
       if (volumeRafRef.current !== null) {
         window.clearInterval(volumeRafRef.current);
       }
@@ -5106,7 +5378,13 @@ export default function PopStudio() {
     (nextSettings: StudioSettings) => {
       if (isFocusLockedRef.current) return;
       const cleanSettings = sanitizeSettingsForEntitlements(
-        nextSettings,
+        {
+          ...nextSettings,
+          unlimitedCustomCrates: Boolean(
+            studioSettingsRef.current.unlimitedCustomCrates ||
+              nextSettings.unlimitedCustomCrates,
+          ),
+        },
         unlockedItemsRef.current,
       );
       const ytChanged =
@@ -6226,6 +6504,10 @@ export default function PopStudio() {
   const handleStartStudyTimer = useCallback(() => {
     if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
+    stopBreakRitualCue();
+    breakEndAtMsRef.current = null;
+    setBreakRitualPhase("idle");
+    setBreakRemainingSec(300);
     const cleanMins = clampStudyMinutes(studyMinutes);
     const totalSec = cleanMins * 60;
     const endAtMs = Date.now() + totalSec * 1000;
@@ -6256,7 +6538,13 @@ export default function PopStudio() {
         void handleTogglePlayPause();
       }
     }
-  }, [handleTogglePlayPause, startPlaybackAt, studyMinutes, syncHostCoopTimer]);
+  }, [
+    handleTogglePlayPause,
+    startPlaybackAt,
+    stopBreakRitualCue,
+    studyMinutes,
+    syncHostCoopTimer,
+  ]);
 
   const handlePauseStudyTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
@@ -6303,6 +6591,10 @@ export default function PopStudio() {
 
   const handleAbandonStudyTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
+    stopBreakRitualCue();
+    breakEndAtMsRef.current = null;
+    setBreakRitualPhase("idle");
+    setBreakRemainingSec(300);
     studyEndAtMsRef.current = null;
     studyStartedHourRef.current = null;
     const cleanMins = clampStudyMinutes(studyMinutes);
@@ -6318,10 +6610,14 @@ export default function PopStudio() {
       updatedAt: Date.now(),
     });
     setNotice("Study timer ended early — 0 coins awarded.");
-  }, [studyMinutes, syncHostCoopTimer]);
+  }, [stopBreakRitualCue, studyMinutes, syncHostCoopTimer]);
 
   const handleResetCompletedTimer = useCallback(() => {
     vinylSfx.playSoftSwitch();
+    stopBreakRitualCue();
+    breakEndAtMsRef.current = null;
+    setBreakRitualPhase("idle");
+    setBreakRemainingSec(300);
     const cleanMins = clampStudyMinutes(studyMinutes);
     setStudyTimerPhase("idle");
     setStudyRemainingSec(cleanMins * 60);
@@ -6333,7 +6629,26 @@ export default function PopStudio() {
       courseTitle: activeCourseRef.current?.title ?? null,
       updatedAt: Date.now(),
     });
-  }, [studyMinutes, syncHostCoopTimer]);
+  }, [stopBreakRitualCue, studyMinutes, syncHostCoopTimer]);
+
+  const handleStartBreakRitual = useCallback(() => {
+    vinylSfx.playSoftSwitch();
+    breakCueStepRef.current = 0;
+    breakEndAtMsRef.current = Date.now() + 300 * 1000;
+    setBreakRemainingSec(300);
+    setBreakRitualPhase("active");
+    void speakBreakRitualCue(
+      "Starting your 5-minute break. Look 20 feet away, soften your eyes, and let your shoulders drop.",
+    );
+  }, [speakBreakRitualCue]);
+
+  const handleSkipBreakRitual = useCallback(() => {
+    vinylSfx.playSoftSwitch();
+    stopBreakRitualCue();
+    breakEndAtMsRef.current = null;
+    setBreakRitualPhase("idle");
+    setBreakRemainingSec(300);
+  }, [stopBreakRitualCue]);
 
   const handleConfirmPreBoothTimer = useCallback(() => {
     pendingBoothAutoPlayRef.current = false;
@@ -6463,33 +6778,182 @@ export default function PopStudio() {
     }
   }, [handleTogglePlayPause, safetyPausePrompt]);
 
-  const handleGoogleSignIn = useCallback(async () => {
+  const resolvedSignupQuestion =
+    signupQuestionChoice === "__custom__"
+      ? signupCustomQuestion.trim()
+      : signupQuestionChoice;
+
+  const handleEmailAuthSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (isSigningIn) return;
+      vinylSfx.playSoftSwitch();
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthInfoMessage(null);
+      setShopError(null);
+      try {
+        if (authMode === "signup") {
+          const firebaseUser = await signUpWithEmailStudent(
+            emailInput,
+            passwordInput,
+            resolvedSignupQuestion,
+            signupSecurityAnswer,
+            displayNameInput,
+          );
+          const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
+          applyAccountHydration(hydration, false);
+          setPendingSecurityPrompt(null);
+          setAuthError(null);
+          setPasswordInput("");
+          setSignupSecurityAnswer("");
+          setSignupCustomQuestion("");
+          setNotice(
+            `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
+          );
+          return;
+        }
+
+        const { user: firebaseUser, securityChallenge } =
+          await signInWithEmailStudent(emailInput, passwordInput);
+
+        if (!securityChallenge) {
+          setPendingSecurityPrompt({
+            mode: "setup",
+            email: firebaseUser.email || emailInput.trim(),
+          });
+          setSignupSecurityAnswer("");
+          setAuthInfoMessage(
+            "Choose a security question to protect your account and finish signing in.",
+          );
+          return;
+        }
+
+        setPendingSecurityPrompt({
+          mode: "verify",
+          email: firebaseUser.email || emailInput.trim(),
+          challenge: securityChallenge,
+        });
+        setChallengeAnswerInput("");
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Could not sign in with email and password.";
+        setAuthError(msg);
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [
+      applyAccountHydration,
+      authMode,
+      displayNameInput,
+      emailInput,
+      isSigningIn,
+      passwordInput,
+      resolvedSignupQuestion,
+      signupSecurityAnswer,
+    ],
+  );
+
+  const handleVerifySecurityPromptSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (isSigningIn || !pendingSecurityPrompt) return;
+      vinylSfx.playSoftSwitch();
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthInfoMessage(null);
+      try {
+        const verifiedUser =
+          pendingSecurityPrompt.mode === "setup"
+            ? await saveStudentSecurityChallenge(
+                resolvedSignupQuestion,
+                signupSecurityAnswer,
+              )
+            : pendingSecurityPrompt.challenge
+              ? await verifyStudentSecurityAnswer(
+                  pendingSecurityPrompt.challenge,
+                  challengeAnswerInput,
+                )
+              : null;
+
+        if (!verifiedUser) {
+          throw new Error("Could not verify your security question.");
+        }
+
+        const hydration = await hydrateFirebaseStudentAccount(verifiedUser);
+        applyAccountHydration(hydration, false);
+        setPendingSecurityPrompt(null);
+        setPasswordInput("");
+        setChallengeAnswerInput("");
+        setSignupSecurityAnswer("");
+        setSignupCustomQuestion("");
+        setNotice(
+          `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
+        );
+      } catch (err) {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : "Could not verify your security answer.",
+        );
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [
+      applyAccountHydration,
+      challengeAnswerInput,
+      isSigningIn,
+      pendingSecurityPrompt,
+      resolvedSignupQuestion,
+      signupSecurityAnswer,
+    ],
+  );
+
+  const handleCancelSecurityPrompt = useCallback(async () => {
+    if (isSigningIn) return;
+    vinylSfx.playSoftSwitch();
+    await signOutStudent().catch(() => {});
+    setPendingSecurityPrompt(null);
+    setChallengeAnswerInput("");
+    setSignupSecurityAnswer("");
+    setAuthError(null);
+    setAuthInfoMessage(null);
+  }, [isSigningIn]);
+
+  const handleForgotPassword = useCallback(async () => {
     if (isSigningIn) return;
     vinylSfx.playSoftSwitch();
     setIsSigningIn(true);
     setAuthError(null);
-    setShopError(null);
+    setAuthInfoMessage(null);
     try {
-      const firebaseUser = await signInWithGoogleStudent();
-      const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
-      applyAccountHydration(hydration, false);
-      setAuthError(null);
-      setNotice(
-        `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
+      await sendStudentPasswordReset(emailInput);
+      setAuthInfoMessage(
+        `Password reset link sent to ${emailInput.trim()}. Check your inbox.`,
       );
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Could not sign in with Google.";
-      setAuthError(msg);
+      setAuthError(
+        err instanceof Error ? err.message : "Could not send password reset email.",
+      );
     } finally {
       setIsSigningIn(false);
     }
-  }, [applyAccountHydration, isSigningIn]);
+  }, [emailInput, isSigningIn]);
 
   const handleContinueAsGuest = useCallback(() => {
     if (isSigningIn) return;
     vinylSfx.playSoftSwitch();
+    if (auth.currentUser) {
+      void signOutStudent().catch(() => {});
+    }
+    setPendingSecurityPrompt(null);
+    setChallengeAnswerInput("");
     setAuthError(null);
+    setAuthInfoMessage(null);
     setShopError(null);
     const guestHydration = hydrateGuestStudentAccount();
     applyAccountHydration(guestHydration, false);
@@ -6518,7 +6982,10 @@ export default function PopStudio() {
     setIsPressingPickerOpen(false);
     await signOutStudent().catch(() => {});
     resetSignedOutStudioState();
+    setPendingSecurityPrompt(null);
+    setChallengeAnswerInput("");
     setAuthError(null);
+    setAuthInfoMessage(null);
     setShopError(null);
     setNotice(null);
   }, [resetSignedOutStudioState, stopAllBoothPlayback]);
@@ -6647,6 +7114,33 @@ export default function PopStudio() {
       rawCode: string,
     ): Promise<{ ok: boolean; coinsAdded?: number; message: string }> => {
       const code = rawCode.trim();
+      if (code.toUpperCase() === "DBTI-2009") {
+        setShopError(null);
+        try {
+          const res = await grantCloudUnlimitedCustomCrates(code);
+          setStudentProfile(res.profile);
+          setStudioSettings(res.profile.settings);
+          studioSettingsRef.current = res.profile.settings;
+          saveStudioSettings(res.profile.settings);
+
+          if (sfxEnabledRef.current) {
+            vinylSfx.playRadioChime({ force: true });
+          }
+          const message = res.alreadyUnlocked
+            ? "Code DBti-2009 already active · Custom Crates in Shop are unlimited forever!"
+            : "Code DBti-2009 applied · Custom Crates in Shop are now unlimited forever!";
+          setNotice(message);
+          return { ok: true, message };
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Could not unlock unlimited Custom Crates.";
+          setShopError(msg);
+          return { ok: false, message: msg };
+        }
+      }
+
       if (code !== "DBti-3530") {
         return { ok: false, message: "Invalid code." };
       }
@@ -6740,13 +7234,18 @@ export default function PopStudio() {
         return false;
       }
       const todayKey = getLocalDateKey();
+      const hasUnlimitedCustomCrates = Boolean(
+        studentProfile.settings?.unlimitedCustomCrates,
+      );
       const activeLockedWildcard =
+        !hasUnlimitedCustomCrates &&
         studentProfile.dailyStoreState?.dateKey === todayKey &&
         studentProfile.dailyStoreState?.wildcardUsedDate === todayKey
           ? studentProfile.dailyStoreState.lockedWildcard ?? null
           : null;
       if (
         offer.isWildcardSlot &&
+        !hasUnlimitedCustomCrates &&
         studentProfile.dailyStoreState?.wildcardUsedDate === todayKey &&
         (!activeLockedWildcard || !isSameAlbumIdentity(offer, activeLockedWildcard))
       ) {
@@ -6865,13 +7364,18 @@ export default function PopStudio() {
     async (offer: RecordStoreOffer, track: Track): Promise<boolean> => {
       if (isFocusLockedRef.current) return false;
       const todayKey = getLocalDateKey();
+      const hasUnlimitedCustomCrates = Boolean(
+        studentProfile.settings?.unlimitedCustomCrates,
+      );
       const activeLockedWildcard =
+        !hasUnlimitedCustomCrates &&
         studentProfile.dailyStoreState?.dateKey === todayKey &&
         studentProfile.dailyStoreState?.wildcardUsedDate === todayKey
           ? studentProfile.dailyStoreState.lockedWildcard ?? null
           : null;
       if (
         offer.isWildcardSlot &&
+        !hasUnlimitedCustomCrates &&
         studentProfile.dailyStoreState?.wildcardUsedDate === todayKey &&
         (!activeLockedWildcard || !isSameAlbumIdentity(offer, activeLockedWildcard))
       ) {
@@ -6946,9 +7450,11 @@ export default function PopStudio() {
           vinylSfx.playRadioChime({ force: true });
         }
         setNotice(
-          becameFull
-            ? `Completed "${offer.title}"! All 5 vinyl pressing tiers are now unlocked.`
-            : `Added "${boughtTrack.title}" to "${offer.title}" on your shelf.`,
+          totalAlbumTracks === 1
+            ? `Added single "${boughtTrack.title}" to your Record Shelf!`
+            : becameFull
+              ? `Completed "${offer.title}"! All 5 vinyl pressing tiers are now unlocked.`
+              : `Added "${boughtTrack.title}" to "${offer.title}" on your shelf.`,
         );
         return true;
       } catch (err) {
@@ -9509,23 +10015,429 @@ export default function PopStudio() {
               </p>
             )}
 
+            {authInfoMessage && (
+              <p
+                role="status"
+                className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+              >
+                {authInfoMessage}
+              </p>
+            )}
+
             {!authReady ? (
               <div className="py-4 text-center text-xs font-medium text-[var(--ps-muted)]">
                 Loading your study desk…
               </div>
-            ) : (
-              <div className="space-y-3">
+            ) : pendingSecurityPrompt ? (
+              <form
+                onSubmit={(e) => void handleVerifySecurityPromptSubmit(e)}
+                className="space-y-3"
+              >
+                <div className="rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ps-ink)]">
+                    <ShieldCheck
+                      className="w-4 h-4 text-[var(--ps-accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {pendingSecurityPrompt.mode === "setup"
+                        ? "Set up your security question"
+                        : "Answer your security question"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--ps-muted)] leading-relaxed">
+                    {pendingSecurityPrompt.mode === "setup" ? (
+                      <>
+                        Add a security question for{" "}
+                        <span className="font-semibold text-[var(--ps-ink)]">
+                          {pendingSecurityPrompt.email}
+                        </span>{" "}
+                        to finish signing in.
+                      </>
+                    ) : (
+                      <>
+                        Confirm it&apos;s you for{" "}
+                        <span className="font-semibold text-[var(--ps-ink)]">
+                          {pendingSecurityPrompt.email}
+                        </span>
+                        :
+                      </>
+                    )}
+                  </p>
+                  {pendingSecurityPrompt.mode === "verify" &&
+                    pendingSecurityPrompt.challenge && (
+                      <p className="pt-1 text-xs font-semibold text-[var(--ps-ink)]">
+                        {pendingSecurityPrompt.challenge.question}
+                      </p>
+                    )}
+                </div>
+
+                {pendingSecurityPrompt.mode === "setup" ? (
+                  <>
+                    <div>
+                      <label htmlFor="setup-security-question" className="sr-only">
+                        Security question
+                      </label>
+                      <select
+                        id="setup-security-question"
+                        value={signupQuestionChoice}
+                        onChange={(e) => setSignupQuestionChoice(e.target.value)}
+                        className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      >
+                        {PRESET_SECURITY_QUESTIONS.map((q) => (
+                          <option key={q} value={q}>
+                            {q}
+                          </option>
+                        ))}
+                        <option value="__custom__">Write my own question…</option>
+                      </select>
+                    </div>
+
+                    {signupQuestionChoice === "__custom__" && (
+                      <div>
+                        <label htmlFor="setup-custom-question" className="sr-only">
+                          Custom security question
+                        </label>
+                        <input
+                          id="setup-custom-question"
+                          type="text"
+                          required
+                          minLength={5}
+                          maxLength={160}
+                          value={signupCustomQuestion}
+                          onChange={(e) => setSignupCustomQuestion(e.target.value)}
+                          placeholder="Your security question"
+                          className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <label htmlFor="setup-security-answer" className="sr-only">
+                        Security answer
+                      </label>
+                      <input
+                        id="setup-security-answer"
+                        type={showSecurityAnswer ? "text" : "password"}
+                        required
+                        minLength={2}
+                        maxLength={120}
+                        value={signupSecurityAnswer}
+                        onChange={(e) => setSignupSecurityAnswer(e.target.value)}
+                        placeholder="Your answer (case-insensitive)"
+                        autoComplete="off"
+                        className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] pl-4 pr-10 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSecurityAnswer((prev) => !prev)}
+                        aria-label={
+                          showSecurityAnswer
+                            ? "Hide security answer"
+                            : "Show security answer"
+                        }
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ps-muted)] hover:text-[var(--ps-ink)] p-1"
+                      >
+                        {showSecurityAnswer ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="relative">
+                    <label htmlFor="verify-security-answer" className="sr-only">
+                      Security answer
+                    </label>
+                    <input
+                      id="verify-security-answer"
+                      type={showSecurityAnswer ? "text" : "password"}
+                      required
+                      minLength={2}
+                      maxLength={120}
+                      value={challengeAnswerInput}
+                      onChange={(e) => setChallengeAnswerInput(e.target.value)}
+                      placeholder="Your security answer"
+                      autoComplete="off"
+                      className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] pl-4 pr-10 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecurityAnswer((prev) => !prev)}
+                      aria-label={
+                        showSecurityAnswer
+                          ? "Hide security answer"
+                          : "Show security answer"
+                      }
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ps-muted)] hover:text-[var(--ps-ink)] p-1"
+                    >
+                      {showSecurityAnswer ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSigningIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+                >
+                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isSigningIn
+                      ? "Verifying…"
+                      : pendingSecurityPrompt.mode === "setup"
+                        ? "Save & Enter Booth"
+                        : "Verify & Continue"}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   disabled={isSigningIn}
-                  onClick={() => void handleGoogleSignIn()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+                  onClick={() => void handleCancelSecurityPrompt()}
+                  className="w-full px-4 py-2 rounded-full liquid-glass-control border border-[var(--ps-border)] text-xs font-semibold text-[var(--ps-muted)] hover:text-[var(--ps-ink)] disabled:opacity-60 transition-colors"
                 >
-                  <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {isSigningIn ? "Signing in with Google…" : "Continue with Google"}
-                  </span>
+                  Use another email
                 </button>
+
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={handleContinueAsGuest}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full liquid-glass-control border border-[var(--ps-border)] text-sm font-semibold text-[var(--ps-ink)] hover:border-[var(--ps-ink)]/25 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                >
+                  <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Continue in Local Guest Mode</span>
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-3">
+                <div
+                  role="tablist"
+                  aria-label="Account mode"
+                  className="grid grid-cols-2 p-1 rounded-full liquid-glass-subtle border border-[var(--ps-border)]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={authMode === "signin"}
+                    onClick={() => {
+                      setAuthMode("signin");
+                      setAuthError(null);
+                      setAuthInfoMessage(null);
+                    }}
+                    className={
+                      authMode === "signin"
+                        ? "py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-xs transition-colors"
+                        : "py-1.5 rounded-full text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors"
+                    }
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={authMode === "signup"}
+                    onClick={() => {
+                      setAuthMode("signup");
+                      setAuthError(null);
+                      setAuthInfoMessage(null);
+                    }}
+                    className={
+                      authMode === "signup"
+                        ? "py-1.5 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-xs transition-colors"
+                        : "py-1.5 rounded-full text-xs font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] transition-colors"
+                    }
+                  >
+                    Create Account
+                  </button>
+                </div>
+
+                <form onSubmit={(e) => void handleEmailAuthSubmit(e)} className="space-y-2.5">
+                  {authMode === "signup" && (
+                    <div>
+                      <label htmlFor="auth-display-name" className="sr-only">
+                        Name (optional)
+                      </label>
+                      <input
+                        id="auth-display-name"
+                        type="text"
+                        value={displayNameInput}
+                        onChange={(e) => setDisplayNameInput(e.target.value)}
+                        maxLength={60}
+                        placeholder="Your name (optional)"
+                        autoComplete="name"
+                        className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="auth-email" className="sr-only">
+                      Email address
+                    </label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      required
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Email address"
+                      autoComplete="email"
+                      className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <label htmlFor="auth-password" className="sr-only">
+                      Password
+                    </label>
+                    <input
+                      id="auth-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder={
+                        authMode === "signup"
+                          ? "Create password (6+ characters)"
+                          : "Password"
+                      }
+                      autoComplete={
+                        authMode === "signup" ? "new-password" : "current-password"
+                      }
+                      className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] pl-4 pr-10 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ps-muted)] hover:text-[var(--ps-ink)] p-1"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  {authMode === "signup" && (
+                    <div className="space-y-2 pt-0.5">
+                      <div>
+                        <label
+                          htmlFor="auth-security-question"
+                          className="block text-[11px] font-medium text-[var(--ps-muted)] mb-1 px-1"
+                        >
+                          Security Question
+                        </label>
+                        <select
+                          id="auth-security-question"
+                          value={signupQuestionChoice}
+                          onChange={(e) => setSignupQuestionChoice(e.target.value)}
+                          className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        >
+                          {PRESET_SECURITY_QUESTIONS.map((q) => (
+                            <option key={q} value={q}>
+                              {q}
+                            </option>
+                          ))}
+                          <option value="__custom__">Write my own question…</option>
+                        </select>
+                      </div>
+
+                      {signupQuestionChoice === "__custom__" && (
+                        <div>
+                          <label htmlFor="auth-custom-question" className="sr-only">
+                            Custom security question
+                          </label>
+                          <input
+                            id="auth-custom-question"
+                            type="text"
+                            required
+                            minLength={5}
+                            maxLength={160}
+                            value={signupCustomQuestion}
+                            onChange={(e) => setSignupCustomQuestion(e.target.value)}
+                            placeholder="Write your security question"
+                            className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                          />
+                        </div>
+                      )}
+
+                      <div className="relative">
+                        <label htmlFor="auth-security-answer" className="sr-only">
+                          Security answer
+                        </label>
+                        <input
+                          id="auth-security-answer"
+                          type={showSecurityAnswer ? "text" : "password"}
+                          required
+                          minLength={2}
+                          maxLength={120}
+                          value={signupSecurityAnswer}
+                          onChange={(e) => setSignupSecurityAnswer(e.target.value)}
+                          placeholder="Security answer"
+                          autoComplete="off"
+                          className="w-full rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] pl-4 pr-10 py-2.5 text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowSecurityAnswer((prev) => !prev)}
+                          aria-label={
+                            showSecurityAnswer
+                              ? "Hide security answer"
+                              : "Show security answer"
+                          }
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ps-muted)] hover:text-[var(--ps-ink)] p-1"
+                        >
+                          {showSecurityAnswer ? (
+                            <EyeOff className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {authMode === "signin" && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={isSigningIn}
+                        onClick={() => void handleForgotPassword()}
+                        className="text-[11px] font-medium text-[var(--ps-muted)] hover:text-[var(--ps-ink)] underline underline-offset-4 disabled:opacity-50"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isSigningIn}
+                    className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
+                  >
+                    <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isSigningIn
+                        ? authMode === "signup"
+                          ? "Creating account…"
+                          : "Signing in…"
+                        : authMode === "signup"
+                          ? "Create Student Account"
+                          : "Sign in with Email"}
+                    </span>
+                  </button>
+                </form>
 
                 <button
                   type="button"
@@ -9538,7 +10450,7 @@ export default function PopStudio() {
                 </button>
 
                 <p className="text-center text-[11px] text-[var(--ps-muted)] leading-relaxed">
-                  Google Sign-In syncs your coins &amp; shelf across devices. Local Guest Mode saves on this device immediately.
+                  Protected with your security question for cross-device cloud sync, or use Local Guest Mode on this device.
                 </p>
               </div>
             )}
@@ -10287,7 +11199,7 @@ export default function PopStudio() {
               isFocusLocked={isFocusLocked}
               prefersReducedMotion={prefersReducedMotion}
               onSignOut={() => void handleStudentSignOut()}
-              onGoogleSignIn={() => void handleGoogleSignIn()}
+              onOpenCloudSignIn={() => void handleStudentSignOut()}
               isSigningIn={isSigningIn}
               onApplyStudioSettings={handleApplyStudioSettings}
               onTestSafetyPause={() => triggerSafetyPause("test")}
@@ -11819,6 +12731,12 @@ export default function PopStudio() {
                     coopPeerCount={coopPeerCount}
                     isSyncedToHost={Boolean(tunedRoomId && coopTimer)}
                     isSignedIn={Boolean(authUser)}
+                    breakRitualEnabled={breakRitualEnabled}
+                    breakRitualPhase={breakRitualPhase}
+                    breakRemainingSec={breakRemainingSec}
+                    onStartBreakRitual={handleStartBreakRitual}
+                    onStartNextFocus={handleStartStudyTimer}
+                    onSkipBreakRitual={handleSkipBreakRitual}
                     onSelectMinutes={handleSelectStudyMinutes}
                     onSelectCourse={setSelectedCourseId}
                     onAddCourse={handleAddCourse}
@@ -12628,10 +13546,15 @@ export default function PopStudio() {
         courses={courses}
         selectedCourseId={selectedCourseId}
         coopPeerCount={coopPeerCount}
+        breakRitualEnabled={breakRitualEnabled}
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         onSelectMinutes={handleSelectStudyMinutes}
         onSelectCourse={setSelectedCourseId}
         onAddCourse={handleAddCourse}
+        onToggleBreakRitual={() => {
+          vinylSfx.playSoftSwitch();
+          setBreakRitualEnabled((prev) => !prev);
+        }}
         onStartWithTimer={handleConfirmPreBoothTimer}
         onSkipTimer={handleSkipPreBoothTimer}
       />
@@ -12641,6 +13564,7 @@ export default function PopStudio() {
         isSignedIn={Boolean(authUser)}
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         onStampAlbumMilestone={handleStampAlbumMilestone}
+        onStartBreakRitual={handleStartBreakRitual}
         onOpenShop={handleOpenShop}
         onOpenStreaks={handleOpenStreaks}
         onClose={() => setRewardPopupData(null)}

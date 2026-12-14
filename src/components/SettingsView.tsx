@@ -49,7 +49,7 @@ interface SettingsViewProps {
   isFocusLocked: boolean;
   prefersReducedMotion: boolean | null;
   onSignOut: () => void;
-  onGoogleSignIn?: () => void;
+  onOpenCloudSignIn?: () => void;
   isSigningIn?: boolean;
   onApplyStudioSettings: (next: StudioSettings) => void;
   onOpenCustomizer: () => void;
@@ -84,7 +84,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isFocusLocked,
   prefersReducedMotion,
   onSignOut,
-  onGoogleSignIn,
+  onOpenCloudSignIn,
   isSigningIn = false,
   onApplyStudioSettings,
   onOpenCustomizer,
@@ -485,17 +485,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
 
-              {authUser?.uid === "guest" && onGoogleSignIn && (
+              {authUser?.uid === "guest" && onOpenCloudSignIn && (
                 <button
                   type="button"
                   disabled={isFocusLocked || isSigningIn}
-                  onClick={onGoogleSignIn}
+                  onClick={onOpenCloudSignIn}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                 >
                   <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {isSigningIn ? "Connecting Google…" : "Sign in with Google for Cloud Sync"}
-                  </span>
+                  <span>Sign in with Email for Cloud Sync</span>
                 </button>
               )}
             </div>

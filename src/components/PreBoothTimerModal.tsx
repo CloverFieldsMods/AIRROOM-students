@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Coins, Play, Radio, Timer, Users, X } from "lucide-react";
+import { Coffee, Coins, Play, Radio, Timer, Users, X } from "lucide-react";
 import {
   MAX_STUDY_MINUTES,
   MIN_STUDY_MINUTES,
@@ -20,10 +20,12 @@ interface PreBoothTimerModalProps {
   courses: readonly StudentCourse[];
   selectedCourseId: string | null;
   coopPeerCount?: number;
+  breakRitualEnabled: boolean;
   prefersReducedMotion: boolean;
   onSelectMinutes: (minutes: number) => void;
   onSelectCourse: (courseId: string | null) => void;
   onAddCourse: (title: string, examDateIso: string | null) => void;
+  onToggleBreakRitual: () => void;
   onStartWithTimer: () => void;
   onSkipTimer: () => void;
 }
@@ -36,10 +38,12 @@ export default function PreBoothTimerModal({
   courses,
   selectedCourseId,
   coopPeerCount = 0,
+  breakRitualEnabled,
   prefersReducedMotion,
   onSelectMinutes,
   onSelectCourse,
   onAddCourse,
+  onToggleBreakRitual,
   onStartWithTimer,
   onSkipTimer,
 }: PreBoothTimerModalProps) {
@@ -250,11 +254,59 @@ export default function PreBoothTimerModal({
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={breakRitualEnabled}
+                onClick={onToggleBreakRitual}
+                className={`w-full rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                  breakRitualEnabled
+                    ? "bento-lavender border-[var(--ps-accent)]/40"
+                    : "liquid-glass-subtle border-[var(--ps-border)] hover:border-[var(--ps-ink)]/20"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Coffee
+                    className={`w-4 h-4 shrink-0 ${
+                      breakRitualEnabled
+                        ? "text-[var(--ps-accent)]"
+                        : "text-[var(--ps-muted)]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                      5m Host-Guided Break Ritual
+                    </p>
+                    <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                      Optional eye rest, stretch &amp; water reset after focus
+                    </p>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    breakRitualEnabled
+                      ? "bg-[var(--ps-accent)]"
+                      : "bg-[var(--ps-ink)]/15"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                      breakRitualEnabled ? "translate-x-[18px]" : "translate-x-[3px]"
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onStartWithTimer}
                 className="w-full py-2.5 px-5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                <span>Start Focus · {selectedMinutes}m</span>
+                <span>
+                  Start Focus · {selectedMinutes}m
+                  {breakRitualEnabled ? " + 5m Break" : ""}
+                </span>
               </button>
 
               <button

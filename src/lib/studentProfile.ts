@@ -1,8 +1,10 @@
 import {
-  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithPopup,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type User,
 } from "firebase/auth";
 import {
@@ -48,6 +50,7 @@ import {
 import { sanitizePortableTracks } from "./savedStations";
 import {
   GUEST_UID,
+  PRESET_SECURITY_QUESTIONS,
   appendMilestoneStampBounded,
   buildFirestoreAlbumFields,
   buildFirestoreStationFields,
@@ -93,6 +96,7 @@ import type {
   StudentAccountUser,
   StudentCourse,
   StudentProfile,
+  StudentSecurityChallenge,
   StudentTasteProfile,
   StudioSettings,
   StudySessionRecord,
@@ -101,7 +105,7 @@ import type {
   VinylPressingTier,
 } from "../types";
 
-export { createDefaultStudentProfile, isGuestUid };
+export { PRESET_SECURITY_QUESTIONS, createDefaultStudentProfile, isGuestUid };
 export type { StudyCompletionMeta } from "./studentProfileHelpers";
 
 import type { StudyCompletionMeta } from "./studentProfileHelpers";
@@ -119,6 +123,7 @@ const GUEST_PROFILE_KEY = "airroom-student-guest-v1";
 const GUEST_SESSIONS_KEY = "airroom-student-guest-sessions-v1";
 const GUEST_STATIONS_KEY = "airroom-student-guest-stations-v1";
 const GUEST_ALBUMS_KEY = "airroom-collected-albums-v1";
+const SECURITY_VERIFIED_UIDS_KEY = "airroom-security-verified-uids-v1";
 
 const MAX_STORED_SESSIONS = 120;
 const MAX_STORED_STATIONS = 24;
@@ -284,11 +289,112 @@ export function hydrateGuestStudentAccount(): AccountHydrationPayload {
   };
 }
 
+let authFlowInProgress = false;
+
+function readVerifiedUidSet(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(SECURITY_VERIFIED_UIDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string" && v.length > 0).slice(-20);
+  } catch {
+    return [];
+  }
+}
+
+export function isSecurityQuestionVerifiedOnDevice(uid: string | null | undefined): boolean {
+  if (!uid || isGuestUid(uid)) return false;
+  return readVerifiedUidSet().includes(uid);
+}
+
+export function markSecurityQuestionVerifiedOnDevice(uid: string): void {
+  if (typeof window === "undefined" || !uid || isGuestUid(uid)) return;
+  try {
+    const next = [...readVerifiedUidSet().filter((item) => item !== uid), uid].slice(-20);
+    window.localStorage.setItem(SECURITY_VERIFIED_UIDS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearSecurityQuestionVerifiedOnDevice(uid: string | null | undefined): void {
+  if (typeof window === "undefined" || !uid || isGuestUid(uid)) return;
+  try {
+    const next = readVerifiedUidSet().filter((item) => item !== uid);
+    window.localStorage.setItem(SECURITY_VERIFIED_UIDS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normalizeSecurityAnswer(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function generateSaltHex(byteLength = 16): string {
+  const bytes = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const encoded = new TextEncoder().encode(value);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function createSecurityChallengeForUid(
+  uid: string,
+  question: string,
+  answer: string,
+): Promise<StudentSecurityChallenge> {
+  const cleanQuestion = question.trim().slice(0, 160);
+  const normalizedAnswer = normalizeSecurityAnswer(answer);
+  if (cleanQuestion.length < 5) {
+    throw new Error("Security question must be at least 5 characters.");
+  }
+  if (normalizedAnswer.length < 2) {
+    throw new Error("Security answer must be at least 2 characters.");
+  }
+  const answerSalt = generateSaltHex(16);
+  const answerHash = await sha256Hex(`${uid}:${answerSalt}:${normalizedAnswer}`);
+  return {
+    question: cleanQuestion,
+    answerSalt,
+    answerHash,
+  };
+}
+
+export async function verifySecurityChallengeAnswer(
+  uid: string,
+  challenge: StudentSecurityChallenge,
+  answer: string,
+): Promise<boolean> {
+  const normalizedAnswer = normalizeSecurityAnswer(answer);
+  if (!normalizedAnswer) return false;
+  const computed = await sha256Hex(
+    `${uid}:${challenge.answerSalt}:${normalizedAnswer}`,
+  );
+  return constantTimeHexEqual(computed, challenge.answerHash.toLowerCase());
+}
+
 export function subscribeToStudentAuth(
   onUserChanged: (user: User | null) => void,
 ): () => void {
   void testFirestoreConnection();
   return onAuthStateChanged(auth, (user) => {
+    if (authFlowInProgress) return;
     if (user) {
       setGuestModeEnabled(false);
     }
@@ -296,58 +402,194 @@ export function subscribeToStudentAuth(
   });
 }
 
-export async function signInWithGoogleStudent(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: "select_account" });
+function mapEmailAuthError(error: unknown, fallback: string): Error {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+  if (code === "auth/invalid-email") {
+    return new Error("Please enter a valid email address.");
+  }
+  if (code === "auth/user-disabled") {
+    return new Error("This account has been disabled.");
+  }
+  if (
+    code === "auth/invalid-credential" ||
+    code === "auth/user-not-found" ||
+    code === "auth/wrong-password"
+  ) {
+    return new Error("Incorrect email or password.");
+  }
+  if (code === "auth/email-already-in-use") {
+    return new Error("An account with that email already exists. Try signing in instead.");
+  }
+  if (code === "auth/weak-password") {
+    return new Error("Password must be at least 6 characters.");
+  }
+  if (code === "auth/too-many-requests") {
+    return new Error("Too many attempts. Please wait a moment and try again.");
+  }
+  if (code === "auth/operation-not-allowed") {
+    return new Error(
+      "Email & Password sign-in is not enabled in Firebase Authentication yet.",
+    );
+  }
+  if (code === "auth/network-request-failed") {
+    return new Error(
+      "Sign-in needs an internet connection. Check your connection or continue in Local Guest Mode below.",
+    );
+  }
+  return error instanceof Error ? error : new Error(fallback);
+}
+
+export async function signInWithEmailStudent(
+  email: string,
+  password: string,
+): Promise<{ user: User; securityChallenge: StudentSecurityChallenge | null }> {
+  const trimmedEmail = email.trim();
+  if (!trimmedEmail || !password) {
+    throw new Error("Enter both your email and password.");
+  }
+  authFlowInProgress = true;
   try {
     await authPersistenceReady;
-    const result = await signInWithPopup(auth, provider);
-    setGuestModeEnabled(false);
-    return result.user;
+    const result = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+    const activeUser = auth.currentUser ?? result.user;
+    clearSecurityQuestionVerifiedOnDevice(activeUser.uid);
+    const profile = await ensureCloudStudentProfileDoc(activeUser);
+    return {
+      user: activeUser,
+      securityChallenge: profile.securityChallenge ?? null,
+    };
   } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { code?: unknown }).code ?? "")
-        : "";
-    if (code === "auth/unauthorized-domain") {
-      const host =
-        typeof window !== "undefined" ? window.location.hostname : "this domain";
-      throw new Error(
-        `Google sign-in isn't allowlisted for "${host}" yet. Continue in Local Guest Mode below, or add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`,
+    throw mapEmailAuthError(error, "Could not sign in with email and password.");
+  } finally {
+    authFlowInProgress = false;
+  }
+}
+
+export async function signUpWithEmailStudent(
+  email: string,
+  password: string,
+  securityQuestion: string,
+  securityAnswer: string,
+  displayName?: string,
+): Promise<User> {
+  const trimmedEmail = email.trim();
+  const trimmedName = displayName?.trim() || "";
+  const cleanQuestion = securityQuestion.trim().slice(0, 160);
+  const normalizedAnswer = normalizeSecurityAnswer(securityAnswer);
+
+  if (!trimmedEmail) {
+    throw new Error("Enter your email address.");
+  }
+  if (password.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  if (cleanQuestion.length < 5) {
+    throw new Error("Choose or write a security question (at least 5 characters).");
+  }
+  if (normalizedAnswer.length < 2) {
+    throw new Error("Enter a security answer (at least 2 characters).");
+  }
+
+  authFlowInProgress = true;
+  try {
+    await authPersistenceReady;
+    const result = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
+    const activeUser = auth.currentUser ?? result.user;
+    if (trimmedName) {
+      await updateProfile(activeUser, { displayName: trimmedName.slice(0, 60) }).catch(
+        () => {},
       );
     }
-    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-      throw new Error("Google sign-in popup was closed before completing.");
-    }
-    if (code === "auth/popup-blocked") {
-      throw new Error(
-        "The Google sign-in popup was blocked. Allow popups for this site or continue in Local Guest Mode below.",
-      );
-    }
-    if (code === "auth/network-request-failed") {
-      throw new Error(
-        "Google sign-in needs an internet connection. Check your connection or continue in Local Guest Mode below.",
-      );
-    }
-    if (code === "auth/operation-not-supported-in-this-environment") {
-      throw new Error(
-        "Google sign-in requires an HTTP/HTTPS origin such as http://localhost. Relaunch AIRROOM or continue in Local Guest Mode below.",
-      );
-    }
-    throw error instanceof Error
-      ? error
-      : new Error("Could not sign in with Google.");
+    const challenge = await createSecurityChallengeForUid(
+      activeUser.uid,
+      cleanQuestion,
+      securityAnswer,
+    );
+    await ensureCloudStudentProfileDoc(activeUser, challenge);
+    markSecurityQuestionVerifiedOnDevice(activeUser.uid);
+    setGuestModeEnabled(false);
+    return activeUser;
+  } catch (error) {
+    throw mapEmailAuthError(error, "Could not create your student account.");
+  } finally {
+    authFlowInProgress = false;
+  }
+}
+
+export async function fetchCloudSecurityChallenge(
+  firebaseUser: User,
+): Promise<StudentSecurityChallenge | null> {
+  const profile = await ensureCloudStudentProfileDoc(firebaseUser);
+  return profile.securityChallenge ?? null;
+}
+
+export async function verifyStudentSecurityAnswer(
+  challenge: StudentSecurityChallenge,
+  answer: string,
+): Promise<User> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Please sign in again first.");
+  }
+  const ok = await verifySecurityChallengeAnswer(user.uid, challenge, answer);
+  if (!ok) {
+    throw new Error("Incorrect security answer. Check your answer and try again.");
+  }
+  markSecurityQuestionVerifiedOnDevice(user.uid);
+  setGuestModeEnabled(false);
+  return user;
+}
+
+export async function saveStudentSecurityChallenge(
+  question: string,
+  answer: string,
+): Promise<User> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Please sign in again first.");
+  }
+  const challenge = await createSecurityChallengeForUid(user.uid, question, answer);
+  const profilePath = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, "users", user.uid), {
+      securityChallenge: challenge,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  }
+  markSecurityQuestionVerifiedOnDevice(user.uid);
+  setGuestModeEnabled(false);
+  return user;
+}
+
+export async function sendStudentPasswordReset(email: string): Promise<void> {
+  const trimmedEmail = email.trim();
+  if (!trimmedEmail) {
+    throw new Error("Enter your email address first to reset your password.");
+  }
+  try {
+    await sendPasswordResetEmail(auth, trimmedEmail);
+  } catch (error) {
+    throw mapEmailAuthError(error, "Could not send password reset email.");
   }
 }
 
 export async function signOutStudent(): Promise<void> {
   setGuestModeEnabled(false);
   if (auth.currentUser) {
+    clearSecurityQuestionVerifiedOnDevice(auth.currentUser.uid);
     await signOut(auth);
   }
 }
 
-async function ensureCloudStudentProfileDoc(firebaseUser: User): Promise<StudentProfile> {
+async function ensureCloudStudentProfileDoc(
+  firebaseUser: User,
+  initialSecurityChallenge?: StudentSecurityChallenge | null,
+): Promise<StudentProfile> {
   const uid = firebaseUser.uid;
   const fallbackName =
     firebaseUser.displayName?.trim() ||
@@ -372,6 +614,9 @@ async function ensureCloudStudentProfileDoc(firebaseUser: User): Promise<Student
   }
 
   const fresh = createDefaultStudentProfile(uid, fallbackName);
+  if (initialSecurityChallenge) {
+    fresh.securityChallenge = initialSecurityChallenge;
+  }
   const createPayload = {
     uid: fresh.uid,
     displayName: fresh.displayName,
@@ -385,6 +630,7 @@ async function ensureCloudStudentProfileDoc(firebaseUser: User): Promise<Student
     streakState: fresh.streakState,
     courses: [] as StudentCourse[],
     hasPickedStarterPlaylist: false,
+    ...(initialSecurityChallenge ? { securityChallenge: initialSecurityChallenge } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1019,6 +1265,65 @@ export async function grantCloudPromoCoins(
   }
 }
 
+export async function grantCloudUnlimitedCustomCrates(
+  code: string,
+): Promise<{ alreadyUnlocked: boolean; profile: StudentProfile }> {
+  if (code.trim().toUpperCase() !== "DBTI-2009") {
+    throw new Error("Invalid code.");
+  }
+
+  if (shouldUseGuestStorage()) {
+    const profile = loadGuestProfile();
+    const alreadyUnlocked = Boolean(profile.settings.unlimitedCustomCrates);
+    const currentDaily = sanitizeDailyStoreState(profile.dailyStoreState);
+    const nextSettings = sanitizeStudioSettings({
+      ...profile.settings,
+      unlimitedCustomCrates: true,
+    });
+    const updated = saveGuestProfile({
+      ...profile,
+      settings: nextSettings,
+      dailyStoreState: sanitizeDailyStoreForFirestore({
+        ...currentDaily,
+        wildcardUsedDate: null,
+        lockedWildcard: null,
+      }),
+    });
+    return { alreadyUnlocked, profile: updated };
+  }
+
+  const uid = getActiveCloudUid()!;
+  const path = `users/${uid}`;
+  const ref = doc(db, "users", uid);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("Student profile not found.");
+      const existing = sanitizeProfileRecord(
+        snap.data() as Record<string, unknown>,
+        uid,
+      );
+      if (existing.settings.unlimitedCustomCrates) {
+        return { alreadyUnlocked: true, profile: existing };
+      }
+      const nextSettings = sanitizeStudioSettings({
+        ...existing.settings,
+        unlimitedCustomCrates: true,
+      });
+      tx.update(ref, {
+        settings: nextSettings,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        alreadyUnlocked: false,
+        profile: { ...existing, settings: nextSettings },
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function purchaseCloudShopItem(
   itemId: ShopItemId,
   nextSettings: StudioSettings,
@@ -1032,7 +1337,12 @@ export async function purchaseCloudShopItem(
     if (profile.coins < item.price) throw new Error("Not enough study coins yet.");
     const nextUnlocked = [...profile.unlockedItems, itemId];
     const cleanSettings = sanitizeSettingsForEntitlements(
-      sanitizeStudioSettings(nextSettings),
+      sanitizeStudioSettings({
+        ...nextSettings,
+        unlimitedCustomCrates: Boolean(
+          profile.settings.unlimitedCustomCrates || nextSettings.unlimitedCustomCrates,
+        ),
+      }),
       nextUnlocked,
     );
     return saveGuestProfile({
@@ -1060,7 +1370,12 @@ export async function purchaseCloudShopItem(
       }
       const nextUnlocked = [...existing.unlockedItems, itemId];
       const cleanSettings = sanitizeSettingsForEntitlements(
-        sanitizeStudioSettings(nextSettings),
+        sanitizeStudioSettings({
+          ...nextSettings,
+          unlimitedCustomCrates: Boolean(
+            existing.settings.unlimitedCustomCrates || nextSettings.unlimitedCustomCrates,
+          ),
+        }),
         nextUnlocked,
       );
       tx.update(ref, {
@@ -1094,7 +1409,12 @@ export async function updateCloudStudentSettings(
   if (shouldUseGuestStorage()) {
     const profile = loadGuestProfile();
     const cleanSettings = sanitizeSettingsForEntitlements(
-      sanitizeStudioSettings(settings),
+      sanitizeStudioSettings({
+        ...settings,
+        unlimitedCustomCrates: Boolean(
+          profile.settings.unlimitedCustomCrates || settings.unlimitedCustomCrates,
+        ),
+      }),
       profile.unlockedItems,
     );
     saveGuestProfile({
@@ -1122,7 +1442,12 @@ export async function updateCloudStudentSettings(
       ? sanitizeProfileRecord(snap.data() as Record<string, unknown>, uid, cleanName)
       : createDefaultStudentProfile(uid, cleanName);
     const cleanSettings = sanitizeSettingsForEntitlements(
-      sanitizeStudioSettings(settings),
+      sanitizeStudioSettings({
+        ...settings,
+        unlimitedCustomCrates: Boolean(
+          existing.settings.unlimitedCustomCrates || settings.unlimitedCustomCrates,
+        ),
+      }),
       existing.unlockedItems,
     );
     await updateDoc(ref, {
@@ -1449,15 +1774,23 @@ export async function purchaseCloudAlbum(
       ? existingPartial.id
       : sanitizeDocId(`album-${safeCid}`, "album");
     const currentDaily = sanitizeDailyStoreState(profile.dailyStoreState, dateKey);
+    const hasUnlimitedCrates = Boolean(profile.settings.unlimitedCustomCrates);
+    const lockWildcard = offer.isWildcardSlot && !hasUnlimitedCrates;
     const nextDailyState = sanitizeDailyStoreForFirestore({
       dateKey,
       purchasedOfferIds: currentDaily.purchasedOfferIds.includes(offer.offerId)
         ? currentDaily.purchasedOfferIds
         : [...currentDaily.purchasedOfferIds, offer.offerId].slice(-12),
-      wildcardUsedDate: offer.isWildcardSlot ? dateKey : currentDaily.wildcardUsedDate,
-      lockedWildcard: offer.isWildcardSlot
-        ? buildLockedWildcardFromOffer(offer)
-        : currentDaily.lockedWildcard ?? null,
+      wildcardUsedDate: hasUnlimitedCrates
+        ? null
+        : lockWildcard
+          ? dateKey
+          : currentDaily.wildcardUsedDate,
+      lockedWildcard: hasUnlimitedCrates
+        ? null
+        : lockWildcard
+          ? buildLockedWildcardFromOffer(offer)
+          : currentDaily.lockedWildcard ?? null,
       manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
     });
     const { profile: nextTaste } = mergeTracksIntoTasteProfile(
@@ -1552,15 +1885,25 @@ export async function purchaseCloudAlbum(
         existingProfile.dailyStoreState,
         dateKey,
       );
+      const hasUnlimitedCrates = Boolean(
+        existingProfile.settings.unlimitedCustomCrates,
+      );
+      const lockWildcard = offer.isWildcardSlot && !hasUnlimitedCrates;
       const nextDailyState = sanitizeDailyStoreForFirestore({
         dateKey,
         purchasedOfferIds: currentDaily.purchasedOfferIds.includes(offer.offerId)
           ? currentDaily.purchasedOfferIds
           : [...currentDaily.purchasedOfferIds, offer.offerId].slice(-12),
-        wildcardUsedDate: offer.isWildcardSlot ? dateKey : currentDaily.wildcardUsedDate,
-        lockedWildcard: offer.isWildcardSlot
-          ? buildLockedWildcardFromOffer(offer)
-          : currentDaily.lockedWildcard ?? null,
+        wildcardUsedDate: hasUnlimitedCrates
+          ? null
+          : lockWildcard
+            ? dateKey
+            : currentDaily.wildcardUsedDate,
+        lockedWildcard: hasUnlimitedCrates
+          ? null
+          : lockWildcard
+            ? buildLockedWildcardFromOffer(offer)
+            : currentDaily.lockedWildcard ?? null,
         manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
       });
 
@@ -1738,22 +2081,31 @@ export async function purchaseCloudSingleTrack(
       albums.length,
     );
     const currentDaily = sanitizeDailyStoreState(profile.dailyStoreState, dateKey);
+    const hasUnlimitedCrates = Boolean(profile.settings.unlimitedCustomCrates);
+    const lockWildcard = albumMeta.isWildcardSlot && !hasUnlimitedCrates;
     const nextDailyState = sanitizeDailyStoreForFirestore({
       dateKey,
       purchasedOfferIds: currentDaily.purchasedOfferIds,
-      wildcardUsedDate: albumMeta.isWildcardSlot ? dateKey : currentDaily.wildcardUsedDate,
-      lockedWildcard: albumMeta.isWildcardSlot
-        ? currentDaily.lockedWildcard ??
-          buildLockedWildcardFromOffer({
-            collectionId: albumMeta.collectionId,
-            title: albumMeta.title,
-            artist: albumMeta.artist,
-            year: albumMeta.year,
-            genre: albumMeta.genre,
-            art: albumMeta.art,
-            tracks: [boughtTrack],
-          })
-        : currentDaily.lockedWildcard ?? null,
+      wildcardUsedDate: hasUnlimitedCrates
+        ? null
+        : lockWildcard
+          ? dateKey
+          : currentDaily.wildcardUsedDate,
+      lockedWildcard: hasUnlimitedCrates
+        ? null
+        : lockWildcard
+          ? currentDaily.lockedWildcard ??
+            buildLockedWildcardFromOffer({
+              collectionId: albumMeta.collectionId,
+              title: albumMeta.title,
+              artist: albumMeta.artist,
+              year: albumMeta.year,
+              genre: albumMeta.genre,
+              art: albumMeta.art,
+              trackCount: albumMeta.totalAlbumTracks,
+              tracks: [boughtTrack],
+            })
+          : currentDaily.lockedWildcard ?? null,
       manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
     });
     const { profile: nextTaste } = mergeTracksIntoTasteProfile(
@@ -1822,22 +2174,33 @@ export async function purchaseCloudSingleTrack(
         existingProfile.dailyStoreState,
         dateKey,
       );
+      const hasUnlimitedCrates = Boolean(
+        existingProfile.settings.unlimitedCustomCrates,
+      );
+      const lockWildcard = albumMeta.isWildcardSlot && !hasUnlimitedCrates;
       const nextDailyState = sanitizeDailyStoreForFirestore({
         dateKey,
         purchasedOfferIds: currentDaily.purchasedOfferIds,
-        wildcardUsedDate: albumMeta.isWildcardSlot ? dateKey : currentDaily.wildcardUsedDate,
-        lockedWildcard: albumMeta.isWildcardSlot
-          ? currentDaily.lockedWildcard ??
-            buildLockedWildcardFromOffer({
-              collectionId: albumMeta.collectionId,
-              title: albumMeta.title,
-              artist: albumMeta.artist,
-              year: albumMeta.year,
-              genre: albumMeta.genre,
-              art: albumMeta.art,
-              tracks: [boughtTrack],
-            })
-          : currentDaily.lockedWildcard ?? null,
+        wildcardUsedDate: hasUnlimitedCrates
+          ? null
+          : lockWildcard
+            ? dateKey
+            : currentDaily.wildcardUsedDate,
+        lockedWildcard: hasUnlimitedCrates
+          ? null
+          : lockWildcard
+            ? currentDaily.lockedWildcard ??
+              buildLockedWildcardFromOffer({
+                collectionId: albumMeta.collectionId,
+                title: albumMeta.title,
+                artist: albumMeta.artist,
+                year: albumMeta.year,
+                genre: albumMeta.genre,
+                art: albumMeta.art,
+                trackCount: albumMeta.totalAlbumTracks,
+                tracks: [boughtTrack],
+              })
+            : currentDaily.lockedWildcard ?? null,
         manualRefreshCount: currentDaily.manualRefreshCount ?? 0,
       });
       const { profile: nextTasteProfile } = mergeTracksIntoTasteProfile(

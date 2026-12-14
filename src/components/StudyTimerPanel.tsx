@@ -1,7 +1,10 @@
 import React, { useState } from "react";
 import {
   CheckCircle2,
+  Coffee,
   Coins,
+  Droplets,
+  Eye,
   Flame,
   Gift,
   Lock,
@@ -12,6 +15,7 @@ import {
   Sparkles,
   Timer,
   Users,
+  Wind,
 } from "lucide-react";
 import {
   MAX_STUDY_MINUTES,
@@ -49,6 +53,12 @@ interface StudyTimerPanelProps {
   coopPeerCount?: number;
   isSyncedToHost?: boolean;
   isSignedIn: boolean;
+  breakRitualEnabled?: boolean;
+  breakRitualPhase?: "idle" | "active" | "done";
+  breakRemainingSec?: number;
+  onStartBreakRitual?: () => void;
+  onStartNextFocus?: () => void;
+  onSkipBreakRitual?: () => void;
   onSelectMinutes: (minutes: number) => void;
   onSelectCourse: (courseId: string | null) => void;
   onAddCourse: (title: string, examDateIso: string | null) => void;
@@ -62,6 +72,29 @@ interface StudyTimerPanelProps {
   onOpenStreaks: () => void;
   onOpenWrapped?: () => void;
 }
+
+const BREAK_RITUAL_DURATION_SEC = 300;
+
+const BREAK_RITUAL_STEPS = [
+  {
+    id: "eyes",
+    shortLabel: "Eyes",
+    title: "20-20-20 Eye Rest",
+    guidance: "Look at something 20 ft away and blink slowly to relax your eyes.",
+  },
+  {
+    id: "stretch",
+    shortLabel: "Stretch",
+    title: "Shoulder & Wrist Reset",
+    guidance: "Drop your shoulders, unclench your jaw, and roll both wrists.",
+  },
+  {
+    id: "hydrate",
+    shortLabel: "Hydrate",
+    title: "Water & Three Breaths",
+    guidance: "Take a sip of water and three steady breaths before your next block.",
+  },
+] as const;
 
 function formatCountdown(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -88,6 +121,12 @@ export default function StudyTimerPanel({
   coopPeerCount = 0,
   isSyncedToHost = false,
   isSignedIn,
+  breakRitualEnabled = false,
+  breakRitualPhase = "idle",
+  breakRemainingSec = BREAK_RITUAL_DURATION_SEC,
+  onStartBreakRitual,
+  onStartNextFocus,
+  onSkipBreakRitual,
   onSelectMinutes,
   onSelectCourse,
   onAddCourse,
@@ -184,6 +223,7 @@ export default function StudyTimerPanel({
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
                 {activeCourse ? activeCourse.title : "Focus Lock · 2c/min"}
+                {breakRitualEnabled ? " · 5m Break" : ""}
               </span>
             </div>
           </div>
@@ -378,7 +418,149 @@ export default function StudyTimerPanel({
         </div>
       )}
 
-      {phase === "completed" && (
+      {phase === "completed" && breakRitualPhase !== "idle" && (
+        (() => {
+          const clampedBreakRemaining = Math.max(
+            0,
+            Math.min(BREAK_RITUAL_DURATION_SEC, breakRemainingSec),
+          );
+          const breakElapsed = BREAK_RITUAL_DURATION_SEC - clampedBreakRemaining;
+          const breakProgressPct = Math.max(
+            0,
+            Math.min(100, (breakElapsed / BREAK_RITUAL_DURATION_SEC) * 100),
+          );
+          const activeStepIdx =
+            breakRitualPhase === "done"
+              ? BREAK_RITUAL_STEPS.length - 1
+              : Math.min(
+                  BREAK_RITUAL_STEPS.length - 1,
+                  Math.floor(breakElapsed / 100),
+                );
+          const currentStep = BREAK_RITUAL_STEPS[activeStepIdx];
+
+          return (
+            <div className="space-y-3">
+              <div className="py-3.5 border-y border-[var(--ps-border)] text-center space-y-2.5">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ps-accent)]">
+                  {breakRitualPhase === "done" ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                      <span className="text-emerald-700 dark:text-emerald-300">
+                        Break Complete · Refreshed
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Coffee className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        5m Break Ritual · Step {activeStepIdx + 1}/
+                        {BREAK_RITUAL_STEPS.length}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="font-display text-4xl sm:text-[42px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
+                  {formatCountdown(
+                    breakRitualPhase === "done" ? 0 : clampedBreakRemaining,
+                  )}
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="w-full h-1.5 rounded-full bg-[var(--ps-border)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--ps-accent)] transition-[width] duration-300"
+                      style={{
+                        width: `${breakRitualPhase === "done" ? 100 : breakProgressPct}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
+                    <span>+{lastEarnedCoins}c earned</span>
+                    <span>
+                      {breakRitualPhase === "done"
+                        ? "Ready for next block"
+                        : `${Math.round(breakProgressPct)}% reset`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bento-lavender border border-[var(--ps-accent)]/25 p-3 text-left space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ps-ink)]">
+                    {activeStepIdx === 0 && (
+                      <Eye className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                    )}
+                    {activeStepIdx === 1 && (
+                      <Wind className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                    )}
+                    {activeStepIdx === 2 && (
+                      <Droplets className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{currentStep.title}</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--ps-muted)]">
+                    {currentStep.guidance}
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                    {BREAK_RITUAL_STEPS.map((step, idx) => {
+                      const isCurrent = idx === activeStepIdx && breakRitualPhase !== "done";
+                      const isDone = idx < activeStepIdx || breakRitualPhase === "done";
+                      return (
+                        <div
+                          key={step.id}
+                          className={`rounded-lg px-2 py-1 text-center text-[10px] font-semibold transition-colors ${
+                            isCurrent
+                              ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                              : isDone
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "bg-[var(--ps-ink)]/[0.06] text-[var(--ps-muted)]"
+                          }`}
+                        >
+                          {idx + 1}. {step.shortLabel}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onStartNextFocus && !isSyncedToHost && (
+                  <button
+                    type="button"
+                    onClick={onStartNextFocus}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Start Next Focus · {selectedMinutes}m</span>
+                  </button>
+                )}
+
+                {breakRitualPhase === "active" && onSkipBreakRitual ? (
+                  <button
+                    type="button"
+                    onClick={onSkipBreakRitual}
+                    className="py-2.5 px-4 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                  >
+                    Skip Break
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onResetCompleted}
+                    className="py-2.5 px-4 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Done</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()
+      )}
+
+      {phase === "completed" && breakRitualPhase === "idle" && (
         <div className="space-y-3">
           <div className="py-3.5 border-y border-[var(--ps-border)] text-center space-y-1">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
@@ -392,6 +574,17 @@ export default function StudyTimerPanel({
               {isSignedIn ? "Synced to account" : "Saved locally"}
             </p>
           </div>
+
+          {breakRitualEnabled && onStartBreakRitual && (
+            <button
+              type="button"
+              onClick={onStartBreakRitual}
+              className="w-full py-2.5 px-4 rounded-full bento-lavender border border-[var(--ps-accent)]/35 hover:border-[var(--ps-accent)] text-[var(--ps-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Coffee className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
+              <span>Start 5m Break Ritual</span>
+            </button>
+          )}
 
           <div className="flex items-center gap-2">
             <button

@@ -13,6 +13,7 @@ import type {
   PlaylistResponse,
   RecordStoreArtistResult,
   RecordStoreOffer,
+  RecordStoreSingleResult,
   ShareSnapshotPayload,
   StudentTasteProfile,
   StudyBreakContext,
@@ -78,7 +79,9 @@ interface ITunesSearchItem {
   trackId?: number;
   trackName?: string;
   artistName?: string;
+  collectionId?: number;
   collectionName?: string;
+  trackCount?: number;
   releaseDate?: string;
   primaryGenreName?: string;
   artworkUrl100?: string;
@@ -1266,12 +1269,12 @@ export async function searchRecordStoreArtistsSmart(
   return Array.isArray(data.artists) ? data.artists : [];
 }
 
-export async function fetchRecordStoreArtistAlbumsSmart(params: {
+export async function fetchRecordStoreArtistCatalogSmart(params: {
   artistId?: string;
   artistName?: string;
   limit?: number;
   signal?: AbortSignal;
-}): Promise<RecordStoreOffer[]> {
+}): Promise<{ albums: RecordStoreOffer[]; singles: RecordStoreOffer[] }> {
   const res = await fetch(apiUrl("/api/record-store/artist-albums"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1282,9 +1285,25 @@ export async function fetchRecordStoreArtistAlbumsSmart(params: {
     }),
     signal: params.signal,
   });
-  if (!res.ok) return [];
-  const data = (await res.json()) as { albums?: RecordStoreOffer[] };
-  return Array.isArray(data.albums) ? data.albums : [];
+  if (!res.ok) return { albums: [], singles: [] };
+  const data = (await res.json()) as {
+    albums?: RecordStoreOffer[];
+    singles?: RecordStoreOffer[];
+  };
+  return {
+    albums: Array.isArray(data.albums) ? data.albums : [],
+    singles: Array.isArray(data.singles) ? data.singles : [],
+  };
+}
+
+export async function fetchRecordStoreArtistAlbumsSmart(params: {
+  artistId?: string;
+  artistName?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<RecordStoreOffer[]> {
+  const { albums } = await fetchRecordStoreArtistCatalogSmart(params);
+  return albums;
 }
 
 export async function searchRecordStoreAlbumsSmart(
@@ -1303,6 +1322,85 @@ export async function searchRecordStoreAlbumsSmart(
   if (!res.ok) return [];
   const data = (await res.json()) as { albums?: RecordStoreOffer[] };
   return Array.isArray(data.albums) ? data.albums : [];
+}
+
+export async function searchRecordStoreSinglesSmart(
+  query: string,
+  limit = 8,
+  signal?: AbortSignal,
+): Promise<RecordStoreSingleResult[]> {
+  const cleaned = query.trim().slice(0, 120);
+  if (!cleaned) return [];
+  if (hasBackendApi()) {
+    try {
+      const res = await fetch(apiUrl("/api/record-store/singles"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: cleaned, limit }),
+        signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { singles?: RecordStoreSingleResult[] };
+        if (Array.isArray(data.singles)) return data.singles;
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") throw err;
+    }
+  }
+
+  const items = await queryItunesDirect(cleaned, Math.min(25, limit * 3), signal);
+  const seen = new Set<string>();
+  const out: RecordStoreSingleResult[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const title = item.trackName?.trim() || "";
+    const artist = item.artistName?.trim() || "";
+    if (!title || !artist) continue;
+    const key = `${normalizeText(artist)}::${normalizeText(title)}`;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const cid = item.collectionId
+      ? String(item.collectionId)
+      : `single-${item.trackId || i}`;
+    const tc =
+      typeof item.trackCount === "number" && item.trackCount >= 1 && item.trackCount <= 50
+        ? item.trackCount
+        : 1;
+    const track = mapItunesToTrack(item, i, `album-${cid}`);
+    out.push({
+      track,
+      offer: {
+        offerId: `wildcard-single-${cid}-${item.trackId || i}`,
+        collectionId: cid,
+        title: (item.collectionName || title).trim().slice(0, 160),
+        artist: artist.slice(0, 160),
+        year: track.year,
+        genre: track.genre || "Music",
+        art: track.art,
+        trackCount: tc,
+        tracks: tc === 1 ? [track] : [],
+        pressing: {
+          pressingType: null,
+          primaryHex: "#16121F",
+          secondaryHex: null,
+          colors: ["#16121F"],
+          patternType: "solid",
+          finish: "opaque",
+          splatterColors: null,
+          splatterStyle: null,
+          isTranslucent: false,
+          editionLabel: "Classic Black 180g",
+        },
+        price: tc === 1 ? 5 : tc === 2 ? 10 : tc === 3 ? 15 : tc <= 8 ? 40 : tc >= 16 ? 50 : 45,
+        rationale:
+          tc <= 3 ? `Single release · ${artist}` : `Single track from "${item.collectionName || title}"`,
+        isWildcardSlot: true,
+      },
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export async function fetchAlbumEditionSmart(params: {

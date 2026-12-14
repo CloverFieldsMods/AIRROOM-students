@@ -4,6 +4,7 @@ import type {
   PressingVariant,
   RecordStoreArtistResult,
   RecordStoreOffer,
+  RecordStoreSingleResult,
   StudentTasteProfile,
   Track,
   VinylPressingType,
@@ -257,7 +258,10 @@ function makeStandardBlackVariant(artUrl: string | null = null): PressingVariant
 
 const dailyOfferCache = new Map<string, { expiresAt: number; offers: RecordStoreOffer[] }>();
 const albumDetailCache = new Map<string, { expiresAt: number; album: RecordStoreOffer }>();
-const artistAlbumsCache = new Map<string, { expiresAt: number; albums: RecordStoreOffer[] }>();
+const artistAlbumsCache = new Map<
+  string,
+  { expiresAt: number; albums: RecordStoreOffer[]; singles: RecordStoreOffer[] }
+>();
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -293,6 +297,9 @@ export function calculateAlbumPrice(
   pressing: AlbumPressingSpec,
   isWildcard = false,
 ): number {
+  if (trackCount <= 1) return 5;
+  if (trackCount === 2) return 10;
+  if (trackCount === 3) return 15;
   if (isWildcard) {
     if (trackCount <= 8) return 40;
     if (trackCount >= 16) return 50;
@@ -595,20 +602,20 @@ function scoreStudioAlbumCandidate(
   return score;
 }
 
-export async function fetchRecordStoreArtistAlbums(params: {
+export async function fetchRecordStoreArtistCatalog(params: {
   artistId?: string;
   artistName?: string;
   limit?: number;
-}): Promise<RecordStoreOffer[]> {
+}): Promise<{ albums: RecordStoreOffer[]; singles: RecordStoreOffer[] }> {
   const cleanId = (params.artistId || "").replace(/[^0-9]/g, "");
   const cleanName = (params.artistName || "").trim().slice(0, 140);
   const clamped = Math.max(1, Math.min(40, Math.floor(params.limit ?? 24)));
-  if (!cleanId && !cleanName) return [];
+  if (!cleanId && !cleanName) return { albums: [], singles: [] };
 
-  const cacheKey = `v2:${cleanId || normalizeKey(cleanName)}::${clamped}`;
+  const cacheKey = `v3:${cleanId || normalizeKey(cleanName)}::${clamped}`;
   const cached = artistAlbumsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.albums;
+    return { albums: cached.albums, singles: cached.singles };
   }
 
   let items: ITunesAlbumItem[] = [];
@@ -660,7 +667,7 @@ export async function fetchRecordStoreArtistAlbums(params: {
   }
 
   const targetArtistNorm = normalizeKey(cleanName);
-  const filtered = items
+  const filteredAlbums = items
     .filter(
       (item) =>
         (item.trackCount ?? 0) >= 4 &&
@@ -677,7 +684,7 @@ export async function fetchRecordStoreArtistAlbums(params: {
 
   const seenTitles = new Set<string>();
   const offers: RecordStoreOffer[] = [];
-  for (const item of filtered) {
+  for (const item of filteredAlbums) {
     if (!item.collectionId || !item.collectionName || !item.artistName) continue;
     const cid = String(item.collectionId);
     const titleNorm = normalizeKey(item.collectionName);
@@ -705,10 +712,64 @@ export async function fetchRecordStoreArtistAlbums(params: {
     if (offers.length >= clamped) break;
   }
 
-  if (offers.length > 0) {
+  const filteredSingles = items
+    .filter((item) => {
+      const tc = item.trackCount ?? 0;
+      return (
+        tc >= 1 &&
+        tc <= 3 &&
+        !NON_OFFICIAL_CLONE_PATTERN.test(item.collectionName || "") &&
+        !NON_OFFICIAL_CLONE_PATTERN.test(item.artistName || "")
+      );
+    })
+    .sort((a, b) => {
+      const scoreSingle = (it: ITunesAlbumItem) => {
+        let s = 0;
+        if (targetArtistNorm && normalizeKey(it.artistName || "") === targetArtistNorm) s += 20;
+        if ((it.trackCount ?? 0) === 1) s += 4;
+        if (/\b(live|remix|instrumental|commentary)\b/i.test(it.collectionName || "")) s -= 10;
+        return s;
+      };
+      const diff = scoreSingle(b) - scoreSingle(a);
+      if (diff !== 0) return diff;
+      return String(b.releaseDate || "").localeCompare(String(a.releaseDate || ""));
+    });
+
+  const seenSingleTitles = new Set<string>();
+  const singles: RecordStoreOffer[] = [];
+  for (const item of filteredSingles) {
+    if (!item.collectionId || !item.collectionName || !item.artistName) continue;
+    const cid = String(item.collectionId);
+    const titleNorm = normalizeKey(item.collectionName);
+    if (!titleNorm || seenTitles.has(titleNorm) || seenSingleTitles.has(titleNorm)) continue;
+    seenSingleTitles.add(titleNorm);
+
+    const pressing = buildStandardBlackPressing();
+    const trackCount = Math.max(1, Math.min(3, Number(item.trackCount ?? 1)));
+    singles.push({
+      offerId: `wildcard-${cid}`,
+      collectionId: cid,
+      title: item.collectionName.trim().slice(0, 160),
+      artist: item.artistName.trim().slice(0, 160),
+      year: item.releaseDate ? String(item.releaseDate).slice(0, 4) : "",
+      genre: (item.primaryGenreName || "Music").trim().slice(0, 64),
+      art: upgradeArtwork(item.artworkUrl100),
+      trackCount,
+      tracks: [],
+      pressing,
+      price: calculateAlbumPrice(trackCount, pressing, true),
+      rationale: `Single release · ${item.artistName.trim()}`,
+      isWildcardSlot: true,
+    });
+
+    if (singles.length >= clamped) break;
+  }
+
+  if (offers.length > 0 || singles.length > 0) {
     artistAlbumsCache.set(cacheKey, {
       expiresAt: Date.now() + 1000 * 60 * 60 * 6,
       albums: offers,
+      singles,
     });
     if (artistAlbumsCache.size > 120) {
       const oldest = artistAlbumsCache.keys().next().value;
@@ -716,7 +777,16 @@ export async function fetchRecordStoreArtistAlbums(params: {
     }
   }
 
-  return offers;
+  return { albums: offers, singles };
+}
+
+export async function fetchRecordStoreArtistAlbums(params: {
+  artistId?: string;
+  artistName?: string;
+  limit?: number;
+}): Promise<RecordStoreOffer[]> {
+  const { albums } = await fetchRecordStoreArtistCatalog(params);
+  return albums;
 }
 
 export async function searchRecordStoreAlbums(
@@ -892,6 +962,155 @@ export async function searchRecordStoreAlbums(
       rationale: "Your own album choice · Wildcard Record Store selection",
       isWildcardSlot: true,
     }));
+  } catch {
+    return [];
+  }
+}
+
+export async function searchRecordStoreSingles(
+  query: string,
+  limit = 8,
+): Promise<RecordStoreSingleResult[]> {
+  const cleaned = query.trim().slice(0, 120);
+  if (!cleaned) return [];
+  const clamped = Math.max(1, Math.min(12, Math.floor(limit)));
+  const allowClones = NON_OFFICIAL_CLONE_PATTERN.test(cleaned);
+
+  try {
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
+      cleaned,
+    )}&entity=song&media=music&limit=${Math.min(40, clamped * 5)}&country=US`;
+
+    const res = await fetch(itunesUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return [];
+
+    type ITunesSongSearchItem = ITunesTrackItem & {
+      trackCount?: number;
+    };
+
+    const json = (await res.json()) as { results?: ITunesSongSearchItem[] };
+    const rawItems = Array.isArray(json.results) ? json.results : [];
+    const queryNorm = normalizeKey(cleaned);
+    const queryTokens = Array.from(new Set(queryNorm.split(" ").filter(Boolean)));
+    const allowLive = /\b(live|unplugged|concert|session)\b/i.test(cleaned);
+    const allowRemix = /\b(remix|acoustic|instrumental|sped up|slowed|demo)\b/i.test(cleaned);
+
+    const scored = rawItems
+      .filter((item) => {
+        if (!item.trackName || !item.artistName) return false;
+        if (
+          !allowClones &&
+          (NON_OFFICIAL_CLONE_PATTERN.test(item.trackName) ||
+            NON_OFFICIAL_CLONE_PATTERN.test(item.artistName) ||
+            NON_OFFICIAL_CLONE_PATTERN.test(item.collectionName || ""))
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((item, idx) => {
+        const titleNorm = normalizeKey(item.trackName || "");
+        const artistNorm = normalizeKey(item.artistName || "");
+        const collectionNorm = normalizeKey(item.collectionName || "");
+        const combined = `${artistNorm} ${titleNorm}`;
+
+        let score = Math.max(0, 18 - idx * 0.6);
+        if (item.previewUrl) score += 6;
+        if (titleNorm === queryNorm) score += 36;
+        else if (queryNorm && titleNorm.includes(queryNorm)) score += 18;
+        if (artistNorm === queryNorm) score += 24;
+        else if (queryNorm && artistNorm.includes(queryNorm)) score += 12;
+
+        if (queryTokens.length > 0) {
+          const matchedTokens = queryTokens.filter((t) => combined.includes(t)).length;
+          score += (matchedTokens / queryTokens.length) * 16;
+        }
+
+        const tc = Number(item.trackCount ?? 0);
+        if ((tc >= 1 && tc <= 3) || /\s+-\s+single\b/i.test(item.collectionName || "")) {
+          score += 5;
+        }
+        if (!allowLive && /\b(live|unplugged|concert|tiny desk)\b/i.test(`${item.trackName} ${item.collectionName || ""}`)) {
+          score -= 18;
+        }
+        if (!allowRemix && /\b(remix|acoustic|instrumental|sped up|slowed|demo|nightcore)\b/i.test(`${item.trackName} ${collectionNorm}`)) {
+          score -= 12;
+        }
+        return { item, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const seen = new Set<string>();
+    const results: RecordStoreSingleResult[] = [];
+    const pressing = buildStandardBlackPressing();
+
+    for (let i = 0; i < scored.length; i++) {
+      const item = scored[i].item;
+      const title = item.trackName?.trim() || "";
+      const artist = item.artistName?.trim() || "";
+      if (!title || !artist) continue;
+
+      const dedupeKey = `${normalizeKey(artist)}::${normalizeKey(title)}`;
+      if (!dedupeKey || seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const cid = item.collectionId
+        ? String(item.collectionId)
+        : `single-${item.trackId || hashString(dedupeKey)}`;
+      const isExplicitSingle = /\s+-\s+single\b/i.test(item.collectionName || "");
+      const rawTrackCount = Number(item.trackCount ?? 0);
+      const collectionTrackCount =
+        rawTrackCount >= 1 && rawTrackCount <= 50
+          ? rawTrackCount
+          : isExplicitSingle || !item.collectionName
+            ? 1
+            : 1;
+      const releaseTitle = (item.collectionName || title).trim().slice(0, 160);
+      const year = item.releaseDate ? String(item.releaseDate).slice(0, 4) : "";
+      const genre = (item.primaryGenreName || "Music").trim().slice(0, 64);
+      const art = upgradeArtwork(item.artworkUrl100);
+
+      const track: Track = {
+        id: item.trackId
+          ? `album-${cid}-${item.trackId}`
+          : `single-${cid}-${i}`,
+        title: title.slice(0, 140),
+        artist: artist.slice(0, 140),
+        album: releaseTitle.slice(0, 140),
+        year,
+        genre: genre.slice(0, 60),
+        art,
+        preview: item.previewUrl || null,
+        matched: Boolean(item.previewUrl || title),
+      };
+
+      const offer: RecordStoreOffer = {
+        offerId: `wildcard-single-${cid}-${item.trackId || i}`,
+        collectionId: cid,
+        title: releaseTitle,
+        artist: artist.slice(0, 160),
+        year,
+        genre,
+        art,
+        trackCount: collectionTrackCount,
+        tracks: collectionTrackCount === 1 ? [track] : [],
+        pressing,
+        price: calculateAlbumPrice(collectionTrackCount, pressing, true),
+        rationale:
+          collectionTrackCount <= 3
+            ? `Single release · ${artist}`
+            : `Single track from "${releaseTitle}"`,
+        isWildcardSlot: true,
+      };
+
+      results.push({ offer, track });
+      if (results.length >= clamped) break;
+    }
+
+    return results;
   } catch {
     return [];
   }

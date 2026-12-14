@@ -39,6 +39,7 @@ import type {
   ShopItemId,
   SleeveMilestoneStamp,
   StudentProfile,
+  StudentSecurityChallenge,
   StudySessionRecord,
   Track,
   VinylPressingTier,
@@ -57,6 +58,37 @@ export interface StudyCompletionMeta {
 }
 
 export const GUEST_UID = "guest";
+
+export const PRESET_SECURITY_QUESTIONS = [
+  "What was the name of your favorite teacher?",
+  "What is the first album or song you fell in love with?",
+  "What city were you born in?",
+  "What was your first pet's name?",
+  "What is your favorite study cafe or library?",
+] as const;
+
+export function sanitizeSecurityChallenge(
+  raw: unknown,
+): StudentSecurityChallenge | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const question =
+    typeof obj.question === "string" ? obj.question.trim().slice(0, 160) : "";
+  const answerSalt =
+    typeof obj.answerSalt === "string" ? obj.answerSalt.trim().slice(0, 64) : "";
+  const answerHash =
+    typeof obj.answerHash === "string"
+      ? obj.answerHash.trim().toLowerCase()
+      : "";
+  if (
+    question.length < 5 ||
+    answerSalt.length < 16 ||
+    !/^[a-f0-9]{64}$/.test(answerHash)
+  ) {
+    return null;
+  }
+  return { question, answerSalt, answerHash };
+}
 
 export function isGuestUid(uid: string | null | undefined): boolean {
   return !uid || uid === GUEST_UID;
@@ -103,6 +135,7 @@ export function sanitizeProfileRecord(
     typeof rec.displayName === "string" && rec.displayName.trim()
       ? rec.displayName.trim().slice(0, 80)
       : (fallbackDisplayName || "Student").trim().slice(0, 80) || "Student";
+  const securityChallenge = sanitizeSecurityChallenge(rec.securityChallenge);
 
   return {
     uid,
@@ -126,6 +159,7 @@ export function sanitizeProfileRecord(
     streakState: sanitizeStreakState(rec.streakState),
     hasPickedStarterPlaylist: Boolean(rec.hasPickedStarterPlaylist),
     courses: sanitizeStudentCourses(rec.courses),
+    ...(securityChallenge ? { securityChallenge } : {}),
   };
 }
 

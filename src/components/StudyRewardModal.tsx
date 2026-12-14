@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
   CheckCircle2,
+  Coffee,
   Coins,
   Flame,
   Gift,
@@ -88,6 +89,7 @@ export interface StudyRewardPopupData {
   durationMinutes: number;
   streakDays: number;
   hasNewMilestone: boolean;
+  breakRitualArmed?: boolean;
   courseTitle?: string | null;
   examDateIso?: string | null;
   stampTargetAlbum?: {
@@ -102,6 +104,7 @@ interface StudyRewardModalProps {
   isSignedIn: boolean;
   prefersReducedMotion: boolean;
   onStampAlbumMilestone?: (reward: StudyRewardPopupData) => Promise<boolean>;
+  onStartBreakRitual?: () => void;
   onOpenShop: () => void;
   onOpenStreaks: () => void;
   onClose: () => void;
@@ -121,6 +124,7 @@ export default function StudyRewardModal({
   isSignedIn,
   prefersReducedMotion,
   onStampAlbumMilestone,
+  onStartBreakRitual,
   onOpenShop,
   onOpenStreaks,
   onClose,
@@ -354,40 +358,64 @@ export default function StudyRewardModal({
             </div>
 
             {/* Actions */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              {reward.hasNewMilestone ? (
+            <div className="space-y-2.5">
+              {reward.breakRitualArmed && onStartBreakRitual && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
-                    onOpenStreaks();
+                    onStartBreakRitual();
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
                 >
-                  <Gift className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Claim Milestone</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenShop();
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Store</span>
+                  <Coffee className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Start 5m Break Ritual</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
-              >
-                <span>Done</span>
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                {reward.hasNewMilestone ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStreaks();
+                    }}
+                    className={
+                      reward.breakRitualArmed && onStartBreakRitual
+                        ? "flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                        : "flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                    }
+                  >
+                    <Gift className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Claim Milestone</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenShop();
+                    }}
+                    className={
+                      reward.breakRitualArmed && onStartBreakRitual
+                        ? "flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                        : "flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                    }
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Store</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                >
+                  <span>Done</span>
+                </button>
+              </div>
             </div>
           </motion.div>
         </motion.div>

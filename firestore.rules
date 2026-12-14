@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null;
     }
 
     function isOwner(userId) {
@@ -131,6 +131,21 @@ service cloud.firestore {
             && store.manualRefreshCount <= 2));
     }
 
+    function isValidSecurityChallenge(sc) {
+      return sc is map
+        && sc.keys().hasAll(['question', 'answerSalt', 'answerHash'])
+        && sc.keys().hasOnly(['question', 'answerSalt', 'answerHash'])
+        && sc.question is string
+        && sc.question.size() >= 5
+        && sc.question.size() <= 160
+        && sc.answerSalt is string
+        && sc.answerSalt.size() >= 16
+        && sc.answerSalt.size() <= 64
+        && sc.answerHash is string
+        && sc.answerHash.size() == 64
+        && sc.answerHash.matches('^[a-f0-9]{64}$');
+    }
+
     // Validation Blueprint: StudentProfile
     function isValidStudentProfile(data) {
       return data.keys().hasAll([
@@ -157,6 +172,7 @@ service cloud.firestore {
           'streakState',
           'courses',
           'hasPickedStarterPlaylist',
+          'securityChallenge',
           'createdAt',
           'updatedAt'
         ])
@@ -189,6 +205,7 @@ service cloud.firestore {
           && (data.courses.size() == 0 || data.courses[0] is map)
         ))
         && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
+        && (!('securityChallenge' in data) || isValidSecurityChallenge(data.securityChallenge))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -520,6 +537,11 @@ service cloud.firestore {
           // Action 10: Persist daily Record Store manual refresh counter (0..2 per day)
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['dailyStoreState', 'updatedAt'])
+          )
+          // Action 11: Set or update account security question challenge
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['securityChallenge', 'updatedAt'])
+            && 'securityChallenge' in incoming()
           )
         );
 

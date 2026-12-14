@@ -219,6 +219,7 @@ export interface StudioSettings {
   localWeatherInBreaks: boolean;
   headphoneSafetyEnabled: boolean;
   studyCheckInsInBreaks?: boolean;
+  unlimitedCustomCrates?: boolean;
 }
 
 export interface StudyBreakContext {
@@ -586,6 +587,11 @@ export interface RecordStoreOffer {
   isWildcardSlot?: boolean;
 }
 
+export interface RecordStoreSingleResult {
+  offer: RecordStoreOffer;
+  track: Track;
+}
+
 export type CollectedAlbumSource =
   | "daily-pick"
   | "wildcard"
@@ -649,6 +655,12 @@ export interface StreakMilestoneDefinition {
   albumFallbackCoins?: number;
 }
 
+export interface StudentSecurityChallenge {
+  question: string;
+  answerSalt: string;
+  answerHash: string;
+}
+
 export interface StudentAccountUser {
   uid: string;
   email: string;
@@ -668,6 +680,7 @@ export interface StudentProfile {
   streakState: StudyStreakState;
   hasPickedStarterPlaylist: boolean;
   courses: StudentCourse[];
+  securityChallenge?: StudentSecurityChallenge | null;
 }
 
 export type AmbientChannelId =

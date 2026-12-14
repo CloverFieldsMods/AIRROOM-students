@@ -1,7 +1,7 @@
 # Security Specification — AIRROOM for Students
 
 ## 1. Data Invariants
-1. **Owner-Only Profile & Subcollections**: `/users/{userId}` and its subcollections (`studySessions`, `savedStations`, `collectedAlbums`) are strictly readable and writable only by `request.auth.uid == userId` with `request.auth.token.email_verified == true`.
+1. **Owner-Only Profile & Subcollections**: `/users/{userId}` and its subcollections (`studySessions`, `savedStations`, `collectedAlbums`) are strictly readable and writable only by the authenticated owner `request.auth.uid == userId`, with optional salted SHA-256 `securityChallenge` verification stored on the profile.
 2. **Server-Time Integrity**: `createdAt`, `updatedAt`, `completedAt`, and `purchasedAt` must equal `request.time`.
 3. **Bounded Session Coin & Co-Op Bonus Credit**: Completed study sessions award `durationMinutes * 2` base coins (for `5..180` min) plus an optional `coopBonusCoins` (`0..45`) only when `coopPeerCount >= 1`, capping session credit at `405` coins.
 4. **Course & Sleeve Stamp Bounds**: `StudentProfile.courses` is bounded to `<= 24` map entries; `CollectedAlbum.milestoneStamps` is bounded to `<= 30` map entries and may only be added via authenticated owner updates alongside `isValidCollectedAlbum`.
@@ -11,7 +11,7 @@
 ## 2. The "Dirty Dozen" Payloads (Expected `PERMISSION_DENIED`)
 1. Unauthenticated read or write to `/users/{uid}`.
 2. User A attempting `get`, `create`, or `update` on `/users/{userB}`.
-3. User with `email_verified == false` attempting to create or update a profile or session.
+3. Writing a malformed `securityChallenge` (non-hex `answerHash`, short salt, or extra fields).
 4. Profile update injecting an undeclared ghost field (`isAdmin: true`) via Shadow Update.
 5. Study session claiming `coopBonusCoins: 45` with `coopPeerCount: 0` or missing.
 6. Study session claiming `coinsEarned: 999` exceeding `durationMinutes * 2 + 45`.
