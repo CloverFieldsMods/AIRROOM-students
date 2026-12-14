@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CassetteTape,
+  CheckCircle2,
   Disc,
   Disc3,
   Maximize2,
   Pause,
   Play,
   Radio,
+  RotateCcw,
+  Timer,
   X,
 } from "lucide-react";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
@@ -28,6 +31,17 @@ function formatSec(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function formatCountdown(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 function getDeckBadge(mode: PlayerDeckMode): {
@@ -88,6 +102,9 @@ export default function MiniBroadcastPlayer({
     if (!state) return undefined;
     return {
       "--ps-canvas": state.palette.canvas,
+      "--ps-cloud-1": state.palette.cloud1 || state.palette.glow,
+      "--ps-cloud-2": state.palette.cloud2 || state.palette.progressTo,
+      "--ps-cloud-3": state.palette.cloud3 || state.palette.progressFrom,
       "--ps-ink": state.palette.ink,
       "--ps-muted": state.palette.muted,
       "--ps-accent": state.palette.accent,
@@ -146,10 +163,20 @@ export default function MiniBroadcastPlayer({
       : 0;
   const { label: deckLabel, Icon: DeckIcon } = getDeckBadge(state.deckMode);
   const isHostTalking = state.phase === "playing-break" && Boolean(state.activeHostName);
+  const timer = state.studyTimer;
+  const timerTotalSec = timer ? Math.max(60, timer.selectedMinutes * 60) : 0;
+  const timerElapsedPct =
+    timer && timerTotalSec > 0
+      ? Math.max(
+          0,
+          Math.min(100, ((timerTotalSec - timer.remainingSeconds) / timerTotalSec) * 100),
+        )
+      : 0;
+  const isAutoAlbumMatch = Boolean(state.trackArt) && (state.themePreset ?? "auto") === "auto";
   const containerClasses =
     variant === "window"
-      ? "w-full h-screen min-h-[156px] overflow-hidden flex flex-col justify-between p-3 select-none relative"
-      : "fixed bottom-4 right-4 z-50 w-[372px] max-w-[calc(100vw-1.5rem)] rounded-2xl overflow-hidden flex flex-col justify-between p-3 select-none shadow-[0_24px_54px_-14px_rgba(12,10,24,0.48)] border border-[var(--ps-border)]";
+      ? "w-full h-screen min-h-[214px] overflow-hidden flex flex-col justify-between p-3 select-none relative theme-transition"
+      : "fixed bottom-4 right-4 z-50 w-[392px] max-w-[calc(100vw-1.5rem)] rounded-2xl overflow-hidden flex flex-col justify-between p-3 select-none theme-transition shadow-[0_24px_54px_-14px_rgba(12,10,24,0.48)] border border-[var(--ps-border)]";
 
   return (
     <div
@@ -166,31 +193,29 @@ export default function MiniBroadcastPlayer({
       }}
       className={containerClasses}
     >
-      {/* Subtle Ambient Album Wash */}
+      {/* Studio-Booth-Matched Adaptive Album Cover Color Wash */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
-        {state.trackArt && (
-          <img
-            src={state.trackArt}
-            alt=""
-            referrerPolicy="no-referrer"
-            className={
-              state.palette.isDarkAmbient
-                ? "w-full h-full object-cover scale-125 blur-3xl opacity-30"
-                : "w-full h-full object-cover scale-125 blur-3xl opacity-18"
-            }
+        {isAutoAlbumMatch ? (
+          <div
+            className="absolute inset-0 transition-opacity duration-700"
+            style={{
+              background: state.palette.isDarkAmbient
+                ? `radial-gradient(ellipse 78% 64% at 44% 18%, ${state.palette.glow} 0%, ${state.palette.progressFrom} 32%, rgba(12, 12, 18, 0.94) 76%), radial-gradient(circle at 84% 88%, ${state.palette.cloud2 || state.palette.progressTo} 0%, transparent 58%)`
+                : `radial-gradient(ellipse 78% 62% at 44% 14%, ${state.palette.glow} 0%, transparent 66%), radial-gradient(circle at 84% 88%, ${state.palette.progressTo} 0%, transparent 54%)`,
+              opacity: state.palette.isDarkAmbient ? 0.65 : 0.28,
+            }}
+          />
+        ) : (
+          <div
+            className="absolute inset-0 theme-transition"
+            style={{
+              background: `radial-gradient(ellipse 76% 52% at 50% -6%, ${state.palette.cloud1 || state.palette.glow} 0%, transparent 68%), radial-gradient(circle at 88% 92%, ${state.palette.cloud2 || state.palette.progressTo} 0%, transparent 56%)`,
+            }}
           />
         )}
-        <div
-          className="absolute inset-0"
-          style={{
-            background: state.palette.isDarkAmbient
-              ? "linear-gradient(135deg, rgba(16,17,24,0.84), rgba(16,17,24,0.92))"
-              : "linear-gradient(135deg, rgba(255,255,255,0.78), rgba(246,245,251,0.88))",
-          }}
-        />
       </div>
 
       {/* Top Drag Strip & Window Controls */}
@@ -542,6 +567,137 @@ export default function MiniBroadcastPlayer({
           </div>
         </div>
       </div>
+
+      {/* Integrated Focus Timer Bar */}
+      {timer && (
+        <div className="relative z-10 mt-2 pt-2 border-t border-[var(--ps-border)] electron-no-drag space-y-1.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              {timer.phase === "completed" ? (
+                <CheckCircle2
+                  className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Timer
+                  className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-mono tabular-nums text-sm font-bold text-[var(--ps-ink)] leading-none shrink-0">
+                {timer.phase === "idle"
+                  ? formatCountdown(timer.selectedMinutes * 60)
+                  : formatCountdown(timer.remainingSeconds)}
+              </span>
+              <span className="text-[11px] font-medium text-[var(--ps-muted)] truncate">
+                {timer.phase === "completed"
+                  ? `Session done · +${timer.lastEarnedCoins}c`
+                  : timer.isSyncedToHost
+                    ? `Co-Op · +${timer.rewardPreview}c`
+                    : timer.courseTitle
+                      ? `${timer.courseTitle} · +${timer.rewardPreview}c`
+                      : timer.phase === "paused"
+                        ? `Paused · +${timer.rewardPreview}c`
+                        : `Focus · +${timer.rewardPreview}c`}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {timer.isSyncedToHost ? (
+                <span className="text-[10px] font-medium text-[var(--ps-muted)] whitespace-nowrap">
+                  Host timer
+                </span>
+              ) : timer.phase === "idle" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onAction("timer-cycle-preset")}
+                    title="Cycle focus duration (15m / 25m / 45m / 60m)"
+                    aria-label={`Focus duration ${timer.selectedMinutes} minutes. Click to cycle preset`}
+                    className="h-7 px-2.5 rounded-full liquid-glass-control text-[11px] font-mono tabular-nums font-semibold text-[var(--ps-ink)] whitespace-nowrap"
+                  >
+                    {timer.selectedMinutes}m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAction("timer-start")}
+                    aria-label={`Start ${timer.selectedMinutes} minute focus timer`}
+                    style={{
+                      backgroundColor: "var(--ps-accent)",
+                      color: "var(--ps-accent-ink)",
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs transition-transform active:scale-95 whitespace-nowrap"
+                  >
+                    <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                    <span>Focus</span>
+                  </button>
+                </>
+              ) : timer.phase === "running" ? (
+                <button
+                  type="button"
+                  onClick={() => onAction("timer-pause")}
+                  aria-label="Pause focus timer"
+                  className="h-7 px-2.5 rounded-full liquid-glass-control text-[11px] font-semibold text-[var(--ps-ink)] inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Pause className="w-3 h-3 fill-current" aria-hidden="true" />
+                  <span>Pause</span>
+                </button>
+              ) : timer.phase === "paused" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onAction("timer-resume")}
+                    aria-label="Resume focus timer"
+                    style={{
+                      backgroundColor: "var(--ps-accent)",
+                      color: "var(--ps-accent-ink)",
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs whitespace-nowrap"
+                  >
+                    <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                    <span>Resume</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAction("timer-abandon")}
+                    title="End focus session early"
+                    aria-label="End focus session early"
+                    className="w-7 h-7 rounded-full liquid-glass-control text-[var(--ps-muted)] hover:text-red-500 inline-flex items-center justify-center"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onAction("timer-reset")}
+                  aria-label="Reset focus timer"
+                  style={{
+                    backgroundColor: "var(--ps-accent)",
+                    color: "var(--ps-accent-ink)",
+                  }}
+                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  <span>New</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {(timer.phase === "running" || timer.phase === "paused") && (
+            <div className="w-full h-1 rounded-full bg-[var(--ps-border)] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-[width] duration-300"
+                style={{
+                  width: `${timerElapsedPct}%`,
+                  backgroundColor: "var(--ps-accent)",
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

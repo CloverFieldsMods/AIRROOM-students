@@ -10,7 +10,6 @@ import {
   Flame,
   Library,
   Lock,
-  LogIn,
   Play,
   RefreshCw,
   RotateCw,
@@ -69,7 +68,6 @@ interface RecordStoreViewProps {
   isLoadingDaily: boolean;
   dailyError: string | null;
   collectedAlbums: CollectedAlbum[];
-  isSignedIn: boolean;
   isFocusLocked: boolean;
   isPurchasingAlbumId: string | null;
   isPurchasingTrackId: string | null;
@@ -91,7 +89,6 @@ interface RecordStoreViewProps {
   onClaimMilestone: (milestoneId: string) => Promise<boolean>;
   onOpenShelf: () => void;
   onOpenBooth: () => void;
-  onSignIn: () => void;
   onRedeemPromoCode?: (
     code: string,
   ) => Promise<{ ok: boolean; coinsAdded?: number; message: string }>;
@@ -105,7 +102,6 @@ export default function RecordStoreView({
   isLoadingDaily,
   dailyError,
   collectedAlbums,
-  isSignedIn,
   isFocusLocked,
   isPurchasingAlbumId,
   isPurchasingTrackId,
@@ -122,7 +118,6 @@ export default function RecordStoreView({
   onClaimMilestone,
   onOpenShelf,
   onOpenBooth,
-  onSignIn,
   onRedeemPromoCode,
   onPreviewSampleWrapped,
 }: RecordStoreViewProps) {
@@ -656,21 +651,6 @@ export default function RecordStoreView({
       </div>
 
       {/* Notices */}
-      {!isSignedIn && (
-        <div className="rounded-2xl liquid-glass-surface p-3.5 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs font-medium text-[var(--ps-ink)]">
-            Guest Mode · Sign in to sync
-          </p>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-          >
-            <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sign In</span>
-          </button>
-        </div>
-      )}
 
       {isFocusLocked && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">

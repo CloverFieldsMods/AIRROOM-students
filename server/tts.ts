@@ -4,13 +4,14 @@ import { EdgeTTS } from "node-edge-tts";
 import {
   buildHostVoiceStyle,
   getVoiceOption,
+  humanizeSpokenCueText,
   sanitizeHostDuo,
   type GeminiPrebuiltVoice,
 } from "../src/lib/hosts.ts";
 import type { BanterTurn, HostDuo, HostPersona } from "../src/types.ts";
 
-const GEMINI_TTS_TIMEOUT_MS = 18_000;
-const EDGE_TTS_TIMEOUT_MS = 15_000;
+const GEMINI_TTS_TIMEOUT_MS = 13_500;
+const EDGE_TTS_TIMEOUT_MS = 10_000;
 const EDGE_TTS_IDLE_CLOSE_MS = 120_000;
 const EDGE_TTS_MIN_GAP_MS = 35;
 const EDGE_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3";
@@ -107,35 +108,65 @@ function escapeXml(unsafe: string): string {
   });
 }
 
-function stripExpressiveSpeechMarkup(text: string): string {
-  return text
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/^\s*<(?:breath|sigh)>\s*/gi, "")
-    .replace(/<(?:laugh|chuckle)>/gi, "Haha, ")
-    .replace(/<gasp>/gi, "Whoa, ")
-    .replace(/<(?:breath|sigh)>/gi, ", ")
-    .replace(/\|(yeah|mhm|oh|uh-huh|right)\|/gi, (_m, tok: string) => {
-      const lower = tok.toLowerCase();
-      if (lower === "mhm") return "Mm-hmm, ";
-      return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}, `;
-    })
-    .replace(/\|([a-zA-Z-]{1,14})\|/g, "$1")
-    .replace(/<[^>]+>/g, "")
-    .replace(/\*+/g, "")
-    .replace(/\s*—\s*/g, ", ")
-    .replace(/\s+/g, " ")
-    .replace(/\s+([,.;!?])/g, "$1")
-    .trim();
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripLeadingSpeakerPrefix(
+  raw: string,
+  hostNames: string[] = [],
+): string {
+  let current = raw.trim();
+  const candidates = Array.from(
+    new Set(
+      hostNames
+        .flatMap((name) => {
+          const trimmed = name.trim();
+          if (!trimmed) return [];
+          const firstWord = trimmed.split(/\s+/)[0] ?? "";
+          return firstWord.length >= 2 && firstWord.toLowerCase() !== trimmed.toLowerCase()
+            ? [trimmed, firstWord]
+            : [trimmed];
+        })
+        .concat(["Host A", "Host B", "Host", "Speaker 1", "Speaker 2", "Speaker A", "Speaker B", "DJ"]),
+    ),
+  )
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  if (candidates.length === 0) return current;
+
+  const namesAlt = candidates.map(escapeRegexLiteral).join("|");
+  const prefixRegex = new RegExp(
+    `^(?:\\*{1,2}|["'\\[]\\s*)?(?:DJ\\s+)?(?:${namesAlt})(?:\\s*\\])?\\*{0,2}\\s*(?::|(?:\\s*[—–-]\\s+))\\s*["']?`,
+    "i",
+  );
+
+  for (let pass = 0; pass < 3; pass++) {
+    const next = current.replace(prefixRegex, "").trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function stripExpressiveSpeechMarkup(
+  text: string,
+  hostNames: string[] = [],
+): string {
+  return humanizeSpokenCueText(text, hostNames);
 }
 
 /**
  * Prepares a clean line for Gemini TTS: preserves supported vocal cues
  * (<laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh|) while scrubbing unsupported
- * markup, smart-quotes, or awkward dash punctuation.
+ * markup, smart-quotes, leaked speaker prefixes, or awkward dash punctuation.
  */
-function prepareGeminiSpeechText(text: string, allowExpressiveCues: boolean): string {
+function prepareGeminiSpeechText(
+  text: string,
+  allowExpressiveCues: boolean,
+  hostNames: string[] = [],
+): string {
   let cleaned = text
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
@@ -156,14 +187,49 @@ function prepareGeminiSpeechText(text: string, allowExpressiveCues: boolean): st
           ? `|${lower}|`
           : tok.trim();
       });
+
+    const leadingCueMatch = cleaned.match(
+      /^((?:<(?:laugh|gasp|breath)>|\|(?:yeah|mhm|oh)\|)\s*)+(.*)$/i,
+    );
+    if (leadingCueMatch && leadingCueMatch[2]) {
+      const prefixEndIdx = cleaned.length - leadingCueMatch[2].length;
+      const cuePrefix = cleaned.slice(0, prefixEndIdx).trim();
+      const restStripped = stripLeadingSpeakerPrefix(leadingCueMatch[2], hostNames);
+      cleaned = `${cuePrefix} ${restStripped}`.trim();
+    } else {
+      cleaned = stripLeadingSpeakerPrefix(cleaned, hostNames);
+    }
   } else {
-    cleaned = stripExpressiveSpeechMarkup(cleaned);
+    cleaned = stripExpressiveSpeechMarkup(cleaned, hostNames);
   }
 
   return cleaned
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;!?])/g, "$1")
     .trim();
+}
+
+function buildSafeGeminiSpeakerTags(
+  hostA: HostPersona,
+  hostB: HostPersona,
+): [string, string] {
+  const extractToken = (raw: string, fallback: string): string => {
+    const words = raw
+      .replace(/[^A-Za-z\s]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !/^(dj|mc|host|dr|prof)$/i.test(w));
+    const picked = words[0] ?? fallback;
+    const capped = picked.slice(0, 16);
+    return capped.charAt(0).toUpperCase() + capped.slice(1).toLowerCase();
+  };
+
+  const tagA = extractToken(hostA.name, "Alex");
+  let tagB = extractToken(hostB.name, "Sam");
+  if (tagB.toLowerCase() === tagA.toLowerCase()) {
+    tagB = tagA.toLowerCase() === "sam" ? "Jordan" : "Sam";
+  }
+  return [tagA, tagB];
 }
 
 function pickDistinctGeminiVoices(
@@ -229,8 +295,9 @@ async function synthesizeWithGeminiTts(
     return null;
   }
 
+  const hostNames = [hostA.name, hostB.name];
   const validTurns = turns.filter((turn) => {
-    const clean = stripExpressiveSpeechMarkup(turn.speechText || turn.text);
+    const clean = stripExpressiveSpeechMarkup(turn.speechText || turn.text, hostNames);
     return Boolean(clean && /[a-zA-Z0-9]/.test(clean));
   });
   if (validTurns.length === 0) return null;
@@ -250,19 +317,20 @@ async function synthesizeWithGeminiTts(
   try {
     if (isMultiSpeaker) {
       const [voiceA, voiceB] = pickDistinctGeminiVoices(hostA, hostB);
+      const [speakerTagA, speakerTagB] = buildSafeGeminiSpeakerTags(hostA, hostB);
       const styleA = buildHostVoiceStyle(hostA);
       const styleB = buildHostVoiceStyle(hostB);
 
       const parts = validTurns.map((turn) => {
         const persona = resolveTurnPersona(turn, hostA, hostB);
         const isB = persona.name.toLowerCase() === hostB.name.toLowerCase();
-        const speakerName = isB ? hostB.name : hostA.name;
+        const speakerTag = isB ? speakerTagB : speakerTagA;
         const rawLine = turn.speechText || turn.text;
-        const spokenLine = prepareGeminiSpeechText(rawLine, true);
+        const spokenLine = prepareGeminiSpeechText(rawLine, true, hostNames);
         return {
-          text: `${speakerName}: ${spokenLine}`,
+          text: `${speakerTag}: ${spokenLine}`,
           speechMetadata: {
-            speaker: speakerName,
+            speaker: speakerTag,
             style: isB ? styleB : styleA,
           },
         };
@@ -278,13 +346,13 @@ async function synthesizeWithGeminiTts(
               multiSpeakerVoiceConfig: {
                 speakerVoiceConfigs: [
                   {
-                    speaker: hostA.name,
+                    speaker: speakerTagA,
                     voiceConfig: {
                       prebuiltVoiceConfig: { voiceName: voiceA },
                     },
                   },
                   {
-                    speaker: hostB.name,
+                    speaker: speakerTagB,
                     voiceConfig: {
                       prebuiltVoiceConfig: { voiceName: voiceB },
                     },
@@ -312,7 +380,7 @@ async function synthesizeWithGeminiTts(
     const allowCues = model === "gemini-3.8-flash-tts";
     const mergedText = validTurns
       .map((turn) =>
-        prepareGeminiSpeechText(turn.speechText || turn.text, allowCues),
+        prepareGeminiSpeechText(turn.speechText || turn.text, allowCues, hostNames),
       )
       .filter(Boolean)
       .join(" ");
@@ -371,29 +439,31 @@ function buildVoiceInnerSsml(
   basePitch: number,
   pitchOffsetHz: number,
   rateDeltaPct = 0,
+  hostNames: string[] = [],
 ): string {
-  const cleanLine = stripExpressiveSpeechMarkup(rawText);
+  const cleanLine = stripExpressiveSpeechMarkup(rawText, hostNames);
   return `<prosody rate="${formatEdgeRate(baseSpeed, rateDeltaPct)}" pitch="${formatEdgePitch(basePitch, pitchOffsetHz)}" volume="default">${escapeXml(cleanLine)}</prosody>`;
 }
 
-/**
- * Generates valid silent MPEG-2 Layer III 24kHz 96kbps mono frames (288 bytes = 24ms/frame).
- * Used only in Edge TTS backup fallback between turns.
- */
-function makeSilentMp3Gap24k96kMono(frameCount = 4): Buffer {
-  const frameSize = 288;
-  const gap = Buffer.alloc(frameSize * frameCount, 0);
-  for (let i = 0; i < frameCount; i++) {
-    const offset = i * frameSize;
-    gap[offset] = 0xff;
-    gap[offset + 1] = 0xf3;
-    gap[offset + 2] = 0xa4;
-    gap[offset + 3] = 0xc4;
+function stripMp3Id3Header(buf: Buffer): Buffer {
+  if (
+    buf.length >= 10 &&
+    buf[0] === 0x49 &&
+    buf[1] === 0x44 &&
+    buf[2] === 0x33
+  ) {
+    const tagSize =
+      ((buf[6] & 0x7f) << 21) |
+      ((buf[7] & 0x7f) << 14) |
+      ((buf[8] & 0x7f) << 7) |
+      (buf[9] & 0x7f);
+    const totalSkip = 10 + tagSize;
+    if (totalSkip > 0 && totalSkip < buf.length - 64) {
+      return buf.subarray(totalSkip);
+    }
   }
-  return gap;
+  return buf;
 }
-
-const TURN_BREATH_GAP_MP3 = makeSilentMp3Gap24k96kMono(4);
 
 type EdgeSocket = Awaited<ReturnType<EdgeTTS["_connectWebSocket"]>>;
 
@@ -483,7 +553,7 @@ async function getOrCreateEdgeSocket(): Promise<EdgeSocket> {
       await new Promise((r) => setTimeout(r, Math.min(waitForCooldown, 4000)));
     }
 
-    const backoffs = [1500, 3200, 5200];
+    const backoffs = [900, 1800];
     let lastErr: unknown = null;
 
     for (let attempt = 0; attempt <= backoffs.length; attempt++) {
@@ -634,7 +704,10 @@ interface EdgeTurnSpec {
   rateOffsetPct?: number;
 }
 
-async function runEdgeTtsTurns(items: EdgeTurnSpec[]): Promise<Buffer> {
+async function runEdgeTtsTurns(
+  items: EdgeTurnSpec[],
+  hostNames: string[],
+): Promise<Buffer> {
   return enqueueEdgeTts(async () => {
     const mp3Parts: Buffer[] = [];
 
@@ -649,7 +722,7 @@ async function runEdgeTtsTurns(items: EdgeTurnSpec[]): Promise<Buffer> {
 
       outer: for (const candidate of item.candidates) {
         for (const textVariant of textVariants) {
-          const cleanLine = stripExpressiveSpeechMarkup(textVariant);
+          const cleanLine = stripExpressiveSpeechMarkup(textVariant, hostNames);
           if (!cleanLine || !/[a-zA-Z0-9]/.test(cleanLine)) {
             continue;
           }
@@ -660,6 +733,7 @@ async function runEdgeTtsTurns(items: EdgeTurnSpec[]): Promise<Buffer> {
             item.pitch,
             item.pitchOffsetHz,
             item.rateOffsetPct ?? 0,
+            hostNames,
           );
           const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${candidate.lang}"><voice name="${candidate.voice}">${inner}</voice></speak>`;
 
@@ -683,10 +757,9 @@ async function runEdgeTtsTurns(items: EdgeTurnSpec[]): Promise<Buffer> {
         throw lastTurnErr ?? new Error("Neural voice synthesis failed for turn.");
       }
 
-      if (i > 0) {
-        mp3Parts.push(TURN_BREATH_GAP_MP3);
-      }
-      mp3Parts.push(turnBuf);
+      // Concatenate clean MPEG streams directly (encoder silence padding + client crossfaded compaction
+      // avoids zeroed-frame pops and creates tight natural conversational handoffs).
+      mp3Parts.push(stripMp3Id3Header(turnBuf));
     }
 
     return Buffer.concat(mp3Parts);
@@ -719,17 +792,18 @@ async function synthesizeWithEdgeNeuralTts(
     ...optB.neuralVoices.filter((c) => c.voice !== primaryB.voice),
   ];
 
+  // Keep pitch natural (0Hz DSP shift) whenever two distinct neural voices are available
+  // so voices keep their pure, warm un-resampled timbre.
   const sameVoiceFallback = !singleSpeaker && primaryA.voice === primaryB.voice;
   const speedA = hostA.speed ?? 1.0;
   const pitchA = hostA.pitch ?? 1.0;
-  const offsetA = singleSpeaker ? 0 : sameVoiceFallback ? -6 : -2;
-  const rateOffsetA = singleSpeaker ? 0 : -1;
+  const offsetA = sameVoiceFallback ? -3 : 0;
 
   const speedB = hostB.speed ?? 1.0;
   const pitchB = hostB.pitch ?? 1.0;
-  const offsetB = singleSpeaker ? 0 : sameVoiceFallback ? 6 : 2;
-  const rateOffsetB = singleSpeaker ? 0 : 2;
+  const offsetB = sameVoiceFallback ? 3 : 0;
 
+  const hostNames = [hostA.name, hostB.name];
   const items: EdgeTurnSpec[] = [];
   for (const turn of turns) {
     const isB =
@@ -739,25 +813,30 @@ async function synthesizeWithEdgeNeuralTts(
           turn.host.trim().toLowerCase() === hostB.name.toLowerCase()));
     const spokenRaw = (turn.speechText || turn.text).trim();
     const plainRaw = turn.text.trim();
-    const chosenRaw = /[a-zA-Z0-9]/.test(stripExpressiveSpeechMarkup(spokenRaw))
-      ? spokenRaw
-      : plainRaw;
-    if (!chosenRaw || !/[a-zA-Z0-9]/.test(stripExpressiveSpeechMarkup(chosenRaw))) {
+    const chosenClean = stripExpressiveSpeechMarkup(spokenRaw, hostNames);
+    const chosenRaw = /[a-zA-Z0-9]/.test(chosenClean) ? spokenRaw : plainRaw;
+    const finalClean = stripExpressiveSpeechMarkup(chosenRaw, hostNames);
+    if (!chosenRaw || !/[a-zA-Z0-9]/.test(finalClean)) {
       continue;
     }
+
+    const wordCount = finalClean.split(/\s+/).filter(Boolean).length;
+    // Conversational rate contour: snappy on quick reactions, unhurried & warm on longer thoughts
+    const naturalRateOffset =
+      wordCount <= 11 ? 0 : wordCount <= 24 ? -2 : -3;
 
     items.push({
       rawText: chosenRaw,
       ...(plainRaw &&
       plainRaw !== chosenRaw &&
-      /[a-zA-Z0-9]/.test(stripExpressiveSpeechMarkup(plainRaw))
+      /[a-zA-Z0-9]/.test(stripExpressiveSpeechMarkup(plainRaw, hostNames))
         ? { fallbackText: plainRaw }
         : {}),
       candidates: isB ? candidatesB : candidatesA,
       speed: isB ? speedB : speedA,
       pitch: isB ? pitchB : pitchA,
       pitchOffsetHz: isB ? offsetB : offsetA,
-      rateOffsetPct: isB ? rateOffsetB : rateOffsetA,
+      rateOffsetPct: naturalRateOffset,
     });
   }
 
@@ -765,7 +844,7 @@ async function synthesizeWithEdgeNeuralTts(
     throw new Error("Empty speech break.");
   }
 
-  const combined = await runEdgeTtsTurns(items);
+  const combined = await runEdgeTtsTurns(items, hostNames);
   return combined.toString("base64");
 }
 
@@ -774,26 +853,59 @@ function splitSpeechChunks(text: string, maxLen = 175): string[] {
   if (!normalized) return [];
   if (normalized.length <= maxLen) return [normalized];
 
+  const sentences = normalized
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const chunks: string[] = [];
-  let remaining = normalized;
-  while (remaining.length > maxLen) {
-    let sliceIdx = -1;
-    for (const sep of [". ", "! ", "? ", "; ", ", ", " "]) {
-      const idx = remaining.lastIndexOf(sep, maxLen);
-      if (idx > 40) {
-        sliceIdx = idx + (sep === " " ? 0 : 1);
-        break;
+  let current = "";
+
+  const pushOversized = (segment: string) => {
+    let remaining = segment;
+    while (remaining.length > maxLen) {
+      let sliceIdx = -1;
+      for (const sep of [". ", "! ", "? ", "; ", ", ", " "]) {
+        const idx = remaining.lastIndexOf(sep, maxLen);
+        if (idx > 40) {
+          sliceIdx = idx + (sep === " " ? 0 : 1);
+          break;
+        }
       }
+      if (sliceIdx <= 0) sliceIdx = maxLen;
+      const piece = remaining.slice(0, sliceIdx).trim();
+      if (piece) chunks.push(piece);
+      remaining = remaining.slice(sliceIdx).trim();
     }
-    if (sliceIdx <= 0) {
-      sliceIdx = maxLen;
+    if (remaining) chunks.push(remaining);
+  };
+
+  for (const sentence of sentences) {
+    if (sentence.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      pushOversized(sentence);
+      continue;
     }
-    const piece = remaining.slice(0, sliceIdx).trim();
-    if (piece) chunks.push(piece);
-    remaining = remaining.slice(sliceIdx).trim();
+    if (!current) {
+      current = sentence;
+    } else if (current.length + 1 + sentence.length <= maxLen) {
+      current = `${current} ${sentence}`;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
   }
-  if (remaining) chunks.push(remaining);
+  if (current) chunks.push(current);
   return chunks;
+}
+
+function mapHostToTranslateLang(host: HostPersona): string {
+  const lang = getVoiceOption(host.voice).neuralVoices[0]?.lang ?? "en-US";
+  if (lang === "en-GB" || lang === "en-AU") return lang;
+  return "en-US";
 }
 
 async function fetchTranslateTtsChunk(text: string, tl: string): Promise<Buffer> {
@@ -814,7 +926,7 @@ async function fetchTranslateTtsChunk(text: string, tl: string): Promise<Buffer>
   if (buf.length < 128) {
     throw new Error("Backup TTS returned empty audio.");
   }
-  return buf;
+  return stripMp3Id3Header(buf);
 }
 
 async function synthesizeWithTranslateTts(
@@ -823,14 +935,21 @@ async function synthesizeWithTranslateTts(
   hostB: HostPersona,
   singleSpeaker: boolean,
 ): Promise<string> {
+  const hostNames = [hostA.name, hostB.name];
+  const langA = mapHostToTranslateLang(hostA);
+  let langB = mapHostToTranslateLang(hostB);
+  if (!singleSpeaker && langB === langA) {
+    langB = langA === "en-GB" ? "en-US" : "en-GB";
+  }
+
   const mp3Buffers: Buffer[] = [];
   if (singleSpeaker) {
     const mergedText = turns
-      .map((t) => stripExpressiveSpeechMarkup(t.text))
+      .map((t) => stripExpressiveSpeechMarkup(t.speechText || t.text, hostNames))
       .filter(Boolean)
       .join(" ");
     for (const chunk of splitSpeechChunks(mergedText)) {
-      mp3Buffers.push(await fetchTranslateTtsChunk(chunk, "en-US"));
+      mp3Buffers.push(await fetchTranslateTtsChunk(chunk, langA));
     }
   } else {
     for (const turn of turns) {
@@ -838,8 +957,12 @@ async function synthesizeWithTranslateTts(
         turn.slot === "B" ||
         (turn.slot !== "A" &&
           turn.host.trim().toLowerCase() === hostB.name.toLowerCase());
-      const cleanLine = stripExpressiveSpeechMarkup(turn.text);
-      const tl = isB ? "en-GB" : "en-US";
+      const cleanLine = stripExpressiveSpeechMarkup(
+        turn.speechText || turn.text,
+        hostNames,
+      );
+      if (!cleanLine || !/[a-zA-Z0-9]/.test(cleanLine)) continue;
+      const tl = isB ? langB : langA;
       for (const chunk of splitSpeechChunks(cleanLine)) {
         mp3Buffers.push(await fetchTranslateTtsChunk(chunk, tl));
       }

@@ -18,7 +18,6 @@ import type {
 } from "../types";
 
 const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v2";
-const GUEST_COLLECTED_ALBUMS_KEY = "airroom-collected-albums-v1";
 
 export const MAX_PINNED_SHELF_ALBUMS = 4;
 export const SINGLE_TRACK_PRICE = 5;
@@ -1034,13 +1033,21 @@ export function buildFiveTierPressingVariants(
     seenByTier.set(tier, new Map<string, number>());
   }
 
+  const PICTURE_DISC_EXCLUDE_RE = /\b(?:pic(?:ture)?[\s-]?disc|zoetrope|image\s+vinyl)\b/i;
+
   for (const raw of candidates) {
     if (!raw || !raw.label) continue;
+    if (PICTURE_DISC_EXCLUDE_RE.test(`${raw.label} ${raw.format ?? ""}`)) {
+      continue;
+    }
     const tier = classifyPressingTier(raw);
+    const vaultNorm = (raw.vaultTag || "").toLowerCase().trim();
     const dedupe =
       tier === "black"
-        ? "classic-black"
-        : `${normalizePressingLabelKey(raw.label, tier)}|${(raw.primaryHex || "").toLowerCase()}`;
+        ? vaultNorm
+          ? `black|${vaultNorm}`
+          : "classic-black"
+        : `${normalizePressingLabelKey(raw.label, tier)}|${vaultNorm}|${raw.patternType ?? "solid"}|${raw.finish ?? "opaque"}|${(raw.primaryHex || "").toLowerCase()}`;
     const seen = seenByTier.get(tier)!;
     const existingIdx = seen.get(dedupe);
     const normalizedVariant: PressingVariant = {
@@ -1345,40 +1352,6 @@ export function saveCachedDailyStore(dateKey: string, offers: RecordStoreOffer[]
     );
   } catch {
     // Ignore storage quota issues
-  }
-}
-
-export function loadGuestCollectedAlbums(): CollectedAlbum[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(GUEST_COLLECTED_ALBUMS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const out: CollectedAlbum[] = [];
-    for (let i = 0; i < parsed.length; i++) {
-      const item = parsed[i];
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Record<string, unknown>;
-      const id =
-        typeof rec.id === "string" && rec.id.trim()
-          ? rec.id.trim().slice(0, 80)
-          : `album-${i}`;
-      const clean = sanitizeCollectedAlbum(rec, id, "guest");
-      if (clean) out.push(clean);
-    }
-    return out.sort((a, b) => a.shelfOrder - b.shelfOrder);
-  } catch {
-    return [];
-  }
-}
-
-export function saveGuestCollectedAlbums(albums: CollectedAlbum[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(GUEST_COLLECTED_ALBUMS_KEY, JSON.stringify(albums));
-  } catch {
-    // Ignore quota issues
   }
 }
 

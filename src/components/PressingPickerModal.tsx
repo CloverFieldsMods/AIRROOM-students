@@ -222,7 +222,9 @@ export default function PressingPickerModal({
             {/* Status Strip */}
             <div className="px-6 py-2.5 border-b border-[var(--ps-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ps-muted)]">
-                All verified Discogs &amp; vault pressings are unlocked and ready to spin.
+                {isLoadingDiscArt && variants.length > 0
+                  ? "Scanning Discogs, vaults & MusicBrainz for more editions…"
+                  : "All verified non-picture-disc pressings are unlocked and ready to spin."}
               </span>
               {onOpenStoreForAlbum && (
                 <button

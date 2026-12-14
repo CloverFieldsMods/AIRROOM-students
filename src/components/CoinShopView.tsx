@@ -10,7 +10,6 @@ import {
   History,
   Infinity as InfinityIcon,
   Lock,
-  LogIn,
   Mic,
   Palette,
   SlidersHorizontal,
@@ -35,7 +34,6 @@ interface CoinShopViewProps {
   profile: StudentProfile;
   settings: StudioSettings;
   sessions: StudySessionRecord[];
-  isSignedIn: boolean;
   isFocusLocked: boolean;
   isPurchasingId: ShopItemId | null;
   shopError: string | null;
@@ -44,7 +42,6 @@ interface CoinShopViewProps {
   onPurchaseItem: (item: ShopItem) => void;
   onEquipItem: (item: ShopItem) => void;
   onOpenBooth: () => void;
-  onSignIn: () => void;
 }
 
 function getShopItemIcon(itemId: ShopItemId) {
@@ -128,7 +125,6 @@ export default function CoinShopView({
   profile,
   settings,
   sessions,
-  isSignedIn,
   isFocusLocked,
   isPurchasingId,
   shopError,
@@ -137,7 +133,6 @@ export default function CoinShopView({
   onPurchaseItem,
   onEquipItem,
   onOpenBooth,
-  onSignIn,
 }: CoinShopViewProps) {
   const [activeCategory, setActiveCategory] = useState<"all" | ShopCategory>(
     "all",
@@ -199,21 +194,6 @@ export default function CoinShopView({
             </div>
           </div>
 
-          {!isSignedIn && (
-            <div className="rounded-2xl liquid-glass-surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="text-xs text-[var(--ps-muted)]">
-                <strong className="text-[var(--ps-ink)]">Guest Mode</strong> · Sign in to sync coins
-              </span>
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-              >
-                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sign In</span>
-              </button>
-            </div>
-          )}
 
           {isFocusLocked && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--ps-ink)] flex items-center justify-between gap-3">

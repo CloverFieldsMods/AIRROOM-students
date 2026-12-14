@@ -348,11 +348,20 @@ export interface SavedStation {
 export type MiniBroadcastAction =
   | "toggle-play"
   | "cycle-deck"
+  | "timer-start"
+  | "timer-pause"
+  | "timer-resume"
+  | "timer-reset"
+  | "timer-abandon"
+  | "timer-cycle-preset"
   | "dock"
   | "close";
 
 export interface MiniBroadcastPalette {
   canvas: string;
+  cloud1?: string;
+  cloud2?: string;
+  cloud3?: string;
   ink: string;
   muted: string;
   accent: string;
@@ -365,11 +374,22 @@ export interface MiniBroadcastPalette {
   isDarkAmbient: boolean;
 }
 
+export interface MiniBroadcastStudyTimer {
+  phase: StudyTimerPhase;
+  selectedMinutes: number;
+  remainingSeconds: number;
+  rewardPreview: number;
+  lastEarnedCoins: number;
+  courseTitle: string | null;
+  isSyncedToHost: boolean;
+}
+
 export interface MiniBroadcastState {
   stationName: string;
   stationFrequency: string;
   deckMode: PlayerDeckMode;
   vinylColorMode: VinylColorMode;
+  themePreset?: StudioThemePreset;
   discArtUrl: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
@@ -397,6 +417,7 @@ export interface MiniBroadcastState {
   liveLine: string | null;
   statusText: string;
   isOnAir: boolean;
+  studyTimer?: MiniBroadcastStudyTimer;
   palette: MiniBroadcastPalette;
 }
 
@@ -619,6 +640,12 @@ export interface StreakMilestoneDefinition {
   featureFallbackCoins?: number;
   albumReward?: StreakMilestoneAlbumSeed;
   albumFallbackCoins?: number;
+}
+
+export interface StudentAccountUser {
+  uid: string;
+  email: string;
+  displayName: string;
 }
 
 export interface StudentProfile {

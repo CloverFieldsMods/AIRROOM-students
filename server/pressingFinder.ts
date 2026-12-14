@@ -1026,7 +1026,7 @@ function normalizeVariantLabelForKey(label: string, pressingType: PressingType |
 function buildVariantKey(
   v: Pick<
     PressingVariant,
-    "label" | "pressingType" | "primaryHex" | "isTranslucent" | "patternType" | "finish"
+    "label" | "pressingType" | "primaryHex" | "isTranslucent" | "patternType" | "finish" | "vaultTag"
   >,
 ): string {
   const tierKey =
@@ -1040,11 +1040,15 @@ function buildVariantKey(
             ? "color"
             : "black";
   const labelNorm = normalizeVariantLabelForKey(v.label, v.pressingType);
-  if (tierKey === "black") return "black|classic";
+  const vaultNorm = (v.vaultTag ?? "").toLowerCase().trim();
+  if (tierKey === "black") {
+    return vaultNorm ? `black|${vaultNorm}|${labelNorm}` : "black|classic";
+  }
   return [
     tierKey,
     v.patternType ?? "solid",
     v.finish ?? "opaque",
+    vaultNorm,
     labelNorm || v.label.toLowerCase().trim(),
     v.primaryHex.toLowerCase(),
   ].join("|");
@@ -1058,6 +1062,7 @@ function mergePressingVariants(
     if (!Array.isArray(list)) continue;
     for (const v of list) {
       if (!v || !v.label) continue;
+      if (isPictureDiscText(`${v.label} ${v.format ?? ""}`, true)) continue;
       const key = buildVariantKey(v);
       const existing = map.get(key);
       if (!existing) {
@@ -1108,7 +1113,7 @@ function mergePressingVariants(
       if (vb !== va) return vb - va;
       return (b.pressingPhotoUrl || b.artUrl ? 1 : 0) - (a.pressingPhotoUrl || a.artUrl ? 1 : 0);
     })
-    .slice(0, 18);
+    .slice(0, 48);
 }
 
 function makeVariantId(label: string, source: string, idx: number): string {
@@ -1803,8 +1808,8 @@ async function lookupViaDiscogsApi(
     }
   }
 
-  // Inspect verified Master Versions (up to 100) where special & store-exclusive pressings are listed
-  if (masterId && (!bestPressing || bestPressing.pressingType !== "liquid")) {
+  // Inspect ALL verified Master Versions (up to 100) where special & store-exclusive pressings are listed
+  if (masterId) {
     const versionsRes = await fetchJsonWithTimeout(
       `https://api.discogs.com/masters/${masterId}/versions?format=Vinyl&per_page=100`,
       headers,
@@ -1849,7 +1854,7 @@ async function lookupViaDiscogsApi(
         .filter((entry) => entry.pressing !== null)
         .sort((a, b) => b.score - a.score);
 
-      for (const mv of scoredVersions.slice(0, 14)) {
+      for (const mv of scoredVersions) {
         if (!mv.pressing) continue;
         const thumbUrl = toHttpsUrl(mv.v.thumb);
         pushDetectedVariant(
@@ -1867,17 +1872,18 @@ async function lookupViaDiscogsApi(
           .filter((v) => {
             if (!v.id) return false;
             const summaryText = `${v.format ?? ""} ${v.label ?? ""}`;
+            if (isPictureDiscText(summaryText, true)) return false;
             return (
               LIMITED_EDITION_PATTERN.test(summaryText) ||
               STORE_EXCLUSIVE_PATTERN.test(summaryText) ||
               GENERIC_COLORED_PATTERN.test(summaryText)
             );
           })
-          .slice(0, 4);
+          .slice(0, 6);
 
         const combinedToInspect: Array<{ id: number; format?: string; label?: string; pressing: ParsedPressing | null; score: number }> = [];
         const seenVersionIds = new Set<number>();
-        for (const sv of scoredVersions.slice(0, 3)) {
+        for (const sv of scoredVersions.slice(0, 4)) {
           if (sv.v.id && !seenVersionIds.has(sv.v.id)) {
             seenVersionIds.add(sv.v.id);
             combinedToInspect.push({
@@ -1890,7 +1896,7 @@ async function lookupViaDiscogsApi(
           }
         }
         for (const dv of deepNoteCandidates) {
-          if (dv.id && !seenVersionIds.has(dv.id) && combinedToInspect.length < 5) {
+          if (dv.id && !seenVersionIds.has(dv.id) && combinedToInspect.length < 8) {
             seenVersionIds.add(dv.id);
             combinedToInspect.push({
               id: dv.id,
@@ -1945,15 +1951,17 @@ async function lookupViaDiscogsApi(
     }
   }
 
-  // Inspect top verified splatter-search or ranked releases in parallel for notes/labels like liquid-fill or splatter
-  if (!fast && (!bestPressing || (bestPressing.pressingType !== "liquid" && bestPressing.pressingType !== "splatter"))) {
+  // Inspect top splatter/exclusive/ranked releases in parallel so notes/labels enrich full edition coverage
+  if (!fast) {
     const inspectCandidates: DiscogsSearchItem[] = [];
     const seenInspectIds = new Set<number>();
     for (const cand of [...splatterCandidateItems, ...ranked]) {
       if (!cand.id || seenInspectIds.has(cand.id)) continue;
+      const fmtStr = (cand.format ?? []).join(" ");
+      if (isPictureDiscText(fmtStr, true)) continue;
       seenInspectIds.add(cand.id);
       inspectCandidates.push(cand);
-      if (inspectCandidates.length >= 3) break;
+      if (inspectCandidates.length >= 4) break;
     }
 
     const inspectedRows = await Promise.all(
@@ -2041,10 +2049,10 @@ async function queryMusicBrainzReleases(
     luceneQuery,
   )}&fmt=json&limit=${limit}`;
 
-  const retryDelays = [1600, 3000];
+  const retryDelays = [900];
   for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     const mbRes = await enqueueMusicBrainz(() =>
-      fetchJsonWithTimeout(mbUrl, headers, 7000),
+      fetchJsonWithTimeout(mbUrl, headers, 4800),
     );
     if (mbRes.status === 200) {
       const releases = (mbRes.data as { releases?: MusicBrainzRelease[] } | null)
@@ -2140,12 +2148,10 @@ async function lookupViaMusicBrainz(
   };
 
   let scoredReleases = releases.map(scoreRelease).sort((a, b) => b.priority - a.priority);
-  const topTierAfterAlbum = scoredReleases[0]?.pressing?.pressingType ?? null;
 
-  // If album had no liquid/splatter pressing and track title differs, also check the single release
+  // Only hit a second MusicBrainz query if the album query returned nothing and track title differs
   if (
-    topTierAfterAlbum !== "liquid" &&
-    topTierAfterAlbum !== "splatter" &&
+    scoredReleases.length === 0 &&
     cleanTitle &&
     cleanTitle.toLowerCase() !== releaseTarget.toLowerCase()
   ) {
@@ -2166,14 +2172,8 @@ async function lookupViaMusicBrainz(
     }
   }
 
-  const topTierBeforeSpecialQuery = scoredReleases[0]?.pressing?.pressingType ?? null;
-
-  // Targeted special-pressing query in case the album has 100+ editions and special pressings sat past page 1
-  if (
-    cleanArtist &&
-    topTierBeforeSpecialQuery !== "liquid" &&
-    topTierBeforeSpecialQuery !== "splatter"
-  ) {
+  // Targeted special-pressing query only when initial MB results hit the 100-item page cap
+  if (cleanArtist && releases.length >= 90) {
     const specialQuery = `artist:"${cleanArtist}" AND comment:(liquid OR "liquid-filled" OR "blood-filled" OR "water-filled" OR splatter)`;
     const specialReleases = await queryMusicBrainzReleases(specialQuery, 50);
     const matchingSpecials = specialReleases.filter(
@@ -2253,7 +2253,7 @@ async function lookupViaMusicBrainz(
 
   const mbVariants: PressingVariant[] = [];
   let mbIdx = 0;
-  for (const sr of scoredReleases.slice(0, 14)) {
+  for (const sr of scoredReleases) {
     if (!sr.pressing) continue;
     const rawContext = `${sr.rel.disambiguation ?? ""} ${(sr.rel["label-info"] ?? []).map((l) => l.label?.name ?? "").join(" ")}`;
     mbVariants.push({
@@ -2327,7 +2327,7 @@ function mapGroundedPressingCandidate(item: {
   const descText = [item.editionName, item.description].filter(Boolean).join(" ").trim();
   const rawColorText = Array.isArray(item.colors) ? item.colors.join(" & ") : "";
   const combinedText = `${descText} ${rawColorText}`.trim();
-  if (!combinedText) return null;
+  if (!combinedText || isPictureDiscText(combinedText, true)) return null;
 
   const detected = detectSpecialPressing(combinedText);
   const resolvedColors = rawColorText
@@ -2450,7 +2450,7 @@ async function lookupSpecialPressingViaWebSearch(
   try {
     const prompt = `Search for official special vinyl record pressings SPECIFICALLY for ${searchLabelNames} by ${artistTarget} (do NOT return pressings from any other album or release by ${artistTarget}, and do NOT return fan-made, Etsy, bootleg, or custom editions).
 Check Bad World (bad-world.co.uk), Blood Records (blood-records.co.uk), Target, Urban Outfitters, Rough Trade, Newbury Comics, Turntable Lab, Assai Records, HMV, Walmart, Amazon, official artist webstores, record label webstores, and Discogs.
-Return up to 5 verified official vinyl editions actually found for ${searchLabelNames} ONLY (exclude picture discs, zoetropes, and standard black vinyl), ordered by priority:
+Return ALL verified official vinyl editions actually found for ${searchLabelNames} ONLY (up to 15 editions; STRICTLY exclude picture discs and zoetropes), ordered by priority:
 1. "liquid" (liquid-filled, blood-filled, water-filled, milkshake-filled, honey-filled, etc.)
 2. "splatter" (multi-color splatter, rainbow splatter, starburst, confetti splatter)
 3. "color" (pinwheel, half & half split, tri-color, swirl / cornetto, galaxy marble, color-in-color, translucent, smoke, crystal, frosted, or solid colored vinyl)
@@ -2987,30 +2987,26 @@ export async function findSpecialPressing(params: {
   }
 
   const runPromise = (async (): Promise<DiscArtMetadata> => {
-    // Query Discogs and Blood Records / Bad World specialty vaults in parallel
-    const [fromDiscogs, fromVaults] = await Promise.all([
-      lookupViaDiscogsApi(artist, title, album, fast),
-      lookupViaSpecialtyVaults(artist, title, album, fast),
+    if (fast) {
+      // Fast first wave: query Discogs & specialty vaults in parallel for quick initial display
+      const [fromDiscogs, fromVaults] = await Promise.all([
+        lookupViaDiscogsApi(artist, title, album, true),
+        lookupViaSpecialtyVaults(artist, title, album, true),
+      ]);
+      return pickHigherPriorityResult(fromDiscogs, fromVaults) ?? empty;
+    }
+
+    // Full deep wave: query Discogs, Specialty Vaults, MusicBrainz, and grounded Web Search ALL in parallel
+    const [fromDiscogs, fromVaults, fromMb, fromWeb] = await Promise.all([
+      lookupViaDiscogsApi(artist, title, album, false),
+      lookupViaSpecialtyVaults(artist, title, album, false),
+      lookupViaMusicBrainz(artist, title, album),
+      lookupSpecialPressingViaWebSearch(artist, title, album),
     ]);
 
     let best = pickHigherPriorityResult(fromDiscogs, fromVaults);
-    if (fast || best?.pressingType === "liquid") {
-      return best ?? empty;
-    }
-
-    // Run MusicBrainz & grounded Web Search in parallel when not yet liquid
-    const variantTypes = new Set((best?.variants ?? []).map((v) => v.pressingType));
-    const hasRichVariants =
-      variantTypes.has("splatter") && variantTypes.has("color") && Boolean(best?.discArtUrl);
-    const [fromMb, fromWeb] = await Promise.all([
-      hasRichVariants
-        ? Promise.resolve(null)
-        : lookupViaMusicBrainz(artist, title, album),
-      lookupSpecialPressingViaWebSearch(artist, title, album),
-    ]);
     best = pickHigherPriorityResult(best, fromMb);
     best = pickHigherPriorityResult(best, fromWeb);
-
     return best ?? empty;
   })();
 

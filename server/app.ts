@@ -11,6 +11,7 @@ import {
   generateAutoDjTrackQueries,
   generateBanterScript,
   generateWeeklyWrappedInsights,
+  prewarmTrackDossiers,
 } from "./llm.ts";
 import { curateOrbCrate } from "./orbCurate.ts";
 import {
@@ -33,20 +34,56 @@ import {
 import { synthesizeBanterAudio } from "./tts.ts";
 import { enrichTracksWithYoutube, lookupYoutubeMatch } from "./youtube.ts";
 import { sanitizeHostDuo } from "../src/lib/hosts.ts";
+import {
+  AccountVaultError,
+  batchReorderAccountCollectedAlbums,
+  claimAccountStreakMilestone,
+  deleteAccountStation,
+  enrichAccountCollectedAlbumMeta,
+  getAccountHydration,
+  grantAccountPromoCoins,
+  isGitHubVaultConfigured,
+  loginStudentAccount,
+  markAccountStarterPlaylistPicked,
+  purchaseAccountAlbum,
+  purchaseAccountShopItem,
+  purchaseAccountSingleTrack,
+  recordAccountDailyStoreRefresh,
+  recordAccountStudyCompletion,
+  registerStudentAccount,
+  saveAccountStation,
+  stampAccountAlbumMilestone,
+  syncAccountStarterAlbums,
+  unlockAccountAlbumPressingTier,
+  updateAccountCollectedAlbum,
+  updateAccountCourses,
+  updateAccountSettings,
+  updateAccountTasteProfile,
+  verifySessionToken,
+} from "./githubAccounts.ts";
 import type {
+  AlbumPressingSpec,
   BanterLength,
   BreakKind,
   BreakResponse,
   ClockWeatherContext,
+  CollectedAlbum,
   HostDuo,
   HostFormat,
   HostPersona,
   LiveRoomState,
+  RecordStoreOffer,
+  SavedStation,
   ShareSnapshotPayload,
+  ShopItemId,
+  SleeveMilestoneStamp,
+  StudentCourse,
   StudentTasteProfile,
+  StudioSettings,
   StudyBreakContext,
   Track,
   TransitionBridgeContext,
+  VinylPressingTier,
   WeeklyWrappedSummary,
 } from "../src/types.ts";
 
@@ -169,8 +206,8 @@ export async function createPopStudioServer(
     } else {
       res.setHeader("Access-Control-Allow-Origin", "*");
     }
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     if (req.method === "OPTIONS") {
       res.status(204).end();
       return;
@@ -740,16 +777,16 @@ export async function createPopStudioServer(
         ? `${bridgeContext.mode}:${bridgeContext.fromTrackId}->${bridgeContext.toTrackId}`
         : "";
       const callInSig = callInNote ? `${callInNote.callerName}:${callInNote.transcript.slice(0, 40)}` : "";
-      const clockSig = clockContext ? `${clockContext.timeLabel}:${clockContext.weatherSummary ?? ""}` : "";
+      const clockSig = clockContext ? `${clockContext.daypart ?? ""}:${clockContext.weatherSummary ?? ""}` : "";
       const audienceSig =
         typeof listenerCount === "number" || isPublicBooth
-          ? `${isPublicBooth ? "pub" : "live"}:${listenerCount ?? 0}`
+          ? `${isPublicBooth ? "pub" : "live"}:${typeof listenerCount === "number" && listenerCount > 0 ? "crowd" : "solo"}`
           : "";
       const studySig = studyContext
-        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${studyContext.completedBlocks ?? 0}`
+        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase === "completed" ? `done-${studyContext.completedBlocks ?? 0}` : studyContext.timerPhase ?? ""}`
         : "";
-      const cacheKey = `${broadcastSeed ?? ""}|${nonce}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
-      const cached = breakCache.get(cacheKey);
+      const cacheKey = `${broadcastSeed ?? ""}|${callInNote ? nonce : "std"}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
+      const cached = callInNote ? undefined : breakCache.get(cacheKey);
       if (cached && cached.audio) {
         res.json(cached);
         return;
@@ -824,6 +861,38 @@ export async function createPopStudioServer(
       const message =
         error instanceof Error ? error.message : "Failed to generate host banter.";
       res.status(httpStatus).json({ error: message });
+    }
+  });
+
+  app.post("/api/prewarm-notes", (req: Request, res: Response) => {
+    try {
+      const body = req.body as { tracks?: unknown };
+      const rawTracks = Array.isArray(body?.tracks) ? body.tracks : [];
+      const validTracks: Track[] = [];
+      for (const item of rawTracks.slice(0, 4)) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Partial<Track>;
+        const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 140) : "";
+        const artist = typeof rec.artist === "string" ? rec.artist.trim().slice(0, 140) : "";
+        if (!title || !artist) continue;
+        validTracks.push({
+          id: typeof rec.id === "string" ? rec.id : `prewarm-${validTracks.length}`,
+          title,
+          artist,
+          album: typeof rec.album === "string" ? rec.album.trim().slice(0, 140) : "",
+          year: typeof rec.year === "string" ? rec.year.trim().slice(0, 16) : "",
+          genre: typeof rec.genre === "string" ? rec.genre.trim().slice(0, 64) : "",
+          art: null,
+          preview: null,
+          matched: true,
+        });
+      }
+      if (validTracks.length > 0 && process.env.GEMINI_API_KEY) {
+        void prewarmTrackDossiers(validTracks, 3);
+      }
+      res.json({ ok: true, queued: validTracks.length });
+    } catch {
+      res.json({ ok: false, queued: 0 });
     }
   });
 
@@ -1235,6 +1304,493 @@ export async function createPopStudioServer(
           : "Could not generate Weekly Wrapped AI insights.";
       const status = /not configured/i.test(message) ? 503 : 500;
       res.status(status).json({ error: message });
+    }
+  });
+
+  function extractBearerToken(req: Request): string | undefined {
+    const raw = req.headers.authorization;
+    if (typeof raw !== "string") return undefined;
+    const match = raw.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1].trim() : undefined;
+  }
+
+  function requireStudentAuth(
+    req: Request,
+    res: Response,
+  ): { uid: string; email: string } | null {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: "Please sign in to your student account." });
+      return null;
+    }
+    return verified;
+  }
+
+  function handleVaultError(res: Response, error: unknown, fallback: string): void {
+    if (error instanceof AccountVaultError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    const message = error instanceof Error ? error.message : fallback;
+    res.status(500).json({ error: message });
+  }
+
+  app.get("/api/auth/status", (_req: Request, res: Response) => {
+    res.json({ configured: isGitHubVaultConfigured() });
+  });
+
+  app.post("/api/auth/register", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as {
+        email?: unknown;
+        displayName?: unknown;
+        password?: unknown;
+      };
+      const result = await registerStudentAccount({
+        email: body.email,
+        displayName: body.displayName,
+        password: body.password,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not create student account.");
+    }
+  });
+
+  app.post("/api/auth/login", async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as {
+        email?: unknown;
+        password?: unknown;
+      };
+      const result = await loginStudentAccount({
+        email: body.email,
+        password: body.password,
+      });
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not sign in to student account.");
+    }
+  });
+
+  app.get("/api/auth/me", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const hydration = await getAccountHydration(auth.uid);
+      res.json(hydration);
+    } catch (error) {
+      handleVaultError(res, error, "Could not load student account.");
+    }
+  });
+
+  app.post("/api/account/study-complete", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        durationMinutes?: unknown;
+        meta?: Record<string, unknown>;
+      };
+      const durationMinutes =
+        typeof body.durationMinutes === "number" && Number.isFinite(body.durationMinutes)
+          ? body.durationMinutes
+          : 25;
+      const rawMeta = body.meta && typeof body.meta === "object" ? body.meta : undefined;
+      const result = await recordAccountStudyCompletion(auth.uid, durationMinutes, rawMeta
+        ? {
+            courseId: typeof rawMeta.courseId === "string" ? rawMeta.courseId : null,
+            courseTitle: typeof rawMeta.courseTitle === "string" ? rawMeta.courseTitle : null,
+            examDateIso: typeof rawMeta.examDateIso === "string" ? rawMeta.examDateIso : null,
+            albumId: typeof rawMeta.albumId === "string" ? rawMeta.albumId : null,
+            albumTitle: typeof rawMeta.albumTitle === "string" ? rawMeta.albumTitle : null,
+            albumArtist: typeof rawMeta.albumArtist === "string" ? rawMeta.albumArtist : null,
+            coopRoomId: typeof rawMeta.coopRoomId === "string" ? rawMeta.coopRoomId : null,
+            coopPeerCount:
+              typeof rawMeta.coopPeerCount === "number" ? rawMeta.coopPeerCount : undefined,
+            startedHour:
+              typeof rawMeta.startedHour === "number" ? rawMeta.startedHour : undefined,
+          }
+        : undefined);
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not record completed study session.");
+    }
+  });
+
+  app.post("/api/account/streak-claim", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        milestoneId?: unknown;
+        bonusOffer?: RecordStoreOffer | null;
+        existingPartialAlbumId?: unknown;
+      };
+      if (typeof body.milestoneId !== "string" || !body.milestoneId.trim()) {
+        res.status(400).json({ error: "Milestone identifier is required." });
+        return;
+      }
+      const result = await claimAccountStreakMilestone(auth.uid, {
+        milestoneId: body.milestoneId.trim(),
+        bonusOffer: body.bonusOffer ?? null,
+        existingPartialAlbumId:
+          typeof body.existingPartialAlbumId === "string"
+            ? body.existingPartialAlbumId.trim()
+            : null,
+      });
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not claim milestone reward.");
+    }
+  });
+
+  app.post("/api/account/promo-coins", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as { code?: unknown };
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      if (code !== "DBti-3530") {
+        res.status(400).json({ error: "Invalid code." });
+        return;
+      }
+      const result = await grantAccountPromoCoins(auth.uid, 1000);
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not redeem coin code.");
+    }
+  });
+
+  app.post("/api/account/shop-purchase", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        itemId?: ShopItemId;
+        nextSettings?: StudioSettings;
+      };
+      if (!body.itemId || !body.nextSettings) {
+        res.status(400).json({ error: "Shop item and settings are required." });
+        return;
+      }
+      const profile = await purchaseAccountShopItem(
+        auth.uid,
+        body.itemId,
+        body.nextSettings,
+      );
+      res.json({ profile });
+    } catch (error) {
+      handleVaultError(res, error, "Could not purchase shop item.");
+    }
+  });
+
+  app.post("/api/account/settings", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        displayName?: unknown;
+        settings?: StudioSettings;
+      };
+      if (!body.settings || typeof body.settings !== "object") {
+        res.status(400).json({ error: "Studio settings payload is required." });
+        return;
+      }
+      const result = await updateAccountSettings(
+        auth.uid,
+        typeof body.displayName === "string" ? body.displayName : "Student",
+        body.settings,
+      );
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not save studio settings.");
+    }
+  });
+
+  app.post("/api/account/stations/save", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as { station?: SavedStation };
+      if (!body.station || typeof body.station !== "object") {
+        res.status(400).json({ error: "Station payload is required." });
+        return;
+      }
+      const savedStations = await saveAccountStation(auth.uid, body.station);
+      res.json({ savedStations });
+    } catch (error) {
+      handleVaultError(res, error, "Could not save station.");
+    }
+  });
+
+  app.delete("/api/account/stations/:stationId", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const stationId = String(req.params.stationId ?? "").trim();
+      const savedStations = await deleteAccountStation(auth.uid, stationId);
+      res.json({ savedStations });
+    } catch (error) {
+      handleVaultError(res, error, "Could not delete station.");
+    }
+  });
+
+  app.post("/api/account/taste-profile", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as { tasteProfile?: StudentTasteProfile };
+      if (!body.tasteProfile || typeof body.tasteProfile !== "object") {
+        res.status(400).json({ error: "Taste profile is required." });
+        return;
+      }
+      const tasteProfile = await updateAccountTasteProfile(
+        auth.uid,
+        body.tasteProfile,
+      );
+      res.json({ tasteProfile });
+    } catch (error) {
+      handleVaultError(res, error, "Could not update taste profile.");
+    }
+  });
+
+  app.post("/api/account/starter-picked", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      await markAccountStarterPlaylistPicked(auth.uid);
+      res.json({ ok: true });
+    } catch (error) {
+      handleVaultError(res, error, "Could not mark starter playlist.");
+    }
+  });
+
+  app.post("/api/account/starter-albums", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as { albums?: CollectedAlbum[] };
+      const albums = Array.isArray(body.albums) ? body.albums : [];
+      const collectedAlbums = await syncAccountStarterAlbums(auth.uid, albums);
+      res.json({ collectedAlbums });
+    } catch (error) {
+      handleVaultError(res, error, "Could not sync starter albums.");
+    }
+  });
+
+  app.post("/api/account/store/buy-album", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        offer?: RecordStoreOffer;
+        existingPartialAlbumId?: unknown;
+      };
+      if (!body.offer || typeof body.offer !== "object") {
+        res.status(400).json({ error: "Album offer is required." });
+        return;
+      }
+      const result = await purchaseAccountAlbum(
+        auth.uid,
+        body.offer,
+        typeof body.existingPartialAlbumId === "string"
+          ? body.existingPartialAlbumId
+          : null,
+      );
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not purchase album.");
+    }
+  });
+
+  app.post("/api/account/store/buy-track", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        track?: Track;
+        albumMeta?: {
+          collectionId: string;
+          title: string;
+          artist: string;
+          year: string;
+          genre: string;
+          art: string | null;
+          totalAlbumTracks: number;
+          fullPressing?: AlbumPressingSpec;
+          isWildcardSlot?: boolean;
+        };
+        existingAlbumId?: unknown;
+      };
+      if (!body.track || !body.albumMeta) {
+        res.status(400).json({ error: "Track and album metadata are required." });
+        return;
+      }
+      const result = await purchaseAccountSingleTrack(
+        auth.uid,
+        body.track,
+        body.albumMeta,
+        typeof body.existingAlbumId === "string" ? body.existingAlbumId : null,
+      );
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not purchase track.");
+    }
+  });
+
+  app.post("/api/account/store/unlock-tier", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        albumId?: unknown;
+        nextTier?: VinylPressingTier;
+        tierPrice?: unknown;
+        nextPressingSpec?: AlbumPressingSpec;
+      };
+      if (
+        typeof body.albumId !== "string" ||
+        !body.albumId.trim() ||
+        !body.nextTier ||
+        typeof body.tierPrice !== "number" ||
+        !body.nextPressingSpec
+      ) {
+        res.status(400).json({ error: "Pressing tier unlock payload is invalid." });
+        return;
+      }
+      const result = await unlockAccountAlbumPressingTier(
+        auth.uid,
+        body.albumId.trim(),
+        body.nextTier,
+        body.tierPrice,
+        body.nextPressingSpec,
+      );
+      res.json(result);
+    } catch (error) {
+      handleVaultError(res, error, "Could not unlock pressing tier.");
+    }
+  });
+
+  app.post("/api/account/store/refresh", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        nextRefreshCount?: unknown;
+        dateKey?: unknown;
+      };
+      const count =
+        typeof body.nextRefreshCount === "number" ? body.nextRefreshCount : 1;
+      const dateKey =
+        typeof body.dateKey === "string" && body.dateKey.trim()
+          ? body.dateKey.trim()
+          : undefined;
+      const profile = await recordAccountDailyStoreRefresh(
+        auth.uid,
+        count,
+        dateKey,
+      );
+      res.json({ profile });
+    } catch (error) {
+      handleVaultError(res, error, "Could not save store refresh count.");
+    }
+  });
+
+  app.post("/api/account/albums/enrich", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        albumId?: unknown;
+        meta?: {
+          collectionId: string;
+          art?: string | null;
+          year?: string;
+          genre?: string;
+          totalAlbumTracks: number;
+        };
+      };
+      if (typeof body.albumId !== "string" || !body.albumId.trim() || !body.meta) {
+        res.status(400).json({ error: "Album metadata is required." });
+        return;
+      }
+      await enrichAccountCollectedAlbumMeta(
+        auth.uid,
+        body.albumId.trim(),
+        body.meta,
+      );
+      res.json({ ok: true });
+    } catch (error) {
+      handleVaultError(res, error, "Could not enrich album metadata.");
+    }
+  });
+
+  app.patch("/api/account/albums/:albumId", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const albumId = String(req.params.albumId ?? "").trim();
+      const body = (req.body ?? {}) as {
+        isPinned?: boolean;
+        shelfOrder?: number;
+        personalNote?: string;
+        pressing?: AlbumPressingSpec;
+      };
+      await updateAccountCollectedAlbum(auth.uid, albumId, body);
+      res.json({ ok: true });
+    } catch (error) {
+      handleVaultError(res, error, "Could not update album.");
+    }
+  });
+
+  app.post("/api/account/albums/reorder", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as {
+        updates?: Array<{ id: string; shelfOrder: number }>;
+      };
+      const updates = Array.isArray(body.updates) ? body.updates : [];
+      await batchReorderAccountCollectedAlbums(auth.uid, updates);
+      res.json({ ok: true });
+    } catch (error) {
+      handleVaultError(res, error, "Could not reorder shelf albums.");
+    }
+  });
+
+  app.post("/api/account/courses", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const body = (req.body ?? {}) as { courses?: StudentCourse[] };
+      const rawCourses = Array.isArray(body.courses) ? body.courses : [];
+      const courses = await updateAccountCourses(auth.uid, rawCourses);
+      res.json({ courses });
+    } catch (error) {
+      handleVaultError(res, error, "Could not update courses.");
+    }
+  });
+
+  app.post("/api/account/albums/:albumId/milestone", async (req: Request, res: Response) => {
+    const auth = requireStudentAuth(req, res);
+    if (!auth) return;
+    try {
+      const albumId = String(req.params.albumId ?? "").trim();
+      const body = (req.body ?? {}) as { stamp?: SleeveMilestoneStamp };
+      if (!body.stamp || typeof body.stamp !== "object") {
+        res.status(400).json({ error: "Milestone stamp is required." });
+        return;
+      }
+      const milestoneStamps = await stampAccountAlbumMilestone(
+        auth.uid,
+        albumId,
+        body.stamp,
+      );
+      res.json({ milestoneStamps });
+    } catch (error) {
+      handleVaultError(res, error, "Could not stamp album milestone.");
     }
   });
 

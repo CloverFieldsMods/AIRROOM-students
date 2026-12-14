@@ -213,11 +213,14 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
     const bridgeSig = bridgeContext
       ? `${bridgeContext.mode}:${bridgeContext.fromTrackId}->${bridgeContext.toTrackId}`
       : "";
-    const audienceSig = listenerCount !== undefined ? `L${listenerCount}:${isPublicBooth ? "pub" : "priv"}` : "";
+    const audienceSig =
+      listenerCount !== undefined || isPublicBooth
+        ? `${isPublicBooth ? "pub" : "priv"}:${typeof listenerCount === "number" && listenerCount > 0 ? "crowd" : "solo"}`
+        : "";
     const studySig = studyContext
-      ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${studyContext.completedBlocks ?? ""}`
+      ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase === "completed" ? `done-${studyContext.completedBlocks ?? 0}` : studyContext.timerPhase ?? ""}`
       : "";
-    const cacheKey = `${nonce}|${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
+    const cacheKey = `${hostSig}|${kind}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
     const cached = breakCache.get(cacheKey);
     if (cached && cached.audio) {
       sendJson(res, 200, cached);

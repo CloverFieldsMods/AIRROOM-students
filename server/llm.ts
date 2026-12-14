@@ -163,7 +163,7 @@ Avoid obvious Wikipedia bio fluff ("is a song by..."). Only include facts verifi
     }
 
     if (facts.length === 0) {
-      const wiki = await fetchWikipediaTrackResearch(track, 2000);
+      const wiki = await fetchWikipediaTrackResearch(track, 1400);
       if (wiki?.summary) {
         const wikiSentences = wiki.summary
           .split(/(?<=[.!?])\s+/)
@@ -286,6 +286,24 @@ Write 1–2 punchy sentences giving radio hosts a smart talking point—only sta
 
   pairConnectionInFlight.set(key, task);
   return task;
+}
+
+export async function prewarmTrackDossiers(
+  tracks: Track[],
+  maxTracks = 3,
+): Promise<void> {
+  const valid = tracks
+    .filter((t) => Boolean(t?.title?.trim() && t?.artist?.trim()))
+    .slice(0, Math.max(1, Math.min(4, maxTracks)));
+  if (valid.length === 0) return;
+
+  const jobs: Array<Promise<unknown>> = valid.map((track) =>
+    fetchSmartTrackDossier(track, 3200).catch(() => null),
+  );
+  if (valid.length >= 2) {
+    jobs.push(fetchTrackPairingInsight(valid[0], valid[1], 2600).catch(() => null));
+  }
+  await Promise.allSettled(jobs);
 }
 
 function selectRotatedFacts(
@@ -579,7 +597,8 @@ Craft, Intelligence & Anti-Repetition Rules:
 - STRICTLY BANNED clichés & overused AI radio filler: NEVER use "Coming up next", "Did you know", "Without further ado", "Sit back and relax", "Pure magic", "Timeless classic", "Speaking of...", "Speaking of which", "That never gets old", "Take it away", "Drop the needle", "Let's spin it", "Hits different", "Zero skips", "No skips", "Full confession", "Pleading the fifth", "Catching my breath", "Turn it up", "Monitors up", "Speak for yourself", "Alright guys", "Lock in and vibe", or "Let is".
 - Dual text formatting:
   * "text": clean, crisp spoken dialogue for reading on screen and standard TTS. Use natural words like "Haha," or "Wait—" and NEVER include brackets [laughs], XML tags <laugh>, pipes |mhm|, asterisks, markdown, or emojis.
-  * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the start of turn 1 of an intro). Example: {"host": "${hostA.name}", "text": "Wait—you seriously didn't know that?", "speechText": "|oh| Wait—you seriously didn't know that?"}.`;
+  * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the start of turn 1 of an intro). Example: {"host": "${hostA.name}", "text": "Wait—you seriously didn't know that?", "speechText": "|oh| Wait—you seriously didn't know that?"}.
+  * CRITICAL: NEVER include any speaker prefix, host name label, or stage tag inside "text" or "speechText" (for example NEVER write "${hostA.name}: ...", "${hostB.name}: ...", "[${hostA.name}]:", or "Host:") — the JSON "host" field already identifies who is speaking.`;
 
   if (mode === "intro") {
     return `You are writing the live opening Show Intro and Liner Notes for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
@@ -687,8 +706,50 @@ function scrubRadioClichesAndFiller(raw: string): string {
   return cleaned || raw.trim();
 }
 
-function cleanDisplayDialogueText(raw: string): string {
-  const stripped = raw
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripLeadingSpeakerPrefix(
+  raw: string,
+  hostNames: string[] = [],
+): string {
+  let current = raw.trim();
+  const candidates = Array.from(
+    new Set(
+      hostNames
+        .flatMap((name) => {
+          const trimmed = name.trim();
+          if (!trimmed) return [];
+          const firstWord = trimmed.split(/\s+/)[0] ?? "";
+          return firstWord.length >= 2 && firstWord.toLowerCase() !== trimmed.toLowerCase()
+            ? [trimmed, firstWord]
+            : [trimmed];
+        })
+        .concat(["Host A", "Host B", "Host", "Speaker 1", "Speaker 2", "Speaker A", "Speaker B", "DJ"]),
+    ),
+  )
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  if (candidates.length === 0) return current;
+
+  const namesAlt = candidates.map(escapeRegexLiteral).join("|");
+  const prefixRegex = new RegExp(
+    `^(?:\\*{1,2}|["'\\[]\\s*)?(?:DJ\\s+)?(?:${namesAlt})(?:\\s*\\])?\\*{0,2}\\s*(?::|(?:\\s*[—–-]\\s+))\\s*["']?`,
+    "i",
+  );
+
+  for (let pass = 0; pass < 3; pass++) {
+    const next = current.replace(prefixRegex, "").trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function cleanDisplayDialogueText(raw: string, hostNames: string[] = []): string {
+  const withoutMarkup = raw
     .replace(/<(?:laugh|chuckle|gasp|breath|sigh)>/gi, "")
     .replace(/\|([a-zA-Z-]{1,12})\|/g, "$1")
     .replace(/\[[^\]]*\]/g, "")
@@ -696,14 +757,19 @@ function cleanDisplayDialogueText(raw: string): string {
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;!?])/g, "$1")
     .trim();
-  return scrubRadioClichesAndFiller(stripped);
+  const withoutSpeaker = stripLeadingSpeakerPrefix(withoutMarkup, hostNames);
+  return scrubRadioClichesAndFiller(withoutSpeaker);
 }
 
-function cleanStudioSpeechText(raw: string, fallbackDisplay: string): string | undefined {
+function cleanStudioSpeechText(
+  raw: string,
+  fallbackDisplay: string,
+  hostNames: string[] = [],
+): string | undefined {
   const source = raw.trim();
   if (!source) return undefined;
 
-  const cleaned = source
+  let cleaned = source
     .replace(/\[[^\]]*\]/g, "")
     .replace(/\*[^*]*\*/g, "")
     .replace(/<(?!\/?(?:laugh|gasp|breath)\b)[^>]*>/gi, "")
@@ -717,7 +783,22 @@ function cleanStudioSpeechText(raw: string, fallbackDisplay: string): string | u
         token === "right"
         ? `|${token}|`
         : inner.trim();
-    })
+    });
+
+  // Strip speaker prefixes even if preceded by a leading vocal cue like "|oh| Maya: ..."
+  const leadingCueMatch = cleaned.match(
+    /^((?:<(?:laugh|gasp|breath)>|\|(?:yeah|mhm|oh|uh-huh|right)\|)\s*)+(.*)$/i,
+  );
+  if (leadingCueMatch && leadingCueMatch[2]) {
+    const prefixEndIdx = cleaned.length - leadingCueMatch[2].length;
+    const cuePrefix = cleaned.slice(0, prefixEndIdx).trim();
+    const restStripped = stripLeadingSpeakerPrefix(leadingCueMatch[2], hostNames);
+    cleaned = `${cuePrefix} ${restStripped}`.trim();
+  } else {
+    cleaned = stripLeadingSpeakerPrefix(cleaned, hostNames);
+  }
+
+  cleaned = cleaned
     .replace(RADIO_CLICHE_PREFIX_REGEX, "")
     .replace(RADIO_CLICHE_PHRASE_REGEX, " ")
     .replace(/\s+/g, " ")
@@ -743,6 +824,7 @@ function sanitizeTurns(
     throw new Error("Host script returned an empty banter sequence.");
   }
 
+  const hostNames = [hostA.name, hostB.name];
   const normA = hostA.name.toLowerCase();
   const normB = hostB.name.toLowerCase();
   const sanitized: BanterTurn[] = [];
@@ -755,7 +837,7 @@ function sanitizeTurns(
       "text" in item &&
       typeof item.text === "string"
     ) {
-      const cleanText = cleanDisplayDialogueText(item.text);
+      const cleanText = cleanDisplayDialogueText(item.text, hostNames);
       if (!cleanText) continue;
 
       const rawSpeech =
@@ -763,7 +845,7 @@ function sanitizeTurns(
           ? item.speechText
           : "";
       const speechText = rawSpeech
-        ? cleanStudioSpeechText(rawSpeech, cleanText)
+        ? cleanStudioSpeechText(rawSpeech, cleanText, hostNames)
         : undefined;
 
       if (hostFormat === "solo") {
@@ -2358,7 +2440,12 @@ export async function generateBanterScript(
   );
 
   if (resolvedKind === "outro") {
-    const outroDossier = prev ? await fetchSmartTrackDossier(prev, 3400) : null;
+    const outroDossier = prev
+      ? await Promise.race([
+          fetchSmartTrackDossier(prev, 2800),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1700)),
+        ])
+      : null;
     const outroFacts = selectRotatedFacts(outroDossier, recentLines, 1);
     const outroResearchLine =
       outroFacts.length > 0
@@ -2491,17 +2578,35 @@ export async function generateBanterScript(
     : "";
 
   // Smart research on most breaks (intro, standard breaks, deep dives, bridges);
-  // keep Station IDs fast using any cached dossier nugget without blocking on network search.
+  // keep Station IDs fast and cap live research wait tightly while pre-warm finishes in the background.
   let nextDossier: TrackDossierEntry | null = null;
   let pairInsight: PairConnectionEntry | null = null;
   if (isStationId) {
     nextDossier = trackDossierCache.get(getDossierKey(next)) ?? null;
   } else {
-    const shouldCheckPair = Boolean(prev && (resolvedKind === "break" || Boolean(options.bridgeContext)));
+    const dossierBudgetMs = effectiveDeepDive
+      ? 3600
+      : resolvedKind === "intro"
+        ? 2100
+        : 1800;
+    const pairBudgetMs = effectiveDeepDive ? 2800 : 1500;
+    const shouldCheckPair = Boolean(
+      prev && (resolvedKind === "break" || Boolean(options.bridgeContext)),
+    );
     const [dossierRes, pairRes] = await Promise.all([
-      fetchSmartTrackDossier(next, effectiveDeepDive ? 5000 : 4200),
+      Promise.race([
+        fetchSmartTrackDossier(next, effectiveDeepDive ? 4200 : 3200),
+        new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), dossierBudgetMs),
+        ),
+      ]),
       shouldCheckPair && prev
-        ? fetchTrackPairingInsight(prev, next, 3400)
+        ? Promise.race([
+            fetchTrackPairingInsight(prev, next, effectiveDeepDive ? 3200 : 2600),
+            new Promise<null>((resolve) =>
+              setTimeout(() => resolve(null), pairBudgetMs),
+            ),
+          ])
         : Promise.resolve(null),
     ]);
     nextDossier = dossierRes;
@@ -2724,8 +2829,7 @@ export async function generateBanterScript(
         config: {
           systemInstruction: scriptSystemPrompt,
           thinkingConfig: {
-            thinkingLevel:
-              targetPacing === "short" ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
+            thinkingLevel: effectiveDeepDive ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
           },
           responseMimeType: "application/json",
           responseSchema: createTurnSchema(hostA, hostB, hostFormat),

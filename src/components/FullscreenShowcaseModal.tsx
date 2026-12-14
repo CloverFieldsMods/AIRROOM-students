@@ -31,6 +31,7 @@ import type {
   PlayerDeckMode,
   PressingVariant,
   ShopItemId,
+  StudioThemePreset,
   Track,
   VinylColorMode,
 } from "../types";
@@ -57,6 +58,7 @@ interface FullscreenShowcaseModalProps {
   failedArtIds: Record<string, boolean>;
   onArtError: (trackId: string) => void;
   palette: AlbumPalette;
+  themePreset?: StudioThemePreset;
   glowColor: string;
   isPlaying: boolean;
   isRecordSpinning: boolean;
@@ -164,6 +166,7 @@ export default function FullscreenShowcaseModal({
   failedArtIds,
   onArtError,
   palette,
+  themePreset = "auto",
   glowColor,
   isPlaying,
   isRecordSpinning,
@@ -391,6 +394,35 @@ export default function FullscreenShowcaseModal({
   );
   const stageHeightPx = Math.round(baseDeckH * stageScale);
 
+  const isDark = palette.isDarkAmbient;
+  const isAutoAlbumMatch = hasArt && themePreset === "auto";
+  const paletteCssVars = useMemo(
+    () =>
+      ({
+        "--ps-canvas": palette.canvas,
+        "--ps-cloud-1": palette.cloud1,
+        "--ps-cloud-2": palette.cloud2,
+        "--ps-cloud-3": palette.cloud3,
+        "--ps-ink": palette.ink,
+        "--ps-muted": palette.muted,
+        "--ps-accent": palette.accent,
+        "--ps-accent-ink": palette.accentInk,
+        "--ps-border": palette.border,
+        "--ps-glow": palette.glow,
+        "--ps-progress-from": palette.progressFrom,
+        "--ps-progress-to": palette.progressTo,
+      }) as React.CSSProperties,
+    [palette],
+  );
+  const inkText = isDark ? "text-[#F3EFE8]" : "text-[var(--ps-ink)]";
+  const secondaryText = isDark ? "text-[#DFD8CE]" : "text-[var(--ps-ink)]";
+  const mutedText = isDark ? "text-[#ABA4B6]" : "text-[var(--ps-muted)]";
+  const subtleText = isDark ? "text-[#8E8799]" : "text-[var(--ps-muted)]";
+  const hairlineBorder = isDark ? "border-white/[0.1]" : "border-black/[0.09]";
+  const glassBtn = isDark
+    ? "bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-[#F1ECE4] focus-visible:ring-white/60"
+    : "bg-black/[0.05] hover:bg-black/[0.1] border border-black/[0.1] text-[var(--ps-ink)] focus-visible:ring-black/40";
+
   const modalContent = (
     <AnimatePresence>
       {open && (
@@ -398,41 +430,47 @@ export default function FullscreenShowcaseModal({
           role="dialog"
           aria-modal="true"
           aria-label="Full screen vinyl and deck listening showcase"
+          data-ambient={isDark ? "dark" : "light"}
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={prefersReducedMotion ? undefined : { opacity: 0 }}
           transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-0 w-screen h-dvh z-50 overflow-hidden select-none flex flex-col justify-between bg-[#0B0A0F] text-[#F1ECE4]"
+          style={{
+            ...paletteCssVars,
+            backgroundColor: palette.canvas,
+            color: palette.ink,
+          }}
+          className="fixed inset-0 w-screen h-dvh z-50 overflow-hidden select-none flex flex-col justify-between theme-transition"
         >
-          {/* Low-glare cinematic ambient room backdrop */}
+          {/* Studio-Booth-Matched Adaptive Album Cover Backdrop */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            <div
-              className="absolute inset-0 transition-opacity duration-700"
-              style={{
-                background: hasArt
-                  ? `radial-gradient(ellipse 76% 62% at 50% 42%, ${glowColor} 0%, ${palette.progressFrom || "#2A2140"} 32%, rgba(11, 10, 15, 0.92) 72%, #09080D 100%)`
-                  : "radial-gradient(circle at 50% 44%, rgba(44, 36, 62, 0.68) 0%, rgba(10, 9, 14, 0.92) 68%, #07060A 100%)",
-                opacity: hasArt ? 0.48 : 1,
-              }}
-            />
-
-            {/* Secondary plinth warm horizon sheen */}
-            <div
-              className="absolute inset-x-0 bottom-0 h-[44%] transition-opacity duration-700"
-              style={{
-                background: `radial-gradient(ellipse 56% 60% at 50% 100%, ${palette.progressTo || glowColor} 0%, transparent 72%)`,
-                opacity: hasArt ? 0.16 : 0.08,
-              }}
-            />
-
-            {/* Soft matte vignette keeping luminance gentle on eyes */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  "radial-gradient(circle at 50% 44%, rgba(24, 20, 34, 0.22) 0%, rgba(10, 9, 14, 0.82) 70%, rgba(7, 6, 10, 0.96) 100%)",
-              }}
-            />
+            {isAutoAlbumMatch ? (
+              <>
+                <div
+                  className="absolute inset-0 transition-opacity duration-700"
+                  style={{
+                    background: isDark
+                      ? `radial-gradient(ellipse 75% 58% at 50% 22%, ${palette.glow} 0%, ${palette.progressFrom} 32%, rgba(12, 12, 18, 0.94) 76%), radial-gradient(circle at 82% 88%, ${palette.cloud2} 0%, transparent 56%)`
+                      : `radial-gradient(ellipse 75% 56% at 50% 14%, ${palette.glow} 0%, transparent 66%), radial-gradient(circle at 84% 88%, ${palette.progressTo} 0%, transparent 52%)`,
+                    opacity: isDark ? 0.65 : 0.28,
+                  }}
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-[44%] transition-opacity duration-700"
+                  style={{
+                    background: `radial-gradient(ellipse 56% 60% at 50% 100%, ${palette.progressTo || glowColor} 0%, transparent 72%)`,
+                    opacity: isDark ? 0.16 : 0.14,
+                  }}
+                />
+              </>
+            ) : (
+              <div
+                className="absolute inset-0 theme-transition"
+                style={{
+                  background: `radial-gradient(ellipse 76% 52% at 50% -6%, ${palette.cloud1} 0%, transparent 68%), radial-gradient(circle at 88% 92%, ${palette.cloud2} 0%, transparent 56%)`,
+                }}
+              />
+            )}
           </div>
 
           {/* Optional Warm Night comfort overlay */}
@@ -441,8 +479,9 @@ export default function FullscreenShowcaseModal({
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 z-20"
               style={{
-                background:
-                  "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.11) 0%, rgba(22, 13, 8, 0.42) 100%)",
+                background: isDark
+                  ? "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.11) 0%, rgba(22, 13, 8, 0.42) 100%)"
+                  : "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.14) 0%, rgba(170, 114, 58, 0.18) 100%)",
               }}
             />
           )}
@@ -458,19 +497,19 @@ export default function FullscreenShowcaseModal({
           >
             {/* Left: Quiet station identity */}
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="font-display text-sm sm:text-base font-medium tracking-tight text-[#EDE7DE] whitespace-nowrap truncate max-w-[160px] sm:max-w-[240px]">
+              <span className={`font-display text-sm sm:text-base font-medium tracking-tight whitespace-nowrap truncate max-w-[160px] sm:max-w-[240px] ${inkText}`}>
                 {displayStation}
               </span>
-              <span className="text-[#8E8799] text-xs hidden sm:inline" aria-hidden="true">
+              <span className={`text-xs hidden sm:inline ${subtleText}`} aria-hidden="true">
                 ·
               </span>
-              <span className="text-xs font-mono tabular-nums text-[#9B94A6] hidden sm:inline whitespace-nowrap">
+              <span className={`text-xs font-mono tabular-nums hidden sm:inline whitespace-nowrap ${mutedText}`}>
                 {displayFreq}
               </span>
-              <span className="text-[#8E8799] text-xs hidden md:inline" aria-hidden="true">
+              <span className={`text-xs hidden md:inline ${subtleText}`} aria-hidden="true">
                 ·
               </span>
-              <span className="text-xs text-[#9B94A6] hidden md:inline truncate max-w-[220px]">
+              <span className={`text-xs hidden md:inline truncate max-w-[220px] ${mutedText}`}>
                 {isFocusLocked && typeof studyRemainingSec === "number"
                   ? `Focus Lock · ${formatSec(studyRemainingSec)}`
                   : statusLine}
@@ -481,7 +520,11 @@ export default function FullscreenShowcaseModal({
             <div
               role="radiogroup"
               aria-label="Full screen deck look"
-              className="inline-flex items-center p-1 rounded-full bg-[#1B1822]/92 border border-white/[0.08] shrink-0"
+              className={`inline-flex items-center p-1 rounded-full border shrink-0 ${
+                isDark
+                  ? "bg-white/[0.07] border-white/[0.1]"
+                  : "bg-black/[0.05] border-black/[0.08]"
+              }`}
             >
               {DECK_OPTIONS.map(({ id, label, Icon }) => {
                 const active = deckMode === id;
@@ -502,10 +545,22 @@ export default function FullscreenShowcaseModal({
                           : label
                     }
                     onClick={() => onChangeDeckMode(id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: palette.accent,
+                            color: palette.accentInk,
+                          }
+                        : undefined
+                    }
                     className={
                       active
-                        ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#ECE6DC] text-[#141218] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ECE6DC]"
-                        : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#ABA4B6] hover:text-[#F1ECE4] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                        ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        : `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                            isDark
+                              ? "text-[#C7C0D1] hover:text-[#F1ECE4] focus-visible:ring-white/60"
+                              : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)] focus-visible:ring-black/40"
+                          }`
                     }
                   >
                     {!unlocked ? (
@@ -524,7 +579,7 @@ export default function FullscreenShowcaseModal({
               {!isNativeFullscreen && fullscreenBlockedByFrame && (
                 <span
                   title="This preview pane sits inside a browser frame that blocks full-monitor mode. Press F11 or switch to the standalone AIRROOM tab for true full screen."
-                  className="hidden xl:inline text-[11px] text-[#9E97AA] whitespace-nowrap mr-1"
+                  className={`hidden xl:inline text-[11px] whitespace-nowrap mr-1 ${mutedText}`}
                 >
                   Press F11 or open standalone tab for monitor view
                 </span>
@@ -535,7 +590,7 @@ export default function FullscreenShowcaseModal({
                   type="button"
                   onClick={onRequestMonitorFullscreen}
                   title="Expand across your full monitor"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.09] text-[#CFC8D8] hover:text-[#F1ECE4] text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${glassBtn}`}
                 >
                   <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
                   <span className="hidden sm:inline">Full Monitor</span>
@@ -546,11 +601,13 @@ export default function FullscreenShowcaseModal({
                 type="button"
                 aria-pressed={warmDim}
                 onClick={handleToggleWarmDim}
-                title={warmDim ? "Switch to Velvet Dark tone" : "Soften glare with Warm Night tint"}
+                title={warmDim ? "Switch to adaptive cover tone" : "Soften glare with Warm Night tint"}
                 className={
                   warmDim
-                    ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-300/18 border border-amber-200/30 text-amber-100 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70"
-                    : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.09] text-[#CFC8D8] hover:text-[#F1ECE4] text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                    ? isDark
+                      ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-300/18 border border-amber-200/30 text-amber-100 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70"
+                      : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-900/12 border border-amber-800/25 text-amber-950 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-800/40"
+                    : `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${glassBtn}`
                 }
               >
                 <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
@@ -562,7 +619,7 @@ export default function FullscreenShowcaseModal({
                 onClick={onExit}
                 aria-label="Exit Full Screen mode (Escape)"
                 title="Exit Full Screen (Esc / F)"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-[#F1ECE4] text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${glassBtn}`}
               >
                 <Minimize2 className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
                 <span>Exit</span>
@@ -578,43 +635,43 @@ export default function FullscreenShowcaseModal({
                 aria-label="Session details and liner notes"
                 aria-hidden={controlsIdle}
                 className={`hidden lg:flex flex-col text-left transition-opacity duration-700 ease-out ${
-                  controlsIdle ? "opacity-0 pointer-events-none" : "opacity-90"
+                  controlsIdle ? "opacity-0 pointer-events-none" : "opacity-95"
                 }`}
               >
-                <div className="space-y-3 border-t border-white/[0.08] pt-4">
+                <div className={`space-y-3 border-t pt-4 ${hairlineBorder}`}>
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-[11px] text-[#7E778B] shrink-0">
+                    <span className={`text-[11px] shrink-0 ${subtleText}`}>
                       {deckMode === "vinyl" ? "Pressing" : "Hardware"}
                     </span>
-                    <span className="text-xs font-medium text-[#DFD8CE] truncate text-right">
+                    <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
                       {hardwareLabel}
                     </span>
                   </div>
                   {activeEditionRarity && (
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="text-[11px] text-[#7E778B] shrink-0">Edition</span>
-                      <span className="text-xs font-medium text-[#DFD8CE] truncate text-right">
+                      <span className={`text-[11px] shrink-0 ${subtleText}`}>Edition</span>
+                      <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
                         {activeEditionRarity}
                         {selectedVariant ? " · Custom" : " · Auto Rarest"}
                       </span>
                     </div>
                   )}
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-[11px] text-[#7E778B] shrink-0">On Air</span>
-                    <span className="text-xs font-medium text-[#DFD8CE] truncate text-right">
+                    <span className={`text-[11px] shrink-0 ${subtleText}`}>On Air</span>
+                    <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
                       {hostsLabel}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-[11px] text-[#7E778B] shrink-0">Pacing</span>
-                    <span className="text-xs text-[#B6AFC2] truncate text-right">
+                    <span className={`text-[11px] shrink-0 ${subtleText}`}>Pacing</span>
+                    <span className={`text-xs truncate text-right ${mutedText}`}>
                       {pacingLabel}
                     </span>
                   </div>
                   {currentTrack?.genre && (
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="text-[11px] text-[#7E778B] shrink-0">Genre</span>
-                      <span className="text-xs text-[#B6AFC2] truncate text-right">
+                      <span className={`text-[11px] shrink-0 ${subtleText}`}>Genre</span>
+                      <span className={`text-xs truncate text-right ${mutedText}`}>
                         {currentTrack.genre}
                       </span>
                     </div>
@@ -622,8 +679,8 @@ export default function FullscreenShowcaseModal({
                 </div>
 
                 {/* Quiet Host Liner Note */}
-                <div className="mt-5 border-t border-white/[0.08] pt-4 space-y-2.5">
-                  <p className="text-[11px] font-medium text-[#7E778B]">
+                <div className={`mt-5 border-t pt-4 space-y-2.5 ${hairlineBorder}`}>
+                  <p className={`text-[11px] font-medium ${subtleText}`}>
                     {phase === "playing-break" ? "Studio Mic" : "Liner Notes"}
                   </p>
                   {recentHostTurns.length > 0 ? (
@@ -638,17 +695,21 @@ export default function FullscreenShowcaseModal({
                             key={`${idx}-${turn.host}`}
                             className={`text-xs leading-relaxed line-clamp-3 transition-opacity duration-200 ${
                               isLive
-                                ? "text-[#F1ECE4]"
+                                ? inkText
                                 : phase === "playing-break"
-                                  ? "text-[#8B8498]/70"
-                                  : "text-[#B6AFC2]/85"
+                                  ? `${mutedText} opacity-70`
+                                  : mutedText
                             }`}
                           >
                             <span
                               className={
                                 turnSlot === "B"
-                                  ? "font-semibold text-teal-300/90 mr-1.5"
-                                  : "font-semibold text-amber-200/90 mr-1.5"
+                                  ? isDark
+                                    ? "font-semibold text-teal-300/90 mr-1.5"
+                                    : "font-semibold text-teal-800 mr-1.5"
+                                  : isDark
+                                    ? "font-semibold text-amber-200/90 mr-1.5"
+                                    : "font-semibold text-amber-800 mr-1.5"
                               }
                             >
                               {turn.host}
@@ -659,7 +720,7 @@ export default function FullscreenShowcaseModal({
                       })}
                     </div>
                   ) : (
-                    <p className="text-xs leading-relaxed text-[#8E8799]">
+                    <p className={`text-xs leading-relaxed ${subtleText}`}>
                       {stationTagline.trim() ||
                         (banterMode === "chill"
                           ? "Uninterrupted vinyl room listening."
@@ -726,7 +787,9 @@ export default function FullscreenShowcaseModal({
                 {/* Subtle hairline grounding plane below hardware */}
                 <div
                   aria-hidden="true"
-                  className="w-full max-w-[480px] h-px bg-gradient-to-r from-transparent via-white/[0.12] to-transparent mb-3.5"
+                  className={`w-full max-w-[480px] h-px bg-gradient-to-r from-transparent to-transparent mb-3.5 ${
+                    isDark ? "via-white/[0.14]" : "via-black/[0.12]"
+                  }`}
                 />
 
                 {/* Calm Track Title, Unboxed Metadata & Always-Visible Groove Progress Rail */}
@@ -739,11 +802,11 @@ export default function FullscreenShowcaseModal({
                       exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
                       transition={{ duration: 0.24, ease: "easeOut" }}
                     >
-                      <h2 className="font-display text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight text-[#F3EFE8] leading-tight [text-wrap:balance]">
+                      <h2 className={`font-display text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight leading-tight [text-wrap:balance] ${inkText}`}>
                         {currentTrack?.title ?? displayStation}
                       </h2>
                       {subtitleParts && (
-                        <p className="mt-1.5 text-sm sm:text-[15px] text-[#A9A2B5] truncate">
+                        <p className={`mt-1.5 text-sm sm:text-[15px] truncate ${mutedText}`}>
                           {subtitleParts}
                         </p>
                       )}
@@ -753,17 +816,23 @@ export default function FullscreenShowcaseModal({
                   {/* Always-visible Groove Progress Rail */}
                   <div className="mt-4 w-full max-w-[460px] mx-auto">
                     <div className="flex items-center gap-3.5">
-                      <span className="text-[11px] font-mono tabular-nums text-[#C9C1D4] w-9 text-right shrink-0">
+                      <span className={`text-[11px] font-mono tabular-nums w-9 text-right shrink-0 ${secondaryText}`}>
                         {formatSec(currentTime)}
                       </span>
 
                       <div className="group relative h-6 flex-1 flex items-center">
-                        <div className="relative w-full h-[3px] group-hover:h-[5px] transition-[height] duration-200 rounded-full bg-white/[0.12]">
+                        <div
+                          className={`relative w-full h-[3px] group-hover:h-[5px] transition-[height] duration-200 rounded-full ${
+                            isDark ? "bg-white/[0.14]" : "bg-black/[0.12]"
+                          }`}
+                        >
                           {[25, 50, 75].map((tick) => (
                             <span
                               key={tick}
                               aria-hidden="true"
-                              className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-2 bg-white/18"
+                              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-2 ${
+                                isDark ? "bg-white/20" : "bg-black/20"
+                              }`}
                               style={{ left: `${tick}%` }}
                             />
                           ))}
@@ -778,10 +847,14 @@ export default function FullscreenShowcaseModal({
 
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#F8F5EE] transition-[left,transform] duration-150 group-hover:scale-125"
+                            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full transition-[left,transform] duration-150 group-hover:scale-125 ${
+                              isDark ? "bg-[#F8F5EE]" : "bg-[#18181B]"
+                            }`}
                             style={{
                               left: `${safeProgress}%`,
-                              boxShadow: `0 0 10px ${railToColor}, 0 0 3px rgba(255,255,255,0.9)`,
+                              boxShadow: `0 0 10px ${railToColor}, 0 0 3px ${
+                                isDark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.28)"
+                              }`,
                               opacity: safeProgress > 0 || isPlaying ? 1 : 0.45,
                             }}
                           />
@@ -801,7 +874,7 @@ export default function FullscreenShowcaseModal({
                         )}
                       </div>
 
-                      <span className="text-[11px] font-mono tabular-nums text-[#8E8799] w-9 text-left shrink-0">
+                      <span className={`text-[11px] font-mono tabular-nums w-9 text-left shrink-0 ${subtleText}`}>
                         {formatSec(duration)}
                       </span>
                     </div>
@@ -815,13 +888,17 @@ export default function FullscreenShowcaseModal({
                             animate={{ opacity: 1, y: 0 }}
                             exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
                             transition={{ duration: 0.2 }}
-                            className="lg:hidden text-xs text-[#DDD5C7] leading-relaxed line-clamp-2 max-w-md"
+                            className={`lg:hidden text-xs leading-relaxed line-clamp-2 max-w-md ${secondaryText}`}
                           >
                             <span
                               className={
                                 activeHostSlot === "B"
-                                  ? "font-semibold text-teal-300 mr-1.5"
-                                  : "font-semibold text-amber-200 mr-1.5"
+                                  ? isDark
+                                    ? "font-semibold text-teal-300 mr-1.5"
+                                    : "font-semibold text-teal-800 mr-1.5"
+                                  : isDark
+                                    ? "font-semibold text-amber-200 mr-1.5"
+                                    : "font-semibold text-amber-800 mr-1.5"
                               }
                             >
                               {activeTurn.host}:
@@ -834,12 +911,12 @@ export default function FullscreenShowcaseModal({
                             initial={prefersReducedMotion ? false : { opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={prefersReducedMotion ? undefined : { opacity: 0 }}
-                            className="text-[11px] text-[#9B94A6]"
+                            className={`text-[11px] ${mutedText}`}
                           >
                             {statusLine}
                           </motion.p>
                         ) : (
-                          <p className="text-[11px] font-mono tabular-nums text-[#7E778B]">
+                          <p className={`text-[11px] font-mono tabular-nums ${subtleText}`}>
                             {tracks.length > 0
                               ? `Track ${currentIndex + 1} of ${tracks.length}${
                                   duration > 0 ? ` · -${formatSec(remainingSec)} left` : ""
@@ -866,6 +943,7 @@ export default function FullscreenShowcaseModal({
                         selectedVariant={selectedVariant}
                         isLoadingDiscArt={isLoadingDiscArt}
                         isFocusLocked={isFocusLocked}
+                        isDarkAmbient={isDark}
                         accentHex={palette.progressFrom || glowColor}
                         onSelectVariant={onSelectVariant}
                         onResetAuto={onResetAuto}
@@ -893,6 +971,7 @@ export default function FullscreenShowcaseModal({
                       selectedVariant={selectedVariant}
                       isLoadingDiscArt={isLoadingDiscArt}
                       isFocusLocked={isFocusLocked}
+                      isDarkAmbient={isDark}
                       accentHex={palette.progressFrom || glowColor}
                       onSelectVariant={onSelectVariant}
                       onResetAuto={onResetAuto}
@@ -900,22 +979,22 @@ export default function FullscreenShowcaseModal({
                     />
 
                     {upNextTracks.length > 0 && (
-                      <div className="border-t border-white/[0.08] pt-3.5 space-y-2">
-                        <p className="text-[11px] font-medium text-[#8E8799]">Up Next</p>
+                      <div className={`border-t pt-3.5 space-y-2 ${hairlineBorder}`}>
+                        <p className={`text-[11px] font-medium ${subtleText}`}>Up Next</p>
                         <div className="space-y-1.5">
                           {upNextTracks.slice(0, 2).map(({ track: nextItem, number }) => (
                             <div
                               key={`${nextItem.id}-${number}`}
                               className="flex items-center gap-2.5 min-w-0"
                             >
-                              <span className="text-[10px] font-mono tabular-nums text-[#7E778B] w-4 shrink-0">
+                              <span className={`text-[10px] font-mono tabular-nums w-4 shrink-0 ${subtleText}`}>
                                 {String(number).padStart(2, "0")}
                               </span>
                               <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium text-[#DFD8CE] truncate">
+                                <p className={`text-xs font-medium truncate ${secondaryText}`}>
                                   {nextItem.title}
                                 </p>
-                                <p className="text-[10px] text-[#8E8799] truncate">
+                                <p className={`text-[10px] truncate ${subtleText}`}>
                                   {nextItem.artist}
                                 </p>
                               </div>
@@ -926,9 +1005,9 @@ export default function FullscreenShowcaseModal({
                     )}
                   </div>
                 ) : (
-                  <div className="border-t border-white/[0.08] pt-4 space-y-3">
+                  <div className={`border-t pt-4 space-y-3 ${hairlineBorder}`}>
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-medium text-[#8E8799]">
+                      <p className={`text-[11px] font-medium ${subtleText}`}>
                         {deckMode === "cassette"
                           ? `Cassette · Side ${cassetteSide}`
                           : "CD-DA · Up Next"}
@@ -937,7 +1016,7 @@ export default function FullscreenShowcaseModal({
                         <button
                           type="button"
                           onClick={onOpenJCard}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-[11px] font-medium text-[#F1ECE4] transition-colors whitespace-nowrap shrink-0"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${glassBtn}`}
                         >
                           <CassetteTape className="w-3 h-3" aria-hidden="true" />
                           <span>J-Card</span>
@@ -957,18 +1036,26 @@ export default function FullscreenShowcaseModal({
                                 src={nextItem.art}
                                 alt=""
                                 onError={() => onArtError(nextItem.id)}
-                                className="w-8 h-8 rounded-md object-cover shrink-0 border border-white/10"
+                                className={`w-8 h-8 rounded-md object-cover shrink-0 border ${
+                                  isDark ? "border-white/15" : "border-black/15"
+                                }`}
                               />
                             ) : (
-                              <div className="w-8 h-8 rounded-md bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 text-[10px] font-mono tabular-nums text-[#8E8799]">
+                              <div
+                                className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 text-[10px] font-mono tabular-nums ${
+                                  isDark
+                                    ? "bg-white/[0.06] border-white/10 text-[#8E8799]"
+                                    : "bg-black/[0.05] border-black/10 text-[var(--ps-muted)]"
+                                }`}
+                              >
                                 {String(number).padStart(2, "0")}
                               </div>
                             )}
                             <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium text-[#DFD8CE] truncate">
+                              <p className={`text-xs font-medium truncate ${secondaryText}`}>
                                 {nextItem.title}
                               </p>
-                              <p className="text-[10px] text-[#8E8799] truncate">
+                              <p className={`text-[10px] truncate ${subtleText}`}>
                                 {nextItem.artist}
                               </p>
                             </div>
@@ -976,7 +1063,7 @@ export default function FullscreenShowcaseModal({
                         ))}
                       </div>
                     ) : (
-                      <p className="text-xs text-[#8E8799]">
+                      <p className={`text-xs ${subtleText}`}>
                         Final track in this crate.
                       </p>
                     )}
@@ -1003,7 +1090,11 @@ export default function FullscreenShowcaseModal({
                 aria-pressed={isMuted}
                 aria-label={isMuted ? "Unmute audio (M)" : "Mute audio (M)"}
                 title={isMuted ? "Unmute (M)" : "Mute (M)"}
-                className="w-10 h-10 rounded-full flex items-center justify-center text-[#A9A2B5] hover:text-[#F1ECE4] hover:bg-white/[0.07] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
+                  isDark
+                    ? "text-[#A9A2B5] hover:text-[#F1ECE4] hover:bg-white/[0.08] focus-visible:ring-white/60"
+                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)] hover:bg-black/[0.06] focus-visible:ring-black/40"
+                }`}
               >
                 {isMuted ? (
                   <VolumeX className="w-4 h-4" aria-hidden="true" />
@@ -1019,7 +1110,11 @@ export default function FullscreenShowcaseModal({
                   onClick={() => onStepTrack(-1)}
                   aria-label="Previous track"
                   title="Previous track"
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-[#CFC8D8] hover:text-[#F1ECE4] hover:bg-white/[0.07] disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className={`w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
+                    isDark
+                      ? "text-[#CFC8D8] hover:text-[#F1ECE4] hover:bg-white/[0.08] focus-visible:ring-white/60"
+                      : "text-[var(--ps-ink)] hover:bg-black/[0.07] focus-visible:ring-black/40"
+                  }`}
                 >
                   <SkipBack className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1031,7 +1126,11 @@ export default function FullscreenShowcaseModal({
                 onClick={onTogglePlayPause}
                 aria-label={isPlaying ? "Pause playback (Space)" : "Play playback (Space)"}
                 title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-                className="w-13 h-13 rounded-full bg-[#ECE6DC] hover:bg-[#F5F0E8] text-[#141218] flex items-center justify-center disabled:opacity-40 shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ECE6DC]"
+                style={{
+                  backgroundColor: palette.accent,
+                  color: palette.accentInk,
+                }}
+                className="w-13 h-13 rounded-full flex items-center justify-center disabled:opacity-40 shadow-[0_8px_24px_rgba(0,0,0,0.28)] hover:brightness-105 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
               >
                 {isPlaying ? (
                   <Pause className="w-5 h-5 fill-current" aria-hidden="true" />
@@ -1047,7 +1146,11 @@ export default function FullscreenShowcaseModal({
                   onClick={() => onStepTrack(1)}
                   aria-label="Next track"
                   title="Next track"
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-[#CFC8D8] hover:text-[#F1ECE4] hover:bg-white/[0.07] disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className={`w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
+                    isDark
+                      ? "text-[#CFC8D8] hover:text-[#F1ECE4] hover:bg-white/[0.08] focus-visible:ring-white/60"
+                      : "text-[var(--ps-ink)] hover:bg-black/[0.07] focus-visible:ring-black/40"
+                  }`}
                 >
                   <SkipForward className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1058,7 +1161,11 @@ export default function FullscreenShowcaseModal({
                 onClick={onExit}
                 aria-label="Return to studio booth"
                 title="Return to Studio Booth (Esc)"
-                className="w-10 h-10 rounded-full flex items-center justify-center text-[#A9A2B5] hover:text-[#F1ECE4] hover:bg-white/[0.07] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
+                  isDark
+                    ? "text-[#A9A2B5] hover:text-[#F1ECE4] hover:bg-white/[0.08] focus-visible:ring-white/60"
+                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)] hover:bg-black/[0.06] focus-visible:ring-black/40"
+                }`}
               >
                 <Minimize2 className="w-4 h-4" aria-hidden="true" />
               </button>

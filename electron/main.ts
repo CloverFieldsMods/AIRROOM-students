@@ -288,11 +288,11 @@ async function createOrFocusMiniWindow(): Promise<boolean> {
 
   const win = new BrowserWindow({
     width: 420,
-    height: 184,
+    height: 244,
     minWidth: 340,
-    minHeight: 164,
+    minHeight: 210,
     maxWidth: 640,
-    maxHeight: 280,
+    maxHeight: 320,
     frame: false,
     resizable: true,
     alwaysOnTop: true,

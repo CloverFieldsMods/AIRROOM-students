@@ -9,7 +9,6 @@ import {
   Flame,
   Headphones,
   Lock,
-  LogIn,
   LogOut,
   SlidersHorizontal,
   Sparkles,
@@ -18,7 +17,6 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { User } from "firebase/auth";
 import {
   AMBIENT_CHANNELS,
   AMBIENT_MIX_PRESETS,
@@ -32,6 +30,7 @@ import type {
   AmbientChannelId,
   AmbientMixerConfig,
   ShopItemId,
+  StudentAccountUser,
   StudentProfile,
   StudioSettings,
 } from "../types";
@@ -41,16 +40,13 @@ interface SettingsViewProps {
   isWaitingForAudioGesture: boolean;
   onChangeAmbientConfig: (next: AmbientMixerConfig) => void;
   onUnlockAudioGesture: () => void;
-  authUser: User | null;
-  authReady: boolean;
-  isSigningIn: boolean;
+  authUser: StudentAccountUser | null;
   studentProfile: StudentProfile;
   studioSettings: StudioSettings;
   unlockedItems: readonly ShopItemId[];
   savedStationsCount: number;
   isFocusLocked: boolean;
   prefersReducedMotion: boolean | null;
-  onSignIn: () => void;
   onSignOut: () => void;
   onApplyStudioSettings: (next: StudioSettings) => void;
   onOpenCustomizer: () => void;
@@ -78,15 +74,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeAmbientConfig,
   onUnlockAudioGesture,
   authUser,
-  authReady,
-  isSigningIn,
   studentProfile,
   studioSettings,
   unlockedItems,
   savedStationsCount,
   isFocusLocked,
   prefersReducedMotion,
-  onSignIn,
   onSignOut,
   onApplyStudioSettings,
   onOpenCustomizer,
@@ -445,7 +438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Account
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ps-muted)]">
-                  {authUser ? "Cloud sync" : "Local save"}
+                  GitHub Account Sync
                 </p>
               </div>
               {authUser && (
@@ -463,37 +456,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[var(--ps-ink)] truncate">
-                    {authUser ? displayName : "Guest Student"}
+                    {displayName}
                   </p>
                   <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                    {authUser?.email || "Saved locally on this device"}
+                    {authUser?.email || "Synced student studio account"}
                   </p>
                 </div>
               </div>
 
-              {authUser ? (
-                <button
-                  type="button"
-                  disabled={isFocusLocked}
-                  onClick={onSignOut}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                >
-                  <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Sign Out</span>
-                </button>
-              ) : (
-                authReady && (
-                  <button
-                    type="button"
-                    disabled={isFocusLocked || isSigningIn}
-                    onClick={onSignIn}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                  >
-                    <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{isSigningIn ? "Signing in…" : "Sign In"}</span>
-                  </button>
-                )
-              )}
+              <button
+                type="button"
+                disabled={isFocusLocked}
+                onClick={onSignOut}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Sign Out</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">

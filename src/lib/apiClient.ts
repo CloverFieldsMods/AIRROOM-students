@@ -368,6 +368,48 @@ function pickFreshClientEntry<T>(
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+function escapeRegexLiteralClient(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function stripLeadingSpeakerPrefix(
+  raw: string,
+  hostNames: string[] = [],
+): string {
+  let current = raw.trim();
+  const candidates = Array.from(
+    new Set(
+      hostNames
+        .flatMap((name) => {
+          const trimmed = name.trim();
+          if (!trimmed) return [];
+          const firstWord = trimmed.split(/\s+/)[0] ?? "";
+          return firstWord.length >= 2 && firstWord.toLowerCase() !== trimmed.toLowerCase()
+            ? [trimmed, firstWord]
+            : [trimmed];
+        })
+        .concat(["Host A", "Host B", "Host", "Speaker 1", "Speaker 2", "Speaker A", "Speaker B", "DJ"]),
+    ),
+  )
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  if (candidates.length === 0) return current;
+
+  const namesAlt = candidates.map(escapeRegexLiteralClient).join("|");
+  const prefixRegex = new RegExp(
+    `^(?:\\*{1,2}|["'\\[]\\s*)?(?:DJ\\s+)?(?:${namesAlt})(?:\\s*\\])?\\*{0,2}\\s*(?::|(?:\\s*[—–-]\\s+))\\s*["']?`,
+    "i",
+  );
+
+  for (let pass = 0; pass < 3; pass++) {
+    const next = current.replace(prefixRegex, "").trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
 function buildDirectDeviceBreak(
   params: {
     prev: Track | null;
@@ -583,6 +625,31 @@ function buildDirectDeviceBreak(
   };
 }
 
+export async function prewarmBreakNotesSmart(tracks: Track[]): Promise<void> {
+  if (!hasBackendApi()) return;
+  const payloadTracks = tracks
+    .filter((t) => Boolean(t?.title?.trim() && t?.artist?.trim()))
+    .slice(0, 4)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      year: t.year,
+      genre: t.genre,
+    }));
+  if (payloadTracks.length === 0) return;
+  try {
+    await fetch(apiUrl("/api/prewarm-notes"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tracks: payloadTracks }),
+    });
+  } catch {
+    // Best-effort note warming
+  }
+}
+
 export async function generateBreakSmart(payload: {
   prev: Track | null;
   next: Track | null;
@@ -610,6 +677,9 @@ export async function generateBreakSmart(payload: {
   isPublicBooth?: boolean;
   studyContext?: StudyBreakContext | null;
 }): Promise<BreakResponse | null> {
+  const activeHosts = sanitizeHostDuo(payload.hosts);
+  const hostNames = [activeHosts[0].name, activeHosts[1].name];
+
   if (hasBackendApi()) {
     try {
       const response = await fetch(apiUrl("/api/break"), {
@@ -619,7 +689,16 @@ export async function generateBreakSmart(payload: {
       });
       const data = (await response.json()) as BreakResponse & { error?: string };
       if (response.ok && Array.isArray(data.turns) && data.turns.length > 0) {
-        return data;
+        return {
+          ...data,
+          turns: data.turns.map((turn) => ({
+            ...turn,
+            text: stripLeadingSpeakerPrefix(turn.text, hostNames),
+            ...(turn.speechText
+              ? { speechText: stripLeadingSpeakerPrefix(turn.speechText, hostNames) }
+              : {}),
+          })),
+        };
       }
       return null;
     } catch {

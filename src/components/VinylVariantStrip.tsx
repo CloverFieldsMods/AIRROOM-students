@@ -16,6 +16,7 @@ interface VinylVariantStripProps {
   selectedVariant: PressingVariant | null;
   isLoadingDiscArt?: boolean;
   isFocusLocked?: boolean;
+  isDarkAmbient?: boolean;
   accentHex?: string;
   onSelectVariant: (variant: PressingVariant) => void;
   onResetAuto: () => void;
@@ -76,6 +77,7 @@ export default function VinylVariantStrip({
   selectedVariant,
   isLoadingDiscArt = false,
   isFocusLocked = false,
+  isDarkAmbient = true,
   accentHex = "#2E6F5E",
   onSelectVariant,
   onResetAuto,
@@ -113,14 +115,31 @@ export default function VinylVariantStrip({
 
   if (variant === "stage") {
     return (
-      <div className="border-t border-white/[0.08] pt-4 text-left">
+      <div
+        className={`border-t pt-4 text-left ${
+          isDarkAmbient ? "border-white/[0.1]" : "border-black/[0.09]"
+        }`}
+      >
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[#8E8799]">
-              Pressing Editions
-              {sortedVariants.length > 0 ? ` · ${sortedVariants.length}` : ""}
+            <p
+              className={`text-[11px] font-medium flex items-center gap-1.5 ${
+                isDarkAmbient ? "text-[#A7A0B3]" : "text-[var(--ps-muted)]"
+              }`}
+            >
+              <span>Pressing Editions</span>
+              {sortedVariants.length > 0 && (
+                <span className="tabular-nums">· {sortedVariants.length}</span>
+              )}
+              {isLoadingDiscArt && sortedVariants.length > 0 && (
+                <span className="text-[10px] opacity-80">· Scanning…</span>
+              )}
             </p>
-            <p className="text-xs font-medium text-[#F1ECE4] truncate mt-0.5">
+            <p
+              className={`text-xs font-medium truncate mt-0.5 ${
+                isDarkAmbient ? "text-[#F3EFE8]" : "text-[var(--ps-ink)]"
+              }`}
+            >
               {activeTitle}
             </p>
           </div>
@@ -134,7 +153,11 @@ export default function VinylVariantStrip({
                   onResetAuto();
                 }}
                 title="Reset to rarest auto-picked pressing"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-[11px] font-medium text-[#E5DFD5] transition-colors whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isDarkAmbient
+                    ? "bg-white/[0.08] hover:bg-white/[0.15] text-[#EDE7DE]"
+                    : "bg-black/[0.06] hover:bg-black/[0.11] text-[var(--ps-ink)]"
+                }`}
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 <span>Auto</span>
@@ -147,7 +170,11 @@ export default function VinylVariantStrip({
                 vinylSfx.playSoftSwitch();
                 onOpenAllEditions();
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-[11px] font-medium text-[#F1ECE4] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 ${
+                isDarkAmbient
+                  ? "bg-white/[0.08] hover:bg-white/[0.15] border-white/[0.12] text-[#F1ECE4]"
+                  : "bg-black/[0.05] hover:bg-black/[0.1] border-black/[0.1] text-[var(--ps-ink)]"
+              }`}
             >
               <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
               <span>All</span>
@@ -155,21 +182,31 @@ export default function VinylVariantStrip({
           </div>
         </div>
 
-        {isLoadingDiscArt && sortedVariants.length <= 1 ? (
+        {isLoadingDiscArt && sortedVariants.length === 0 ? (
           <div className="space-y-2 py-1">
             {[0, 1, 2].map((skeleton) => (
               <div
                 key={skeleton}
-                className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl bg-white/[0.03] animate-pulse"
+                className={`flex items-center gap-2.5 px-2 py-1.5 rounded-xl animate-pulse ${
+                  isDarkAmbient ? "bg-white/[0.04]" : "bg-black/[0.04]"
+                }`}
               >
-                <span className="w-7 h-7 rounded-full bg-white/[0.09] shrink-0" />
-                <span className="h-3 flex-1 rounded bg-white/[0.07]" />
+                <span
+                  className={`w-7 h-7 rounded-full shrink-0 ${
+                    isDarkAmbient ? "bg-white/[0.1]" : "bg-black/[0.1]"
+                  }`}
+                />
+                <span
+                  className={`h-3 flex-1 rounded ${
+                    isDarkAmbient ? "bg-white/[0.08]" : "bg-black/[0.08]"
+                  }`}
+                />
               </div>
             ))}
           </div>
         ) : (
           <div className="space-y-1 max-h-[224px] overflow-y-auto studio-scroll pr-0.5">
-            {sortedVariants.slice(0, 10).map((item, idx) => {
+            {sortedVariants.map((item, idx) => {
               const selected = isSameVariant(item, selectedVariant, discInfo, idx);
               const appearance = variantToAppearance(item, accentHex);
               const showSlipmat =
@@ -191,13 +228,25 @@ export default function VinylVariantStrip({
                     vinylSfx.playSoftSwitch();
                     onSelectVariant(item);
                   }}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45 ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:opacity-45 ${
+                    isDarkAmbient
+                      ? "focus-visible:ring-white/60"
+                      : "focus-visible:ring-black/40"
+                  } ${
                     selected
-                      ? "bg-white/[0.11] border border-white/[0.18] text-[#F5F0E8]"
-                      : "border border-transparent text-[#B9B2C5] hover:bg-white/[0.05] hover:text-[#F1ECE4]"
+                      ? isDarkAmbient
+                        ? "bg-white/[0.13] border border-white/[0.22] text-[#F5F0E8]"
+                        : "bg-black/[0.08] border border-black/[0.15] text-[var(--ps-ink)]"
+                      : isDarkAmbient
+                        ? "border border-transparent text-[#C7C0D1] hover:bg-white/[0.06] hover:text-[#F1ECE4]"
+                        : "border border-transparent text-[var(--ps-muted)] hover:bg-black/[0.045] hover:text-[var(--ps-ink)]"
                   }`}
                 >
-                  <span className="relative w-7 h-7 rounded-full shrink-0 border border-white/40 overflow-hidden flex items-center justify-center">
+                  <span
+                    className={`relative w-7 h-7 rounded-full shrink-0 border overflow-hidden flex items-center justify-center ${
+                      isDarkAmbient ? "border-white/40" : "border-black/20"
+                    }`}
+                  >
                     {showSlipmat && (
                       <span
                         aria-hidden="true"
@@ -224,7 +273,11 @@ export default function VinylVariantStrip({
                     <span className="block text-xs font-medium truncate">
                       {item.label}
                     </span>
-                    <span className="block text-[10px] text-[#8E8799] truncate">
+                    <span
+                      className={`block text-[10px] truncate ${
+                        isDarkAmbient ? "text-[#9C95A8]" : "text-[var(--ps-muted)]"
+                      }`}
+                    >
                       {idx === 0 && isAutoMode
                         ? `${subLine} · Rarest`
                         : subLine}
@@ -242,7 +295,7 @@ export default function VinylVariantStrip({
   if (variant === "stage-mobile") {
     return (
       <div className="lg:hidden mt-3 w-full max-w-[460px] mx-auto flex items-center justify-center gap-2 overflow-x-auto studio-scroll py-1">
-        {sortedVariants.slice(0, 7).map((item, idx) => {
+        {sortedVariants.map((item, idx) => {
           const selected = isSameVariant(item, selectedVariant, discInfo, idx);
           const appearance = variantToAppearance(item, accentHex);
           const showSlipmat =
@@ -262,9 +315,15 @@ export default function VinylVariantStrip({
                 vinylSfx.playSoftSwitch();
                 onSelectVariant(item);
               }}
-              className={`relative w-8 h-8 rounded-full shrink-0 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              className={`relative w-8 h-8 rounded-full shrink-0 transition-transform focus-visible:outline-none focus-visible:ring-2 ${
+                isDarkAmbient
+                  ? "focus-visible:ring-white/70"
+                  : "focus-visible:ring-black/50"
+              } ${
                 selected
-                  ? "ring-2 ring-[#F1ECE4] ring-offset-2 ring-offset-[#0B0A0F] scale-110"
+                  ? isDarkAmbient
+                    ? "ring-2 ring-[#F1ECE4] ring-offset-2 ring-offset-black/40 scale-110"
+                    : "ring-2 ring-[var(--ps-ink)] ring-offset-2 ring-offset-[var(--ps-canvas)] scale-110"
                   : "opacity-80 hover:opacity-100 hover:scale-105"
               }`}
             >
@@ -299,7 +358,11 @@ export default function VinylVariantStrip({
             vinylSfx.playSoftSwitch();
             onOpenAllEditions();
           }}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/[0.08] border border-white/[0.12] text-[11px] font-medium text-[#F1ECE4] whitespace-nowrap shrink-0"
+          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+            isDarkAmbient
+              ? "bg-white/[0.08] border-white/[0.12] text-[#F1ECE4]"
+              : "bg-black/[0.05] border-black/[0.1] text-[var(--ps-ink)]"
+          }`}
         >
           <Disc3 className="w-3 h-3" aria-hidden="true" />
           <span>Editions</span>
@@ -324,6 +387,7 @@ export default function VinylVariantStrip({
           </p>
           <p className="text-[11px] text-[var(--ps-muted)] truncate">
             {boothMetaParts.join(" · ")}
+            {isLoadingDiscArt ? " · Finding more editions…" : ""}
           </p>
         </div>
 
@@ -356,7 +420,9 @@ export default function VinylVariantStrip({
             <Disc3 className="w-3.5 h-3.5 text-[var(--ps-muted)]" aria-hidden="true" />
             <span>
               All Editions
-              {sortedVariants.length > 0 ? ` (${sortedVariants.length})` : ""}
+              {sortedVariants.length > 0 ? (
+                <span className="tabular-nums"> ({sortedVariants.length})</span>
+              ) : null}
             </span>
           </button>
         </div>
@@ -431,12 +497,12 @@ export default function VinylVariantStrip({
           );
         })}
 
-        {isLoadingDiscArt && sortedVariants.length <= 2 && (
+        {isLoadingDiscArt && (
           <div
-            aria-label="Searching vinyl editions"
+            aria-label="Searching more vinyl editions"
             className="flex items-center gap-2 shrink-0"
           >
-            {[0, 1, 2].map((skeleton) => (
+            {(sortedVariants.length <= 2 ? [0, 1, 2] : [0, 1]).map((skeleton) => (
               <div
                 key={skeleton}
                 className="flex flex-col items-center gap-1 animate-pulse"

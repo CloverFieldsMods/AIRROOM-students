@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useId, useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   CassetteTape,
@@ -162,6 +162,8 @@ export default function PlayerDeckStage({
   onLockedDeckClick,
   hideTopControls = false,
 }: PlayerDeckStageProps) {
+  const tonearmUid = useId();
+  const tonearmGradId = `tonearmMetal-${tonearmUid.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const isStage = variant === "stage";
   const safeProgress = Number.isFinite(progressPercent)
     ? Math.max(0, Math.min(100, progressPercent))
@@ -505,7 +507,11 @@ export default function PlayerDeckStage({
                   >
                     <path
                       d="M 136 5 A 131 131 0 0 1 136 267"
-                      stroke="rgba(255,255,255,0.11)"
+                      stroke={
+                        palette.isDarkAmbient
+                          ? "rgba(255,255,255,0.14)"
+                          : "rgba(24,24,27,0.14)"
+                      }
                       strokeWidth="2.2"
                       strokeLinecap="round"
                     />
@@ -521,7 +527,11 @@ export default function PlayerDeckStage({
                           y1={y1}
                           x2={x2}
                           y2={y2}
-                          stroke="rgba(255,255,255,0.22)"
+                          stroke={
+                            palette.isDarkAmbient
+                              ? "rgba(255,255,255,0.28)"
+                              : "rgba(24,24,27,0.26)"
+                          }
                           strokeWidth="1"
                         />
                       );
@@ -574,7 +584,7 @@ export default function PlayerDeckStage({
               {/* Realistic Brushed S-Curve Tonearm */}
               <motion.div
                 aria-hidden="true"
-                className="hidden sm:block absolute -top-3 -right-7 w-28 h-48 pointer-events-none z-20"
+                className="block absolute -top-2.5 -right-5 sm:-top-3 sm:-right-7 w-24 h-40 sm:w-28 sm:h-48 pointer-events-none z-30"
                 style={{ transformOrigin: "82px 20px" }}
                 animate={{
                   rotate: vinylTonearmDeg,
@@ -589,13 +599,13 @@ export default function PlayerDeckStage({
                 <svg
                   viewBox="0 0 112 192"
                   fill="none"
-                  className="w-full h-full"
+                  className="w-full h-full drop-shadow-[0_4px_10px_rgba(0,0,0,0.42)]"
                 >
                   <defs>
-                    <linearGradient id="tonearmMetal" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id={tonearmGradId} x1="0" y1="0" x2="1" y2="1">
                       <stop offset="0%" stopColor="#FFFFFF" />
                       <stop offset="50%" stopColor="#D6CEE6" />
-                      <stop offset="100%" stopColor="#8A7BA6" />
+                      <stop offset="100%" stopColor="#7C6E99" />
                     </linearGradient>
                   </defs>
                   <rect
@@ -613,20 +623,27 @@ export default function PlayerDeckStage({
                     cy="20"
                     r="13"
                     fill="#F8F5FD"
-                    stroke="#C8BCDF"
+                    stroke="#8C7DA6"
                     strokeWidth="1.5"
                   />
                   <circle
                     cx="82"
                     cy="20"
                     r="7"
-                    fill="url(#tonearmMetal)"
-                    stroke="#6C5E82"
+                    fill={`url(#${tonearmGradId})`}
+                    stroke="#5B4E73"
                     strokeWidth="1"
                   />
                   <path
                     d="M82 24 C83 68 89 96 84 118 C80 134 76 142 74 152"
-                    stroke="url(#tonearmMetal)"
+                    stroke="#3C3252"
+                    strokeWidth="5.8"
+                    strokeLinecap="round"
+                    opacity="0.35"
+                  />
+                  <path
+                    d="M82 24 C83 68 89 96 84 118 C80 134 76 142 74 152"
+                    stroke={`url(#${tonearmGradId})`}
                     strokeWidth="4.2"
                     strokeLinecap="round"
                   />
@@ -643,7 +660,7 @@ export default function PlayerDeckStage({
                     height="23"
                     rx="3"
                     transform="rotate(8 71.5 161.5)"
-                    fill="var(--ps-accent)"
+                    fill={palette.accent || "var(--ps-accent)"}
                     stroke="#4D3E66"
                     strokeWidth="1.4"
                   />

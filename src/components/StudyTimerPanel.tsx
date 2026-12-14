@@ -136,7 +136,7 @@ export default function StudyTimerPanel({
   return (
     <section
       aria-label="Focus timer"
-      className="p-5 sm:p-6 flex flex-col justify-between gap-4.5 h-full"
+      className="p-5 flex flex-col gap-3.5"
     >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
@@ -175,12 +175,12 @@ export default function StudyTimerPanel({
 
       {/* Chronograph Countdown & Controls */}
       {phase === "idle" && (
-        <div className="space-y-4">
-          <div className="py-4.5 border-y border-[var(--ps-border)] text-center">
-            <div className="font-display text-4xl sm:text-[46px] xl:text-[52px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
+        <div className="space-y-3">
+          <div className="py-3.5 border-y border-[var(--ps-border)] text-center">
+            <div className="font-display text-4xl sm:text-[42px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(totalSeconds)}
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
+            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
                 {activeCourse ? activeCourse.title : "Focus Lock · 2c/min"}
@@ -285,8 +285,8 @@ export default function StudyTimerPanel({
       )}
 
       {(phase === "running" || phase === "paused") && (
-        <div className="space-y-4">
-          <div className="py-5 border-y border-[var(--ps-border)] text-center space-y-3">
+        <div className="space-y-3">
+          <div className="py-3.5 border-y border-[var(--ps-border)] text-center space-y-2.5">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ps-muted)]">
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
@@ -300,7 +300,7 @@ export default function StudyTimerPanel({
               </span>
             </div>
 
-            <div className="font-display text-4xl sm:text-[46px] xl:text-[52px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
+            <div className="font-display text-4xl sm:text-[42px] font-semibold tracking-tight font-mono tabular-nums leading-none text-[var(--ps-ink)]">
               {formatCountdown(remainingSeconds)}
             </div>
 
@@ -379,8 +379,8 @@ export default function StudyTimerPanel({
       )}
 
       {phase === "completed" && (
-        <div className="space-y-4">
-          <div className="py-5 border-y border-[var(--ps-border)] text-center space-y-1.5">
+        <div className="space-y-3">
+          <div className="py-3.5 border-y border-[var(--ps-border)] text-center space-y-1">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Session Complete</span>
@@ -415,7 +415,7 @@ export default function StudyTimerPanel({
       )}
 
       {/* Streak & Summary Footer */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ps-ink)]">
@@ -470,7 +470,7 @@ export default function StudyTimerPanel({
           </button>
         </div>
 
-        <div className="pt-2.5 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
+        <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--ps-muted)] font-mono tabular-nums">
           <span>{completedSessions} sessions · {totalStudyMinutes}m</span>
           {onOpenWrapped && (
             <button

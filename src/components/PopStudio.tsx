@@ -17,6 +17,8 @@ import {
   Coins,
   Disc,
   Disc3,
+  Eye,
+  EyeOff,
   Globe2,
   GripVertical,
   Headphones,
@@ -52,8 +54,6 @@ import {
   X,
   Youtube,
 } from "lucide-react";
-import { onAuthStateChanged, type User } from "firebase/auth";
-import { auth } from "../lib/firebase";
 import {
   DEFAULT_AMBIENT_PALETTE,
   extractAlbumPalette,
@@ -63,14 +63,13 @@ import {
   DEFAULT_HOST_DUO,
   computeBrowserSpeechProsody,
   getVoiceOption,
+  humanizeSpokenCueText,
   pickBrowserSpeechDuo,
   sanitizeHostDuo,
 } from "../lib/hosts";
 import {
   FREE_CUSTOM_PLAYLIST_LIMIT,
   createSavedStationEntry,
-  loadSavedStations,
-  persistSavedStations,
   sanitizePortableTracks,
 } from "../lib/savedStations";
 import { decodeSharedStationFromHash } from "../lib/stationShare";
@@ -85,7 +84,6 @@ import {
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
   SINGLE_TRACK_PRICE,
-  buildLockedWildcardFromOffer,
   calculateAlbumDiscount,
   classifyPressingTier,
   findMatchingCollectedAlbum,
@@ -95,7 +93,6 @@ import {
   isSameAlbumIdentity,
   isTrackOwnedInAlbum,
   loadCachedDailyStore,
-  loadGuestCollectedAlbums,
   MAX_DAILY_STORE_MANUAL_REFRESHES,
   MAX_PINNED_SHELF_ALBUMS,
   mergeTracksIntoTasteProfile,
@@ -105,31 +102,26 @@ import {
   resolveTrackPressingAccess,
   sanitizeDailyStoreState,
   saveCachedDailyStore,
-  saveGuestCollectedAlbums,
   sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import {
   batchReorderCloudCollectedAlbums,
+  checkGitHubVaultStatus,
   claimCloudStreakMilestone,
+  createDefaultStudentProfile,
   deleteCloudStation,
   enrichCloudCollectedAlbumMeta,
-  ensureCloudStudentProfile,
-  fetchCloudCollectedAlbums,
-  fetchCloudSavedStations,
-  fetchCloudStudentProfile,
-  fetchCloudStudySessions,
+  fetchCurrentStudentAccount,
+  getAccountAuthToken,
   grantCloudPromoCoins,
-  loadGuestStudentProfile,
-  loadGuestStudySessions,
   markCloudStarterPlaylistPicked,
   purchaseCloudAlbum,
   purchaseCloudSingleTrack,
   recordCloudDailyStoreRefresh,
   recordCloudStudyCompletion,
+  registerStudentAccountClient,
   saveCloudStation,
-  saveGuestStudentProfile,
-  saveGuestStudySessions,
-  signInStudentWithGoogle,
+  signInStudentAccountClient,
   signOutStudent,
   stampCloudAlbumMilestone,
   syncStarterPlaylistAlbumsToCloud,
@@ -138,16 +130,17 @@ import {
   updateCloudCourses,
   updateCloudStudentSettings,
   updateCloudTasteProfile,
+  type AccountHydrationPayload,
   type StudyCompletionMeta,
 } from "../lib/studentProfile";
 import {
   getDaysUntilExam,
   sanitizeCourseExamDate,
-  sanitizeMilestoneStamps,
   sanitizeStudentCourses,
 } from "../lib/courses";
 import { aggregateWeeklyWrappedSummary } from "../lib/wrapped";
 import {
+  STUDY_TIMER_PRESETS,
   calculateCoopBonusCoins,
   calculateStudyCoins,
   clampStudyMinutes,
@@ -181,6 +174,7 @@ import {
   lookupDiscArtSmart,
   lookupPlaylistSmart,
   lookupYoutubeMatchSmart,
+  prewarmBreakNotesSmart,
   resolveExportFetchUrl,
   resolveWebSocketUrl,
   searchSongsSmart,
@@ -264,6 +258,7 @@ import type {
   SavedStation,
   ShopItemId,
   SleeveMilestoneStamp,
+  StudentAccountUser,
   StudentProfile,
   StudioSettings,
   StudyBreakContext,
@@ -350,7 +345,6 @@ const STARTER_CRATES: Array<{
 
 const COMMENTARY_PAUSE_MS = 340;
 const INTRO_JINGLE_LEAD_MS = 950;
-const GUEST_MODE_STORAGE_KEY = "airroom-guest-mode-v1";
 
 function easeCosine(t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
@@ -583,26 +577,21 @@ function VoiceBars({
 export default function PopStudio() {
   const prefersReducedMotion = Boolean(useReducedMotion());
 
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<StudentAccountUser | null>(null);
+  const [isVaultConfigured, setIsVaultConfigured] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [guestMode, setGuestMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(GUEST_MODE_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authDisplayName, setAuthDisplayName] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
-    loadGuestStudentProfile(),
+    createDefaultStudentProfile(),
   );
-  const [studySessions, setStudySessions] = useState<StudySessionRecord[]>(() =>
-    loadGuestStudySessions(),
-  );
+  const [studySessions, setStudySessions] = useState<StudySessionRecord[]>([]);
   const [shopError, setShopError] = useState<string | null>(null);
-  const [collectedAlbums, setCollectedAlbums] = useState<CollectedAlbum[]>(() =>
-    loadGuestCollectedAlbums(),
-  );
+  const [collectedAlbums, setCollectedAlbums] = useState<CollectedAlbum[]>([]);
   const [isLoadingCollectedAlbums, setIsLoadingCollectedAlbums] = useState(false);
   const [dailyOffers, setDailyOffers] = useState<RecordStoreOffer[]>(() =>
     loadCachedDailyStore(getLocalDateKey()) ?? [],
@@ -671,19 +660,13 @@ export default function PopStudio() {
   const [fadeStage, setFadeStage] = useState<"in" | "out" | null>(null);
   const [turns, setTurns] = useState<BanterTurn[]>([]);
   const [hosts, setHosts] = useState<HostDuo>(loadSavedHosts);
-  const [studioSettings, setStudioSettings] = useState<StudioSettings>(() => {
-    const guest = loadGuestStudentProfile();
-    return sanitizeSettingsForEntitlements(
-      loadStudioSettings(),
-      guest.unlockedItems,
-    );
-  });
+  const [studioSettings, setStudioSettings] = useState<StudioSettings>(() =>
+    sanitizeSettingsForEntitlements(loadStudioSettings(), []),
+  );
   const [isHostModalOpen, setIsHostModalOpen] = useState(false);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
   const [isStationsModalOpen, setIsStationsModalOpen] = useState(false);
-  const [savedStations, setSavedStations] = useState<SavedStation[]>(() =>
-    loadSavedStations().slice(0, FREE_CUSTOM_PLAYLIST_LIMIT),
-  );
+  const [savedStations, setSavedStations] = useState<SavedStation[]>([]);
   const [shareCopied, setShareCopied] = useState(false);
   const [autoDjEnabled, setAutoDjEnabled] = useState(true);
   const [isFetchingAutoDj, setIsFetchingAutoDj] = useState(false);
@@ -934,6 +917,10 @@ export default function PopStudio() {
   const selectedPressingsRef = useRef<Record<string, PressingVariant>>(selectedPressings);
   const jCardLinerNoteRef = useRef<string>(jCardLinerNote);
   const attemptedDiscArtRef = useRef<Map<string, number>>(new Map());
+  const discInfoByAlbumKeyRef = useRef<
+    Map<string, { info: DiscArtInfo; isFull: boolean; fetchedAt: number }>
+  >(new Map());
+  const prewarmedNotesRef = useRef<Set<string>>(new Set());
   const detachModeRef = useRef(detachMode);
   const studyEndAtMsRef = useRef<number | null>(null);
   const unlockedItemsRef = useRef<ShopItemId[]>(studentProfile.unlockedItems);
@@ -948,8 +935,7 @@ export default function PopStudio() {
   studyMinutesRef.current = studyMinutes;
   const studyRemainingSecRef = useRef(studyRemainingSec);
   studyRemainingSecRef.current = studyRemainingSec;
-  const authUserRef = useRef<User | null>(authUser);
-  const guestModeRef = useRef<boolean>(guestMode);
+  const authUserRef = useRef<StudentAccountUser | null>(authUser);
   const hasPickedStarterPlaylist = Boolean(
     studentProfile.hasPickedStarterPlaylist,
   );
@@ -1040,7 +1026,6 @@ export default function PopStudio() {
   unlockedItemsRef.current = unlockedItems;
   isFocusLockedRef.current = isFocusLocked;
   authUserRef.current = authUser;
-  guestModeRef.current = guestMode;
   hasPickedStarterPlaylistRef.current = hasPickedStarterPlaylist;
   savedStationsRef.current = savedStations;
 
@@ -1328,271 +1313,154 @@ export default function PopStudio() {
     };
   }, []);
 
-  // Firebase Auth listener & Cloud Student Profile sync (Sign-in mandatory)
+  // Check GitHub account storage readiness once on mount
   useEffect(() => {
-    let activeSessionToken = 0;
-
-    const authUnsub = onAuthStateChanged(auth, (user) => {
-      activeSessionToken += 1;
-      const myToken = activeSessionToken;
-
-      setAuthUser(user);
-      setAuthReady(true);
-
-      if (user) {
-        guestModeRef.current = false;
-        setGuestMode(false);
-        try {
-          window.localStorage.removeItem(GUEST_MODE_STORAGE_KEY);
-        } catch {
-          // Ignore storage errors
-        }
+    let cancelled = false;
+    void checkGitHubVaultStatus().then((configured) => {
+      if (!cancelled) {
+        setIsVaultConfigured(configured);
       }
-
-      if (!user) {
-        if (guestModeRef.current) {
-          const guestProfile = loadGuestStudentProfile();
-          const guestSessions = loadGuestStudySessions();
-          const guestAlbums = loadGuestCollectedAlbums();
-          const guestStations = loadSavedStations().slice(
-            0,
-            FREE_CUSTOM_PLAYLIST_LIMIT,
-          );
-          const cleanGuestSettings = sanitizeSettingsForEntitlements(
-            guestProfile.settings,
-            guestProfile.unlockedItems,
-          );
-          setStudentProfile(guestProfile);
-          setStudySessions(guestSessions);
-          setCollectedAlbums(guestAlbums);
-          setSavedStations(guestStations);
-          setStudioSettings(cleanGuestSettings);
-          studioSettingsRef.current = cleanGuestSettings;
-          saveStudioSettings(cleanGuestSettings);
-          setIsLoadingCollectedAlbums(false);
-
-          if (guestProfile.hasPickedStarterPlaylist && tracksRef.current.length === 0) {
-            const starterStation = guestStations[0];
-            const fallbackAlbum =
-              guestAlbums.find((a) => a.isPinned) ?? guestAlbums[0];
-            if (starterStation && starterStation.tracks.length > 0) {
-              originalTracksRef.current = starterStation.tracks;
-              setTracks(starterStation.tracks);
-              tracksRef.current = starterStation.tracks;
-              setShowName(starterStation.showName);
-              setHosts(starterStation.hosts);
-              hostsRef.current = starterStation.hosts;
-              setCurrentIndex(0);
-              indexRef.current = 0;
-              setPhase("idle");
-              phaseRef.current = "idle";
-              setStudioView("booth");
-            } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
-              const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
-              originalTracksRef.current = albumTracks;
-              setTracks(albumTracks);
-              tracksRef.current = albumTracks;
-              setShowName(fallbackAlbum.title.slice(0, 64));
-              setCrateNote(
-                `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
-              );
-              setCurrentIndex(0);
-              indexRef.current = 0;
-              setPhase("idle");
-              phaseRef.current = "idle";
-              setStudioView("booth");
-            }
-          }
-          return;
-        }
-
-        const cleanDefault = sanitizeSettingsForEntitlements(
-          DEFAULT_STUDIO_SETTINGS,
-          [],
-        );
-        setStudentProfile({
-          uid: "guest",
-          displayName: "Student",
-          coins: 0,
-          totalStudyMinutes: 0,
-          completedSessions: 0,
-          unlockedItems: [],
-          settings: cleanDefault,
-          tasteProfile: {
-            topGenres: [],
-            topArtists: [],
-            preferredDecades: [],
-            recentSeeds: [],
-          },
-          dailyStoreState: {
-            dateKey: getLocalDateKey(),
-            purchasedOfferIds: [],
-            wildcardUsedDate: null,
-            lockedWildcard: null,
-          },
-          streakState: createDefaultStreakState(),
-          hasPickedStarterPlaylist: false,
-          courses: [],
-        });
-        setStudySessions([]);
-        setCollectedAlbums([]);
-        setSavedStations([]);
-        setTracks([]);
-        tracksRef.current = [];
-        originalTracksRef.current = [];
-        setCurrentIndex(0);
-        indexRef.current = 0;
-        setPhase("idle");
-        phaseRef.current = "idle";
-        setIsPlaying(false);
-        isPlayingRef.current = false;
-        setTurns([]);
-        setStudioSettings(cleanDefault);
-        studioSettingsRef.current = cleanDefault;
-        setBanterMode("every");
-        setAutoDjEnabled(true);
-        setIsLoadingCollectedAlbums(false);
-        setStudioView("input");
-        return;
-      }
-
-      void (async () => {
-        setIsLoadingCollectedAlbums(true);
-        setShopError(null);
-        try {
-          const initial = await ensureCloudStudentProfile(user);
-          if (myToken !== activeSessionToken) return;
-          let cloudReadWarning: string | null = null;
-          const [sessions, cloudStations, cloudAlbums] = await Promise.all([
-            fetchCloudStudySessions(user.uid).catch((err) => {
-              cloudReadWarning =
-                err instanceof Error ? err.message : "Could not load cloud study data.";
-              return [];
-            }),
-            fetchCloudSavedStations(user.uid).catch((err) => {
-              cloudReadWarning =
-                err instanceof Error ? err.message : "Could not load cloud stations.";
-              return [];
-            }),
-            fetchCloudCollectedAlbums(user.uid).catch((err) => {
-              cloudReadWarning =
-                err instanceof Error ? err.message : "Could not load cloud albums.";
-              return [];
-            }),
-          ]);
-          if (myToken !== activeSessionToken) return;
-          if (cloudReadWarning) {
-            setShopError(cloudReadWarning);
-          }
-
-          const inferredPicked =
-            initial.hasPickedStarterPlaylist ||
-            cloudStations.length > 0 ||
-            cloudAlbums.length > 0 ||
-            initial.completedSessions > 0;
-
-          if (inferredPicked && !initial.hasPickedStarterPlaylist) {
-            void markCloudStarterPlaylistPicked(user.uid).catch(() => {});
-          }
-
-          const resolvedProfile: StudentProfile = {
-            ...initial,
-            hasPickedStarterPlaylist: inferredPicked,
-          };
-
-          setStudentProfile(resolvedProfile);
-          const cleanCloudSettings = sanitizeSettingsForEntitlements(
-            resolvedProfile.settings,
-            resolvedProfile.unlockedItems,
-          );
-          setStudioSettings(cleanCloudSettings);
-          studioSettingsRef.current = cleanCloudSettings;
-          saveStudioSettings(cleanCloudSettings);
-
-          setStudySessions(sessions);
-          const boundedStations = cloudStations.slice(
-            0,
-            FREE_CUSTOM_PLAYLIST_LIMIT,
-          );
-          setSavedStations(boundedStations);
-
-          let resolvedAlbums = cloudAlbums;
-          if (boundedStations[0] && boundedStations[0].tracks.length > 0) {
-            const starterBackfill = groupTracksIntoStarterAlbums(
-              boundedStations[0].tracks,
-              user.uid,
-              cloudAlbums,
-              cloudAlbums.length,
-            );
-            if (starterBackfill.length > 0) {
-              resolvedAlbums = [...cloudAlbums, ...starterBackfill];
-              void syncStarterPlaylistAlbumsToCloud(user.uid, starterBackfill).catch(
-                () => {},
-              );
-            }
-          }
-          setCollectedAlbums(resolvedAlbums);
-
-          if (!resolvedProfile.hasPickedStarterPlaylist) {
-            if (tracksRef.current.length === 0) {
-              setStudioView("input");
-            }
-          } else if (tracksRef.current.length === 0) {
-            const starterStation = boundedStations[0];
-            const fallbackAlbum =
-              cloudAlbums.find((a) => a.isPinned) ?? cloudAlbums[0];
-            if (starterStation && starterStation.tracks.length > 0) {
-              originalTracksRef.current = starterStation.tracks;
-              setTracks(starterStation.tracks);
-              tracksRef.current = starterStation.tracks;
-              setShowName(starterStation.showName);
-              setHosts(starterStation.hosts);
-              hostsRef.current = starterStation.hosts;
-              setCurrentIndex(0);
-              indexRef.current = 0;
-              setPhase("idle");
-              phaseRef.current = "idle";
-              setStudioView("booth");
-            } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
-              const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
-              originalTracksRef.current = albumTracks;
-              setTracks(albumTracks);
-              tracksRef.current = albumTracks;
-              setShowName(fallbackAlbum.title.slice(0, 64));
-              setCrateNote(
-                `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
-              );
-              setCurrentIndex(0);
-              indexRef.current = 0;
-              setPhase("idle");
-              phaseRef.current = "idle";
-              setStudioView("booth");
-            } else {
-              setStudioView("shop");
-            }
-          }
-        } catch (err) {
-          setShopError(
-            err instanceof Error ? err.message : "Could not load cloud profile.",
-          );
-        } finally {
-          if (myToken === activeSessionToken) {
-            setIsLoadingCollectedAlbums(false);
-          }
-        }
-      })();
     });
-
     return () => {
-      activeSessionToken += 1;
-      authUnsub();
+      cancelled = true;
     };
   }, []);
 
-  // Refresh cloud profile via one-time getDoc when returning to an active tab
+  const resetSignedOutStudioState = useCallback(() => {
+    const cleanDefault = sanitizeSettingsForEntitlements(
+      DEFAULT_STUDIO_SETTINGS,
+      [],
+    );
+    authUserRef.current = null;
+    setAuthUser(null);
+    setStudentProfile(createDefaultStudentProfile());
+    setStudySessions([]);
+    setCollectedAlbums([]);
+    setSavedStations([]);
+    setTracks([]);
+    tracksRef.current = [];
+    originalTracksRef.current = [];
+    setCurrentIndex(0);
+    indexRef.current = 0;
+    setPhase("idle");
+    phaseRef.current = "idle";
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    setTurns([]);
+    setStudioSettings(cleanDefault);
+    studioSettingsRef.current = cleanDefault;
+    setBanterMode("every");
+    setAutoDjEnabled(true);
+    setIsLoadingCollectedAlbums(false);
+    setStudioView("input");
+  }, []);
+
+  const applyAccountHydration = useCallback(
+    (payload: AccountHydrationPayload, preserveView = false) => {
+      const user = payload.user;
+      authUserRef.current = user;
+      setAuthUser(user);
+      setShopError(null);
+
+      const sessions = payload.studySessions ?? [];
+      const cloudStations = (payload.savedStations ?? []).slice(
+        0,
+        FREE_CUSTOM_PLAYLIST_LIMIT,
+      );
+      const cloudAlbums = payload.collectedAlbums ?? [];
+
+      const inferredPicked =
+        payload.profile.hasPickedStarterPlaylist ||
+        cloudStations.length > 0 ||
+        cloudAlbums.length > 0 ||
+        payload.profile.completedSessions > 0;
+
+      if (inferredPicked && !payload.profile.hasPickedStarterPlaylist) {
+        void markCloudStarterPlaylistPicked().catch(() => {});
+      }
+
+      const resolvedProfile: StudentProfile = {
+        ...payload.profile,
+        hasPickedStarterPlaylist: inferredPicked,
+      };
+
+      setStudentProfile(resolvedProfile);
+      const cleanCloudSettings = sanitizeSettingsForEntitlements(
+        resolvedProfile.settings,
+        resolvedProfile.unlockedItems,
+      );
+      setStudioSettings(cleanCloudSettings);
+      studioSettingsRef.current = cleanCloudSettings;
+      saveStudioSettings(cleanCloudSettings);
+      setStudySessions(sessions);
+      setSavedStations(cloudStations);
+
+      let resolvedAlbums = cloudAlbums;
+      if (cloudStations[0] && cloudStations[0].tracks.length > 0) {
+        const starterBackfill = groupTracksIntoStarterAlbums(
+          cloudStations[0].tracks,
+          user.uid,
+          cloudAlbums,
+          cloudAlbums.length,
+        );
+        if (starterBackfill.length > 0) {
+          resolvedAlbums = [...cloudAlbums, ...starterBackfill];
+          void syncStarterPlaylistAlbumsToCloud(starterBackfill).catch(
+            () => {},
+          );
+        }
+      }
+      setCollectedAlbums(resolvedAlbums);
+      setIsLoadingCollectedAlbums(false);
+
+      if (preserveView) return;
+
+      if (!resolvedProfile.hasPickedStarterPlaylist) {
+        if (tracksRef.current.length === 0) {
+          setStudioView("input");
+        }
+      } else if (tracksRef.current.length === 0) {
+        const starterStation = cloudStations[0];
+        const fallbackAlbum =
+          resolvedAlbums.find((a) => a.isPinned) ?? resolvedAlbums[0];
+        if (starterStation && starterStation.tracks.length > 0) {
+          originalTracksRef.current = starterStation.tracks;
+          setTracks(starterStation.tracks);
+          tracksRef.current = starterStation.tracks;
+          setShowName(starterStation.showName);
+          setHosts(starterStation.hosts);
+          hostsRef.current = starterStation.hosts;
+          setCurrentIndex(0);
+          indexRef.current = 0;
+          setPhase("idle");
+          phaseRef.current = "idle";
+          setStudioView("booth");
+        } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
+          const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
+          originalTracksRef.current = albumTracks;
+          setTracks(albumTracks);
+          tracksRef.current = albumTracks;
+          setShowName(fallbackAlbum.title.slice(0, 64));
+          setCrateNote(
+            `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
+          );
+          setCurrentIndex(0);
+          indexRef.current = 0;
+          setPhase("idle");
+          phaseRef.current = "idle";
+          setStudioView("booth");
+        } else {
+          setStudioView("shop");
+        }
+      }
+    },
+    [],
+  );
+
+  // Refresh GitHub-synced student account when returning to an active tab
   const authUid = authUser?.uid ?? null;
   useEffect(() => {
-    if (!authReady || !authUid || !authUser) return;
+    if (!authUid || !authUser || !getAccountAuthToken()) return;
     let cancelled = false;
     let lastRefreshAt = Date.now();
 
@@ -1600,29 +1468,23 @@ export default function PopStudio() {
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastRefreshAt < 30_000) return;
       lastRefreshAt = Date.now();
-      void fetchCloudStudentProfile(authUser)
-        .then((cloudProfile) => {
-          if (cancelled || !cloudProfile) return;
-          setStudentProfile((prev) => ({
-            ...cloudProfile,
-            hasPickedStarterPlaylist:
-              cloudProfile.hasPickedStarterPlaylist ||
-              prev.hasPickedStarterPlaylist,
-          }));
-          const nextClean = sanitizeSettingsForEntitlements(
-            cloudProfile.settings,
-            cloudProfile.unlockedItems,
-          );
-          setStudioSettings(nextClean);
-          studioSettingsRef.current = nextClean;
-          saveStudioSettings(nextClean);
+      void fetchCurrentStudentAccount()
+        .then((hydration) => {
+          if (cancelled) return;
+          applyAccountHydration(hydration, true);
         })
         .catch((err) => {
-          if (!cancelled) {
-            setShopError(
-              err instanceof Error ? err.message : "Could not refresh cloud profile.",
+          if (cancelled) return;
+          if (!getAccountAuthToken()) {
+            resetSignedOutStudioState();
+            setAuthError(
+              err instanceof Error ? err.message : "Session expired. Please sign in again.",
             );
+            return;
           }
+          setShopError(
+            err instanceof Error ? err.message : "Could not refresh student account.",
+          );
         });
     };
 
@@ -1631,7 +1493,7 @@ export default function PopStudio() {
       cancelled = true;
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [authReady, authUid, authUser]);
+  }, [applyAccountHydration, authUid, authUser, resetSignedOutStudioState]);
 
   // Animate header coin pill when balance increases
   useEffect(() => {
@@ -1648,7 +1510,7 @@ export default function PopStudio() {
   // Ensure Pick Music & Arrange remain closed permanently after starter playlist lock
   useEffect(() => {
     if (
-      (authUser || guestMode) &&
+      authUser &&
       !isLoadingCollectedAlbums &&
       hasPickedStarterPlaylist &&
       !isPreBoothTimerOpen &&
@@ -1664,7 +1526,6 @@ export default function PopStudio() {
     }
   }, [
     authUser,
-    guestMode,
     collectedAlbums.length,
     hasPickedStarterPlaylist,
     isLoadingCollectedAlbums,
@@ -1747,72 +1608,18 @@ export default function PopStudio() {
       };
 
       if (activeUser) {
-        void recordCloudStudyCompletion(
-          activeUser.uid,
-          cleanMinutes,
-          seedStreak,
-          completionMeta,
-        )
-          .then(({ session, nextStreakState }) => {
+        void recordCloudStudyCompletion(cleanMinutes, completionMeta)
+          .then(({ session, profile }) => {
             setStudySessions((prev) => [session, ...prev].slice(0, 120));
-            setStudentProfile((prev) => ({
-              ...prev,
-              streakState: nextStreakState,
-            }));
+            setStudentProfile(profile);
           })
           .catch((err) => {
             setNotice(
               err instanceof Error
                 ? err.message
-                : "Could not save study session to cloud.",
+                : "Could not save study session to account.",
             );
           });
-      } else {
-        setStudentProfile((prev) => {
-          const updated: StudentProfile = {
-            ...prev,
-            coins: Math.min(1000000, prev.coins + earned),
-            totalStudyMinutes: prev.totalStudyMinutes + cleanMinutes,
-            completedSessions: prev.completedSessions + 1,
-            streakState: nextLocalStreak,
-          };
-          saveGuestStudentProfile(updated);
-          return updated;
-        });
-        const guestSession: StudySessionRecord = {
-          id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          uid: "guest",
-          durationMinutes: cleanMinutes,
-          coinsEarned: earned,
-          status: "completed",
-          completedAtMs: Date.now(),
-          ...(completionMeta.courseId ? { courseId: completionMeta.courseId } : {}),
-          ...(completionMeta.courseTitle
-            ? { courseTitle: completionMeta.courseTitle }
-            : {}),
-          ...(completionMeta.examDateIso
-            ? { examDateIso: completionMeta.examDateIso }
-            : {}),
-          ...(completionMeta.albumId ? { albumId: completionMeta.albumId } : {}),
-          ...(completionMeta.albumTitle
-            ? { albumTitle: completionMeta.albumTitle }
-            : {}),
-          ...(completionMeta.albumArtist
-            ? { albumArtist: completionMeta.albumArtist }
-            : {}),
-          ...(completionMeta.coopRoomId
-            ? { coopRoomId: completionMeta.coopRoomId }
-            : {}),
-          ...(coopBonusCoins > 0 && peerCount >= 1
-            ? { coopPeerCount: peerCount, coopBonusCoins }
-            : {}),
-          startedHour,
-        };
-        setStudySessions((prev) => {
-          const updated = [guestSession, ...prev].slice(0, 120);
-          saveGuestStudySessions(updated);
-          return updated;
-        });
       }
 
       if (
@@ -2423,6 +2230,46 @@ export default function PopStudio() {
     };
   }, [studioView, studioSettings.youtubeFullSongs, tracks, resolveYoutubeForTrack]);
 
+  const buildBreakCacheKey = useCallback(
+    (
+      kind: BreakKind,
+      prevTrack: Track | null,
+      nextTrack: Track | null,
+      deepDive: boolean,
+      overrides?: {
+        hosts?: HostDuo;
+        settings?: StudioSettings;
+        showLabel?: string;
+      },
+    ): string => {
+      const activeHosts = overrides?.hosts ?? hostsRef.current;
+      const activeSettings = overrides?.settings ?? studioSettingsRef.current;
+      const showLabel = overrides?.showLabel ?? showNameRef.current;
+      const hostSig = getHostSignature(activeHosts, activeSettings);
+      const isInLiveBooth = Boolean(liveRoomSessionRef.current || tunedRoomIdRef.current);
+      const effectiveIsPublicBooth = Boolean(
+        liveRoomSessionRef.current?.isPublic || tunedRoomMetaRef.current?.isPublic,
+      );
+      const audienceSig = isInLiveBooth
+        ? effectiveIsPublicBooth
+          ? "pub"
+          : "live"
+        : "";
+      const includeStudyCheckIn = activeSettings.studyCheckInsInBreaks !== false;
+      const timerPhase = studyTimerPhaseRef.current;
+      const activeStudyCourse = activeCourseRef.current;
+      const studySig = includeStudyCheckIn
+        ? `${activeStudyCourse?.title ?? ""}:${
+            timerPhase === "completed"
+              ? `done-${studentProfileRef.current.completedSessions}`
+              : "active"
+          }`
+        : "";
+      return `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
+    },
+    [],
+  );
+
   const getOrPrefetchBreak = useCallback(
     (
       _sessionId: number,
@@ -2440,7 +2287,6 @@ export default function PopStudio() {
       const trackCount = tracksRef.current.length;
       const activeHosts = hostsRef.current;
       const activeSettings = studioSettingsRef.current;
-      const hostSig = getHostSignature(activeHosts, activeSettings);
       const hasCallIn = Boolean(options?.callInNote);
       const skipCache = hasCallIn;
       const activeSessionRoom = liveRoomSessionRef.current;
@@ -2452,9 +2298,6 @@ export default function PopStudio() {
       const effectiveIsPublicBooth = Boolean(
         activeSessionRoom?.isPublic || tunedRoomMetaRef.current?.isPublic,
       );
-      const audienceSig = isInLiveBooth
-        ? `${effectiveIsPublicBooth ? "pub" : "live"}:${effectiveListenerCount ?? 1}`
-        : "";
       const activeStudyCourse = activeCourseRef.current;
       const timerPhase = studyTimerPhaseRef.current;
       const totalMins = clampStudyMinutes(studyMinutesRef.current);
@@ -2484,15 +2327,8 @@ export default function PopStudio() {
             currentStreak: profileSnap.streakState?.currentStreak ?? 0,
           }
         : null;
-      const studySig = studyContext
-        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase ?? ""}:${
-            studyContext.timerPhase === "completed"
-              ? `done-${studyContext.completedBlocks ?? 0}`
-              : Math.floor((studyContext.elapsedMinutes ?? 0) / 10)
-          }`
-        : "";
 
-      const cacheKey = `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
+      const cacheKey = buildBreakCacheKey(kind, prevTrack, nextTrack, deepDive);
       if (!skipCache) {
         const existing = breakCacheRef.current.get(cacheKey);
         if (existing) {
@@ -2589,7 +2425,7 @@ export default function PopStudio() {
       }
       return promise;
     },
-    [],
+    [buildBreakCacheKey],
   );
 
   const fetchMoreAutoDjTracks = useCallback(async (): Promise<number> => {
@@ -2651,7 +2487,6 @@ export default function PopStudio() {
       cancelPrefetchTimer();
       const list = tracksRef.current;
       const nextIdx = findNextPlayableIndex(currentIdx + 1, list);
-      const hostSig = getHostSignature(hostsRef.current, studioSettingsRef.current);
 
       if (nextIdx === -1) {
         if (autoDjEnabledRef.current) {
@@ -2680,7 +2515,7 @@ export default function PopStudio() {
                     "break",
                   );
                 }
-              }, 1_500);
+              }, 900);
             }
           }
           return;
@@ -2690,7 +2525,7 @@ export default function PopStudio() {
         const lastTrack = list[currentIdx] ?? null;
         if (!lastTrack) return;
 
-        const cacheKey = `${hostSig}|outro:${showNameRef.current}:${lastTrack.id}->end::std`;
+        const cacheKey = buildBreakCacheKey("outro", lastTrack, null, false);
         if (breakCacheRef.current.has(cacheKey)) return;
 
         prefetchTimerRef.current = window.setTimeout(() => {
@@ -2708,7 +2543,7 @@ export default function PopStudio() {
               "outro",
             );
           }
-        }, 1_500);
+        }, 900);
         return;
       }
 
@@ -2731,12 +2566,17 @@ export default function PopStudio() {
         upcomingKind === "station-id"
           ? false
           : shouldUseDeepDive(nextIdx, modeRef.current, list);
-      const cacheKey = `${hostSig}|${upcomingKind}:${showNameRef.current}:${prevTrack?.id ?? "start"}->${nextTrack.id}:${nextTrack.requestNote ?? ""}::${deepDive ? "deep" : "std"}`;
+      const cacheKey = buildBreakCacheKey(
+        upcomingKind,
+        prevTrack,
+        nextTrack,
+        deepDive,
+      );
       if (breakCacheRef.current.has(cacheKey)) {
         return;
       }
 
-      // Prefetch upcoming track audio loudness + break 1.5s into playback so transitions are instant & leveled
+      // Prefetch upcoming track audio loudness + break quickly into playback so transitions are instant & leveled
       prefetchTimerRef.current = window.setTimeout(() => {
         prefetchTimerRef.current = null;
         if (
@@ -2753,9 +2593,10 @@ export default function PopStudio() {
             upcomingKind,
           );
         }
-      }, 1_500);
+      }, 900);
     },
     [
+      buildBreakCacheKey,
       cancelPrefetchTimer,
       fetchMoreAutoDjTracks,
       findNextPlayableIndex,
@@ -2763,7 +2604,7 @@ export default function PopStudio() {
     ],
   );
 
-  // Pre-warm opening Show Intro and first track loudness while user views/arranges the crate
+  // Pre-warm opening Show Intro and track research notes as soon as tracks enter the crate
   const firstPlayableTrack = useMemo(
     () =>
       tracks.find((t) => canPlayTrack(t, studioSettings.youtubeFullSongs)) ??
@@ -2777,7 +2618,31 @@ export default function PopStudio() {
   );
 
   useEffect(() => {
-    if (studioView !== "arrange" || !firstPlayableTrack) {
+    if (tracks.length === 0) return;
+    const headTracks = tracks.slice(0, 4);
+    const sig = headTracks.map((t) => `${t.title}::${t.artist}`).join("|");
+    if (!sig || prewarmedNotesRef.current.has(sig)) return;
+    prewarmedNotesRef.current.add(sig);
+    if (prewarmedNotesRef.current.size > 30) {
+      const oldest = prewarmedNotesRef.current.values().next().value;
+      if (oldest) prewarmedNotesRef.current.delete(oldest);
+    }
+    const timer = window.setTimeout(() => {
+      void prewarmBreakNotesSmart(headTracks);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [tracks]);
+
+  useEffect(() => {
+    if (!firstPlayableTrack) return;
+    const canPrewarmView =
+      isPreBoothTimerOpen ||
+      studioView === "arrange" ||
+      studioView === "choose" ||
+      studioView === "input";
+    if (!canPrewarmView) {
       return;
     }
     prefetchTrackLoudness(firstPlayableTrack);
@@ -2791,11 +2656,22 @@ export default function PopStudio() {
       banterMode,
       tracks,
     );
-    const cacheKey = `${getHostSignature(hosts, studioSettings)}|intro:${effectiveShowName}:${"start"}->${firstPlayableTrack.id}:${deepDive ? "deep" : "std"}`;
+    const cacheKey = buildBreakCacheKey(
+      "intro",
+      null,
+      firstPlayableTrack,
+      deepDive,
+      {
+        hosts,
+        settings: studioSettings,
+        showLabel: effectiveShowName,
+      },
+    );
     if (breakCacheRef.current.has(cacheKey)) {
       return;
     }
 
+    const delayMs = isPreBoothTimerOpen ? 200 : 1_100;
     const timer = window.setTimeout(() => {
       if (sessionIdRef.current === activeSession) {
         void getOrPrefetchBreak(
@@ -2807,13 +2683,14 @@ export default function PopStudio() {
           "intro",
         );
       }
-    }, 1_800);
+    }, delayMs);
 
     return () => {
       window.clearTimeout(timer);
     };
   }, [
     studioView,
+    isPreBoothTimerOpen,
     banterUnlocked,
     banterMode,
     effectiveShowName,
@@ -2822,6 +2699,7 @@ export default function PopStudio() {
     tracks,
     firstPlayableTrack,
     firstPlayableIndex,
+    buildBreakCacheKey,
     getOrPrefetchBreak,
   ]);
 
@@ -3263,12 +3141,10 @@ export default function PopStudio() {
         const estimatedMs = Math.max(2400, wordCount * 480);
         const hardMaxMs = Math.max(12_000, wordCount * 950 + 6000);
 
-        const cleanSpoken = (turn.speechText || turn.text)
-          .replace(/<(?:laugh|chuckle)>/gi, "Haha, ")
-          .replace(/<[^>]+>/g, "")
-          .replace(/\|([^|]+)\|/g, "$1")
-          .replace(/\s+/g, " ")
-          .trim();
+        const cleanSpoken = humanizeSpokenCueText(
+          turn.speechText || turn.text,
+          [activeHosts[0].name, activeHosts[1].name],
+        );
 
         await new Promise<void>((resolve) => {
           let settled = false;
@@ -3958,16 +3834,9 @@ export default function PopStudio() {
     );
     if (!changed) return;
     tasteProfileRef.current = nextTaste;
-    setStudentProfile((prev) => {
-      const updated = { ...prev, tasteProfile: nextTaste };
-      if (!authUserRef.current) {
-        saveGuestStudentProfile(updated);
-      }
-      return updated;
-    });
-    const activeUser = authUserRef.current;
-    if (activeUser) {
-      void updateCloudTasteProfile(activeUser.uid, nextTaste).catch(() => {});
+    setStudentProfile((prev) => ({ ...prev, tasteProfile: nextTaste }));
+    if (authUserRef.current) {
+      void updateCloudTasteProfile(nextTaste).catch(() => {});
     }
   }, []);
 
@@ -4616,31 +4485,21 @@ export default function PopStudio() {
     const wasStarterPending = !hasPickedStarterPlaylistRef.current;
     if (wasStarterPending) {
       hasPickedStarterPlaylistRef.current = true;
-      setStudentProfile((prev) => {
-        const next = {
-          ...prev,
-          hasPickedStarterPlaylist: true,
-        };
-        if (!authUserRef.current) {
-          saveGuestStudentProfile(next);
-        }
-        return next;
-      });
+      setStudentProfile((prev) => ({
+        ...prev,
+        hasPickedStarterPlaylist: true,
+      }));
       const activeUser = authUserRef.current;
-      const starterAlbums = groupTracksIntoStarterAlbums(
-        list,
-        activeUser?.uid ?? "guest",
-        collectedAlbumsRef.current,
-        collectedAlbumsRef.current.length,
-      );
+      const starterAlbums = activeUser
+        ? groupTracksIntoStarterAlbums(
+            list,
+            activeUser.uid,
+            collectedAlbumsRef.current,
+            collectedAlbumsRef.current.length,
+          )
+        : [];
       if (starterAlbums.length > 0) {
-        setCollectedAlbums((prev) => {
-          const next = [...prev, ...starterAlbums];
-          if (!activeUser) {
-            saveGuestCollectedAlbums(next);
-          }
-          return next;
-        });
+        setCollectedAlbums((prev) => [...prev, ...starterAlbums]);
       }
       let autoEntry: ReturnType<typeof createSavedStationEntry> = null;
       if (savedStationsRef.current.length === 0) {
@@ -4653,24 +4512,27 @@ export default function PopStudio() {
           settings: studioSettingsRef.current,
         });
         if (autoEntry) {
-          const bounded = [autoEntry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
-          setSavedStations(bounded);
-          persistSavedStations(bounded);
+          setSavedStations([autoEntry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT));
         }
       }
       if (activeUser) {
         void (async () => {
           try {
-            await ensureCloudStudentProfile(activeUser);
-            await markCloudStarterPlaylistPicked(activeUser.uid);
+            await markCloudStarterPlaylistPicked();
             if (autoEntry) {
-              await saveCloudStation(activeUser.uid, autoEntry);
+              const syncedStations = await saveCloudStation(autoEntry);
+              setSavedStations(syncedStations.slice(0, FREE_CUSTOM_PLAYLIST_LIMIT));
             }
             if (starterAlbums.length > 0) {
-              await syncStarterPlaylistAlbumsToCloud(activeUser.uid, starterAlbums);
+              const syncedAlbums = await syncStarterPlaylistAlbumsToCloud(starterAlbums);
+              setCollectedAlbums(syncedAlbums);
             }
-          } catch {
-            // Firestore errors are already reported with context by handleFirestoreError
+          } catch (err) {
+            setShopError(
+              err instanceof Error
+                ? err.message
+                : "Could not save starter playlist to your account.",
+            );
           }
         })();
       }
@@ -4705,12 +4567,30 @@ export default function PopStudio() {
       studyTimerPhaseRef.current === "paused";
     if (!alreadyInBooth && !hasActiveTimer) {
       pendingBoothAutoPlayRef.current = true;
+      // Immediately pre-warm the opening Show Intro while the student chooses their study timer
+      const firstIdx = findNextPlayableIndex(0, list);
+      if (
+        firstIdx !== -1 &&
+        banterUnlocked &&
+        modeRef.current !== "chill" &&
+        list[firstIdx]
+      ) {
+        const deepDiveIntro = shouldUseDeepDive(firstIdx, modeRef.current, list);
+        void getOrPrefetchBreak(
+          sessionIdRef.current,
+          firstIdx,
+          null,
+          list[firstIdx],
+          deepDiveIntro,
+          "intro",
+        );
+      }
       setIsPreBoothTimerOpen(true);
       return;
     }
     setStudioView("booth");
     await startPlaybackAt(0, true, null, list);
-  }, [clearRecordedMix, startPlaybackAt]);
+  }, [clearRecordedMix, findNextPlayableIndex, getOrPrefetchBreak, startPlaybackAt]);
 
   const handleApplyHosts = useCallback(
     (nextHosts: HostDuo, nextFormat: HostFormat) => {
@@ -4729,10 +4609,8 @@ export default function PopStudio() {
       const activeUser = authUserRef.current;
       if (activeUser) {
         void updateCloudStudentSettings(
-          activeUser.uid,
           activeUser.displayName || "Student",
           updated,
-          unlockedItemsRef.current,
         ).catch(() => {});
       }
       try {
@@ -4768,19 +4646,12 @@ export default function PopStudio() {
       studioSettingsRef.current = cleanSettings;
       saveStudioSettings(cleanSettings);
       const activeUser = authUserRef.current;
+      setStudentProfile((prev) => ({ ...prev, settings: cleanSettings }));
       if (activeUser) {
         void updateCloudStudentSettings(
-          activeUser.uid,
           activeUser.displayName || "Student",
           cleanSettings,
-          unlockedItemsRef.current,
         ).catch(() => {});
-      } else {
-        setStudentProfile((prev) => {
-          const updated = { ...prev, settings: cleanSettings };
-          saveGuestStudentProfile(updated);
-          return updated;
-        });
       }
       breakCacheRef.current.clear();
       breakRoundNonceRef.current += 1;
@@ -4822,10 +4693,8 @@ export default function PopStudio() {
     const activeUser = authUserRef.current;
     if (activeUser) {
       void updateCloudStudentSettings(
-        activeUser.uid,
         activeUser.displayName || "Student",
         updated,
-        unlockedItemsRef.current,
       ).catch(() => {});
     }
   }, []);
@@ -5087,6 +4956,27 @@ export default function PopStudio() {
         }
         cursor += delta;
       }
+    },
+    [startPlaybackAt],
+  );
+
+  const handleSelectBoothTrack = useCallback(
+    (targetIndex: number) => {
+      if (
+        isFocusLockedRef.current ||
+        tunedRoomIdRef.current !== null ||
+        phaseRef.current === "loading-break"
+      ) {
+        return;
+      }
+      const list = tracksRef.current;
+      const target = list[targetIndex];
+      if (!target) return;
+      if (!canPlayTrack(target, studioSettingsRef.current.youtubeFullSongs)) {
+        return;
+      }
+      vinylSfx.playSoftSwitch();
+      void startPlaybackAt(targetIndex, false, list[indexRef.current] ?? null);
     },
     [startPlaybackAt],
   );
@@ -5722,18 +5612,13 @@ export default function PopStudio() {
       }
       if (access.matchedAlbum) {
         const nextSpec = pressingVariantToSpec(variant);
-        setCollectedAlbums((prev) => {
-          const next = prev.map((a) =>
+        setCollectedAlbums((prev) =>
+          prev.map((a) =>
             a.id === access.matchedAlbum!.id ? { ...a, pressing: nextSpec } : a,
-          );
-          if (!authUserRef.current) {
-            saveGuestCollectedAlbums(next);
-          }
-          return next;
-        });
-        const activeUser = authUserRef.current;
-        if (activeUser) {
-          void updateCloudCollectedAlbum(activeUser.uid, access.matchedAlbum.id, {
+          ),
+        );
+        if (authUserRef.current) {
+          void updateCloudCollectedAlbum(access.matchedAlbum.id, {
             pressing: nextSpec,
           }).catch(() => {});
         }
@@ -5786,16 +5671,14 @@ export default function PopStudio() {
         if (activeUser && prev.length >= FREE_CUSTOM_PLAYLIST_LIMIT) {
           for (const oldStation of prev) {
             if (oldStation.id !== entry.id) {
-              void deleteCloudStation(activeUser.uid, oldStation.id).catch(() => {});
+              void deleteCloudStation(oldStation.id).catch(() => {});
             }
           }
         }
-        const updated = [entry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
-        persistSavedStations(updated);
-        return updated;
+        return [entry].slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
       });
       if (activeUser) {
-        void saveCloudStation(activeUser.uid, entry).catch(() => {});
+        void saveCloudStation(entry).catch(() => {});
       }
       setNotice(`Saved "${entry.name}" to your 1 free custom playlist slot.`);
     },
@@ -5803,14 +5686,9 @@ export default function PopStudio() {
   );
 
   const handleDeleteSavedStation = useCallback((id: string) => {
-    setSavedStations((prev) => {
-      const updated = prev.filter((item) => item.id !== id);
-      persistSavedStations(updated);
-      return updated;
-    });
-    const activeUser = authUserRef.current;
-    if (activeUser) {
-      void deleteCloudStation(activeUser.uid, id).catch(() => {});
+    setSavedStations((prev) => prev.filter((item) => item.id !== id));
+    if (authUserRef.current) {
+      void deleteCloudStation(id).catch(() => {});
     }
   }, []);
 
@@ -6017,22 +5895,14 @@ export default function PopStudio() {
         createdAtMs: Date.now(),
       };
       const nextCourses = sanitizeStudentCourses([...existing, newCourse]);
-      setStudentProfile((prev) => {
-        const updated = { ...prev, courses: nextCourses };
-        if (!authUserRef.current) {
-          saveGuestStudentProfile(updated);
-        }
-        return updated;
-      });
+      setStudentProfile((prev) => ({ ...prev, courses: nextCourses }));
       setSelectedCourseId(newCourse.id);
       if (authUserRef.current) {
-        void updateCloudCourses(authUserRef.current.uid, nextCourses).catch(
-          (err) => {
-            setNotice(
-              err instanceof Error ? err.message : "Could not save course.",
-            );
-          },
-        );
+        void updateCloudCourses(nextCourses).catch((err) => {
+          setNotice(
+            err instanceof Error ? err.message : "Could not save course.",
+          );
+        });
       }
     },
     [],
@@ -6041,18 +5911,10 @@ export default function PopStudio() {
   const handleDeleteCourse = useCallback((courseId: string) => {
     const existing = studentProfileRef.current.courses ?? [];
     const nextCourses = existing.filter((c) => c.id !== courseId);
-    setStudentProfile((prev) => {
-      const updated = { ...prev, courses: nextCourses };
-      if (!authUserRef.current) {
-        saveGuestStudentProfile(updated);
-      }
-      return updated;
-    });
+    setStudentProfile((prev) => ({ ...prev, courses: nextCourses }));
     setSelectedCourseId((prev) => (prev === courseId ? null : prev));
     if (authUserRef.current) {
-      void updateCloudCourses(authUserRef.current.uid, nextCourses).catch(
-        () => {},
-      );
+      void updateCloudCourses(nextCourses).catch(() => {});
     }
   }, []);
 
@@ -6063,7 +5925,7 @@ export default function PopStudio() {
       const album = collectedAlbumsRef.current.find(
         (a) => a.id === targetRef.id,
       );
-      if (!album) return false;
+      if (!album || !authUserRef.current) return false;
 
       const stamp: SleeveMilestoneStamp = {
         id: `stamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -6074,39 +5936,19 @@ export default function PopStudio() {
         isCoOp: Boolean(reward.coopBonusCoins && reward.coopBonusCoins > 0),
       };
 
-      const activeUser = authUserRef.current;
-      if (activeUser) {
-        try {
-          const nextStamps = await stampCloudAlbumMilestone(
-            activeUser.uid,
-            album,
-            stamp,
-          );
-          setCollectedAlbums((prev) =>
-            prev.map((a) =>
-              a.id === album.id ? { ...a, milestoneStamps: nextStamps } : a,
-            ),
-          );
-          return true;
-        } catch (err) {
-          setNotice(
-            err instanceof Error ? err.message : "Could not stamp sleeve.",
-          );
-          return false;
-        }
-      } else {
-        const nextStamps = sanitizeMilestoneStamps([
-          stamp,
-          ...(album.milestoneStamps ?? []),
-        ]);
-        setCollectedAlbums((prev) => {
-          const updated = prev.map((a) =>
+      try {
+        const nextStamps = await stampCloudAlbumMilestone(album.id, stamp);
+        setCollectedAlbums((prev) =>
+          prev.map((a) =>
             a.id === album.id ? { ...a, milestoneStamps: nextStamps } : a,
-          );
-          saveGuestCollectedAlbums(updated);
-          return updated;
-        });
+          ),
+        );
         return true;
+      } catch (err) {
+        setNotice(
+          err instanceof Error ? err.message : "Could not stamp sleeve.",
+        );
+        return false;
       }
     },
     [],
@@ -6148,125 +5990,81 @@ export default function PopStudio() {
     }
   }, [handleTogglePlayPause, safetyPausePrompt]);
 
-  const handleContinueAsGuest = useCallback(() => {
-    vinylSfx.playSoftSwitch();
-    setShopError(null);
-    guestModeRef.current = true;
-    setGuestMode(true);
-    try {
-      window.localStorage.setItem(GUEST_MODE_STORAGE_KEY, "1");
-    } catch {
-      // Ignore storage errors
-    }
-    const guestProfile = loadGuestStudentProfile();
-    const guestSessions = loadGuestStudySessions();
-    const guestAlbums = loadGuestCollectedAlbums();
-    const guestStations = loadSavedStations().slice(0, FREE_CUSTOM_PLAYLIST_LIMIT);
-    const cleanGuestSettings = sanitizeSettingsForEntitlements(
-      guestProfile.settings,
-      guestProfile.unlockedItems,
-    );
-    setStudentProfile(guestProfile);
-    setStudySessions(guestSessions);
-    setCollectedAlbums(guestAlbums);
-    setSavedStations(guestStations);
-    setStudioSettings(cleanGuestSettings);
-    studioSettingsRef.current = cleanGuestSettings;
-    saveStudioSettings(cleanGuestSettings);
-    setIsLoadingCollectedAlbums(false);
+  const handleSubmitStudentAuth = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      if (isSigningIn) return;
 
-    if (guestProfile.hasPickedStarterPlaylist && tracksRef.current.length === 0) {
-      const starterStation = guestStations[0];
-      const fallbackAlbum = guestAlbums.find((a) => a.isPinned) ?? guestAlbums[0];
-      if (starterStation && starterStation.tracks.length > 0) {
-        originalTracksRef.current = starterStation.tracks;
-        setTracks(starterStation.tracks);
-        tracksRef.current = starterStation.tracks;
-        setShowName(starterStation.showName);
-        setHosts(starterStation.hosts);
-        hostsRef.current = starterStation.hosts;
-        setCurrentIndex(0);
-        indexRef.current = 0;
-        setPhase("idle");
-        phaseRef.current = "idle";
-        setStudioView("booth");
+      const email = authEmail.trim().toLowerCase();
+      const displayName = authDisplayName.trim();
+      const password = authPassword;
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        setAuthError("Enter a valid email address.");
         return;
       }
-      if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
-        const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
-        originalTracksRef.current = albumTracks;
-        setTracks(albumTracks);
-        tracksRef.current = albumTracks;
-        setShowName(fallbackAlbum.title.slice(0, 64));
-        setCrateNote(
-          `${fallbackAlbum.artist} · ${fallbackAlbum.pressing.editionLabel}`,
+      if (authMode === "signup" && !displayName) {
+        setAuthError("Enter a display name for your account.");
+        return;
+      }
+      if (!password) {
+        setAuthError("Enter your password.");
+        return;
+      }
+      if (authMode === "signup" && password.length < 8) {
+        setAuthError("Password must be at least 8 characters.");
+        return;
+      }
+
+      setIsSigningIn(true);
+      setAuthError(null);
+      setShopError(null);
+      try {
+        const result =
+          authMode === "signup"
+            ? await registerStudentAccountClient({
+                email,
+                displayName,
+                password,
+              })
+            : await signInStudentAccountClient({
+                email,
+                password,
+              });
+        applyAccountHydration(result, false);
+        setAuthPassword("");
+        setAuthError(null);
+        setNotice(
+          authMode === "signup"
+            ? `Account created for ${result.user.displayName} — backed up to GitHub vault.`
+            : `Welcome back, ${result.user.displayName} — coins, vinyls & stations synced.`,
         );
-        setCurrentIndex(0);
-        indexRef.current = 0;
-        setPhase("idle");
-        phaseRef.current = "idle";
-        setStudioView("booth");
-        return;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : authMode === "signup"
+              ? "Could not create your account."
+              : "Could not sign in to your account.";
+        setAuthError(msg);
+      } finally {
+        setIsSigningIn(false);
       }
-    }
-    setStudioView(
-      guestProfile.hasPickedStarterPlaylist
-        ? guestAlbums.length > 0
-          ? "shelf"
-          : "shop"
-        : "input",
-    );
-  }, []);
-
-  const handleStudentSignIn = useCallback(async () => {
-    if (isSigningIn) return;
-    setIsSigningIn(true);
-    setShopError(null);
-    try {
-      await signInStudentWithGoogle();
-      setNotice("Signed in with Google — study coins & unlocks synced.");
-    } catch (err) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { code?: unknown }).code || "")
-          : "";
-      let msg = err instanceof Error ? err.message : "Google Sign-In was cancelled.";
-      if (code === "auth/unauthorized-domain") {
-        const host =
-          typeof window !== "undefined" ? window.location.hostname : "this domain";
-        msg = `Firebase Auth blocked "${host}" (auth/unauthorized-domain). Add this domain under Firebase Console → Authentication → Settings → Authorized domains, or continue in Local Guest Mode below.`;
-        if (!guestModeRef.current) {
-          handleContinueAsGuest();
-          setNotice(
-            `Google Sign-In blocked "${host}" — switched to Local Guest Mode so you can use AIRROOM right away.`,
-          );
-          return;
-        }
-      } else if (code === "auth/popup-blocked") {
-        msg =
-          "Sign-in popup was blocked by your browser. Allow popups for this site or continue in Local Guest Mode below.";
-      } else if (code === "auth/operation-not-allowed") {
-        msg =
-          "Google Sign-In provider is disabled in Firebase Console → Authentication → Sign-in method. Enable Google Sign-In or continue in Local Guest Mode below.";
-      }
-      setShopError(msg);
-      setNotice(msg);
-    } finally {
-      setIsSigningIn(false);
-    }
-  }, [handleContinueAsGuest, isSigningIn]);
+    },
+    [
+      applyAccountHydration,
+      authDisplayName,
+      authEmail,
+      authMode,
+      authPassword,
+      isSigningIn,
+    ],
+  );
 
   const handleStudentSignOut = useCallback(async () => {
     if (isFocusLockedRef.current) return;
     vinylSfx.playSoftSwitch();
     stopAllBoothPlayback();
-    guestModeRef.current = false;
-    setGuestMode(false);
-    try {
-      window.localStorage.removeItem(GUEST_MODE_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
     try {
       roomWsRef.current?.close();
     } catch {
@@ -6282,8 +6080,11 @@ export default function PopStudio() {
     setIsStationsModalOpen(false);
     setIsPressingPickerOpen(false);
     await signOutStudent().catch(() => {});
+    resetSignedOutStudioState();
+    setAuthError(null);
+    setShopError(null);
     setNotice(null);
-  }, [stopAllBoothPlayback]);
+  }, [resetSignedOutStudioState, stopAllBoothPlayback]);
 
   const loadDailyRecordStore = useCallback(async (forceRefresh = false) => {
     const todayKey = getLocalDateKey();
@@ -6353,14 +6154,11 @@ export default function PopStudio() {
         if (activeUser) {
           void recordCloudDailyStoreRefresh(
             activeUser.uid,
-            latestProfile,
             nextRefreshCount,
             res.dateKey,
           ).catch((err) => {
             console.warn("Could not persist daily store refresh count:", err);
           });
-        } else {
-          saveGuestStudentProfile(updatedLocalProfile);
         }
       }
     } catch (err) {
@@ -6425,21 +6223,8 @@ export default function PopStudio() {
 
       setShopError(null);
       try {
-        const activeUser = authUserRef.current;
-        if (activeUser) {
-          await grantCloudPromoCoins(activeUser.uid, reward);
-          setStudentProfile((prev) => ({
-            ...prev,
-            coins: Math.min(1000000, prev.coins + reward),
-          }));
-        } else {
-          const updatedGuest: StudentProfile = {
-            ...studentProfile,
-            coins: Math.min(1000000, studentProfile.coins + reward),
-          };
-          setStudentProfile(updatedGuest);
-          saveGuestStudentProfile(updatedGuest);
-        }
+        const res = await grantCloudPromoCoins(code);
+        setStudentProfile(res.profile);
 
         if (sfxEnabledRef.current) {
           vinylSfx.playRadioChime({ force: true });
@@ -6601,96 +6386,20 @@ export default function PopStudio() {
           return false;
         }
 
-        const pinnedCount = collectedAlbumsRef.current.filter((a) => a.isPinned).length;
-        const activeUser = authUserRef.current;
-
-        if (activeUser) {
-          const { updatedProfile, collectedAlbum } = await purchaseCloudAlbum(
-            activeUser.uid,
-            studentProfile,
-            { ...mergedOffer, price },
-            collectedAlbumsRef.current.length,
-            pinnedCount,
-            existingPartial,
-          );
-          setStudentProfile(updatedProfile);
-          setCollectedAlbums((prev) =>
-            existingPartial
-              ? prev.map((a) => (a.id === existingPartial.id ? collectedAlbum : a))
-              : [...prev, collectedAlbum],
-          );
-        } else {
-          const cleanTracks = baseTracks;
-          const nextAlbum: CollectedAlbum = {
-            id:
-              existingPartial?.id ??
-              `album-${safeCid || Date.now()}`,
-            uid: "guest",
-            collectionId: readyOffer.collectionId,
-            title: readyOffer.title,
-            artist: readyOffer.artist,
-            year: readyOffer.year || existingPartial?.year || "",
-            genre: readyOffer.genre || existingPartial?.genre || "Music",
-            art: readyOffer.art || existingPartial?.art || null,
-            trackCount: cleanTracks.length,
-            totalAlbumTracks: cleanTracks.length,
-            tracks: cleanTracks,
-            pressing: readyOffer.pressing,
-            unlockedPressingTiers: [...PRESSING_TIER_ORDER],
-            isFullAlbum: true,
-            pricePaid: (existingPartial?.pricePaid ?? 0) + price,
-            source: existingPartial
-              ? existingPartial.source
-              : readyOffer.isWildcardSlot
-                ? "wildcard"
-                : "daily-pick",
-            isPinned: existingPartial ? existingPartial.isPinned : false,
-            shelfOrder: existingPartial
-              ? existingPartial.shelfOrder
-              : collectedAlbumsRef.current.length,
-            personalNote: existingPartial?.personalNote ?? "",
-            purchasedAtMs: existingPartial?.purchasedAtMs ?? Date.now(),
-          };
-          const { profile: nextTaste } = mergeTracksIntoTasteProfile(
-            studentProfile.tasteProfile,
-            cleanTracks,
-          );
-          const cleanTodayState = sanitizeDailyStoreState(
-            studentProfile.dailyStoreState,
-            todayKey,
-          );
-          const updatedProfile: StudentProfile = {
-            ...studentProfile,
-            coins: studentProfile.coins - price,
-            tasteProfile: nextTaste,
-            dailyStoreState: {
-              ...cleanTodayState,
-              dateKey: todayKey,
-              purchasedOfferIds: cleanTodayState.purchasedOfferIds.includes(
-                readyOffer.offerId,
-              )
-                ? cleanTodayState.purchasedOfferIds
-                : [...cleanTodayState.purchasedOfferIds, readyOffer.offerId].slice(
-                    -12,
-                  ),
-              wildcardUsedDate: readyOffer.isWildcardSlot
-                ? todayKey
-                : cleanTodayState.wildcardUsedDate,
-              lockedWildcard: readyOffer.isWildcardSlot
-                ? buildLockedWildcardFromOffer(mergedOffer)
-                : cleanTodayState.lockedWildcard ?? null,
-            },
-          };
-          setStudentProfile(updatedProfile);
-          saveGuestStudentProfile(updatedProfile);
-          setCollectedAlbums((prev) => {
-            const next = existingPartial
-              ? prev.map((a) => (a.id === existingPartial.id ? nextAlbum : a))
-              : [...prev, nextAlbum];
-            saveGuestCollectedAlbums(next);
-            return next;
-          });
+        if (!authUserRef.current) {
+          throw new Error("Please sign in to your student account.");
         }
+
+        const { updatedProfile, collectedAlbum } = await purchaseCloudAlbum(
+          { ...mergedOffer, price },
+          existingPartial?.id ?? null,
+        );
+        setStudentProfile(updatedProfile);
+        setCollectedAlbums((prev) =>
+          existingPartial
+            ? prev.map((a) => (a.id === existingPartial.id ? collectedAlbum : a))
+            : [...prev, collectedAlbum],
+        );
 
         if (sfxEnabledRef.current) {
           vinylSfx.playRadioChime({ force: true });
@@ -6769,116 +6478,32 @@ export default function PopStudio() {
           offer.tracks.length || offer.trackCount || 1,
           matchedAlbum?.totalAlbumTracks ?? 1,
         );
-        const activeUser = authUserRef.current;
+        if (!authUserRef.current) {
+          throw new Error("Please sign in to your student account.");
+        }
 
-        let becameFull = false;
-        if (activeUser) {
-          const { updatedProfile, collectedAlbum } = await purchaseCloudSingleTrack(
-            activeUser.uid,
-            studentProfile,
-            matchedAlbum,
-            boughtTrack,
-            {
-              collectionId: offer.collectionId,
-              title: offer.title,
-              artist: offer.artist,
-              year: offer.year,
-              genre: offer.genre,
-              art: offer.art,
-              totalAlbumTracks,
-              fullPressing: offer.pressing,
-              isWildcardSlot: Boolean(offer.isWildcardSlot),
-            },
-            collectedAlbumsRef.current.length,
-          );
-          becameFull = collectedAlbum.isFullAlbum && !matchedAlbum?.isFullAlbum;
-          setStudentProfile(updatedProfile);
-          setCollectedAlbums((prev) =>
-            matchedAlbum
-              ? prev.map((a) => (a.id === matchedAlbum.id ? collectedAlbum : a))
-              : [...prev, collectedAlbum],
-          );
-        } else {
-          const mergedTracks = matchedAlbum
-            ? [...matchedAlbum.tracks, boughtTrack].slice(0, 50)
-            : [boughtTrack];
-          const nextTotal = Math.max(mergedTracks.length, totalAlbumTracks);
-          const completesAlbum =
-            mergedTracks.length >= nextTotal &&
-            nextTotal > 0 &&
-            (Boolean(matchedAlbum) ? nextTotal > 1 : nextTotal === 1);
-          becameFull = completesAlbum && !matchedAlbum?.isFullAlbum;
-          const nextAlbum: CollectedAlbum = {
-            id:
-              matchedAlbum?.id ??
-              `album-${offer.collectionId.replace(/[^a-zA-Z0-9_-]/g, "") || Date.now()}`,
-            uid: "guest",
+        const { updatedProfile, collectedAlbum } = await purchaseCloudSingleTrack(
+          boughtTrack,
+          {
             collectionId: offer.collectionId,
             title: offer.title,
             artist: offer.artist,
-            year: offer.year || matchedAlbum?.year || "",
-            genre: offer.genre || matchedAlbum?.genre || "Music",
-            art: offer.art || matchedAlbum?.art || boughtTrack.art || null,
-            trackCount: mergedTracks.length,
-            totalAlbumTracks: nextTotal,
-            tracks: mergedTracks,
-            pressing: completesAlbum
-              ? offer.pressing
-              : matchedAlbum?.pressing ?? { ...CLASSIC_BLACK_PRESSING },
-            unlockedPressingTiers: completesAlbum
-              ? [...PRESSING_TIER_ORDER]
-              : matchedAlbum
-                ? sortUnlockedPressingTiers(matchedAlbum.unlockedPressingTiers)
-                : ["black"],
-            isFullAlbum: completesAlbum || Boolean(matchedAlbum?.isFullAlbum),
-            pricePaid: (matchedAlbum?.pricePaid ?? 0) + SINGLE_TRACK_PRICE,
-            source:
-              matchedAlbum?.source ??
-              (offer.isWildcardSlot ? "wildcard" : "single-tracks"),
-            isPinned: matchedAlbum?.isPinned ?? false,
-            shelfOrder:
-              matchedAlbum?.shelfOrder ?? collectedAlbumsRef.current.length,
-            personalNote: matchedAlbum?.personalNote ?? "",
-            purchasedAtMs: matchedAlbum?.purchasedAtMs ?? Date.now(),
-          };
-          const { profile: nextTaste } = mergeTracksIntoTasteProfile(
-            studentProfile.tasteProfile,
-            [boughtTrack],
-          );
-          const cleanTodayState = sanitizeDailyStoreState(
-            studentProfile.dailyStoreState,
-            todayKey,
-          );
-          const updatedProfile: StudentProfile = {
-            ...studentProfile,
-            coins: studentProfile.coins - SINGLE_TRACK_PRICE,
-            tasteProfile: nextTaste,
-            dailyStoreState: {
-              ...cleanTodayState,
-              dateKey: todayKey,
-              purchasedOfferIds: cleanTodayState.purchasedOfferIds,
-              wildcardUsedDate: offer.isWildcardSlot
-                ? todayKey
-                : cleanTodayState.wildcardUsedDate,
-              lockedWildcard: offer.isWildcardSlot
-                ? cleanTodayState.lockedWildcard ??
-                  buildLockedWildcardFromOffer({
-                    ...offer,
-                    trackCount: nextTotal,
-                  })
-                : cleanTodayState.lockedWildcard ?? null,
-            },
-          };
-          setStudentProfile(updatedProfile);
-          saveGuestStudentProfile(updatedProfile);
-          setCollectedAlbums((prev) => {
-            const next = matchedAlbum
-              ? prev.map((a) => (a.id === matchedAlbum.id ? nextAlbum : a))
-              : [...prev, nextAlbum];
-            saveGuestCollectedAlbums(next);
-            return next;
-          });
-        }
+            year: offer.year,
+            genre: offer.genre,
+            art: offer.art,
+            totalAlbumTracks,
+            fullPressing: offer.pressing,
+            isWildcardSlot: Boolean(offer.isWildcardSlot),
+          },
+          matchedAlbum?.id ?? null,
+        );
+        const becameFull = collectedAlbum.isFullAlbum && !matchedAlbum?.isFullAlbum;
+        setStudentProfile(updatedProfile);
+        setCollectedAlbums((prev) =>
+          matchedAlbum
+            ? prev.map((a) => (a.id === matchedAlbum.id ? collectedAlbum : a))
+            : [...prev, collectedAlbum],
+        );
 
         if (sfxEnabledRef.current) {
           vinylSfx.playRadioChime({ force: true });
@@ -6906,18 +6531,13 @@ export default function PopStudio() {
       const targetTier = classifyPressingTier(pressingSpec);
 
       vinylSfx.playSoftSwitch();
-      setCollectedAlbums((prev) => {
-        const next = prev.map((a) =>
+      setCollectedAlbums((prev) =>
+        prev.map((a) =>
           a.id === album.id ? { ...a, pressing: pressingSpec } : a,
-        );
-        if (!authUserRef.current) {
-          saveGuestCollectedAlbums(next);
-        }
-        return next;
-      });
-      const activeUser = authUserRef.current;
-      if (activeUser) {
-        void updateCloudCollectedAlbum(activeUser.uid, album.id, {
+        ),
+      );
+      if (authUserRef.current) {
+        void updateCloudCollectedAlbum(album.id, {
           pressing: pressingSpec,
         }).catch(() => {});
       }
@@ -6996,45 +6616,20 @@ export default function PopStudio() {
       setShopError(null);
       setIsUnlockingPressingId(`${album.id}:${tier}`);
       try {
-        const activeUser = authUserRef.current;
-        let updatedAlbum: CollectedAlbum;
-        if (activeUser) {
-          const res = await unlockCloudAlbumPressingTier(
-            activeUser.uid,
-            studentProfile,
-            album,
-            tier,
-            tierPrice,
-            pressingSpec,
-          );
-          setStudentProfile(res.updatedProfile);
-          updatedAlbum = res.collectedAlbum;
-          setCollectedAlbums((prev) =>
-            prev.map((a) => (a.id === album.id ? updatedAlbum : a)),
-          );
-        } else {
-          const nextTiers = sortUnlockedPressingTiers([
-            ...album.unlockedPressingTiers,
-            tier,
-          ]);
-          updatedAlbum = {
-            ...album,
-            pressing: pressingSpec,
-            unlockedPressingTiers: nextTiers,
-            pricePaid: album.pricePaid + tierPrice,
-          };
-          const updatedProfile: StudentProfile = {
-            ...studentProfile,
-            coins: studentProfile.coins - tierPrice,
-          };
-          setStudentProfile(updatedProfile);
-          saveGuestStudentProfile(updatedProfile);
-          setCollectedAlbums((prev) => {
-            const next = prev.map((a) => (a.id === album.id ? updatedAlbum : a));
-            saveGuestCollectedAlbums(next);
-            return next;
-          });
+        if (!authUserRef.current) {
+          throw new Error("Please sign in to your student account.");
         }
+        const res = await unlockCloudAlbumPressingTier(
+          album.id,
+          tier,
+          tierPrice,
+          pressingSpec,
+        );
+        setStudentProfile(res.updatedProfile);
+        const updatedAlbum = res.collectedAlbum;
+        setCollectedAlbums((prev) =>
+          prev.map((a) => (a.id === album.id ? updatedAlbum : a)),
+        );
 
         const albumKey = normalizeAlbumLookupKey(album.artist, album.title);
         const matchingTrackIds = tracksRef.current
@@ -7123,8 +6718,8 @@ export default function PopStudio() {
         return;
       }
 
-      setCollectedAlbums((prev) => {
-        const next = prev.map((a) =>
+      setCollectedAlbums((prev) =>
+        prev.map((a) =>
           a.id === albumId
             ? {
                 ...a,
@@ -7135,15 +6730,10 @@ export default function PopStudio() {
                 genre: nextGenre,
               }
             : a,
-        );
-        if (!authUserRef.current) {
-          saveGuestCollectedAlbums(next);
-        }
-        return next;
-      });
-      const activeUser = authUserRef.current;
-      if (activeUser) {
-        void enrichCloudCollectedAlbumMeta(activeUser.uid, albumId, {
+        ),
+      );
+      if (authUserRef.current) {
+        void enrichCloudCollectedAlbumMeta(albumId, {
           collectionId: nextCollectionId,
           art: nextArt,
           year: nextYear,
@@ -7167,17 +6757,12 @@ export default function PopStudio() {
         return prev;
       }
       toggledNext = !target.isPinned;
-      const next = prev.map((a) =>
+      return prev.map((a) =>
         a.id === albumId ? { ...a, isPinned: !target.isPinned } : a,
       );
-      if (!authUserRef.current) {
-        saveGuestCollectedAlbums(next);
-      }
-      return next;
     });
-    const activeUser = authUserRef.current;
-    if (activeUser && toggledNext !== null) {
-      void updateCloudCollectedAlbum(activeUser.uid, albumId, {
+    if (authUserRef.current && toggledNext !== null) {
+      void updateCloudCollectedAlbum(albumId, {
         isPinned: toggledNext,
       }).catch(() => {});
     }
@@ -7193,13 +6778,8 @@ export default function PopStudio() {
       );
       if (changedPairs.length === 0) return;
       setCollectedAlbums(nextAlbums);
-      const activeUser = authUserRef.current;
-      if (activeUser) {
-        void batchReorderCloudCollectedAlbums(activeUser.uid, changedPairs).catch(
-          () => {},
-        );
-      } else {
-        saveGuestCollectedAlbums(nextAlbums);
+      if (authUserRef.current) {
+        void batchReorderCloudCollectedAlbums(changedPairs).catch(() => {});
       }
     },
     [],
@@ -7207,18 +6787,13 @@ export default function PopStudio() {
 
   const handleSaveAlbumLinerNote = useCallback((albumId: string, note: string) => {
     const clean = note.trim().slice(0, 500);
-    setCollectedAlbums((prev) => {
-      const next = prev.map((a) =>
+    setCollectedAlbums((prev) =>
+      prev.map((a) =>
         a.id === albumId ? { ...a, personalNote: clean } : a,
-      );
-      if (!authUserRef.current) {
-        saveGuestCollectedAlbums(next);
-      }
-      return next;
-    });
-    const activeUser = authUserRef.current;
-    if (activeUser) {
-      void updateCloudCollectedAlbum(activeUser.uid, albumId, {
+      ),
+    );
+    if (authUserRef.current) {
+      void updateCloudCollectedAlbum(albumId, {
         personalNote: clean,
       }).catch(() => {});
     }
@@ -7480,127 +7055,32 @@ export default function PopStudio() {
           }
         }
 
-        const pinnedCount = collectedAlbumsRef.current.filter(
-          (a) => a.isPinned,
-        ).length;
-        const activeUser = authUserRef.current;
-
-        let coinsAwarded = plan.coinsToAward;
-        let awardedAlbumTitle: string | null = null;
-
-        if (activeUser) {
-          const res = await claimCloudStreakMilestone({
-            uid: activeUser.uid,
-            currentProfile: studentProfile,
-            sessions: studySessionsRef.current,
-            collectedAlbums: collectedAlbumsRef.current,
-            milestoneId,
-            bonusOffer,
-            existingPartialAlbum,
-            pinnedCount,
-          });
-          coinsAwarded = res.coinsAdded;
-          if (res.collectedAlbum) {
-            awardedAlbumTitle = res.collectedAlbum.title;
-            const claimedAlbum = res.collectedAlbum;
-            setCollectedAlbums((prev) =>
-              existingPartialAlbum
-                ? prev.map((a) =>
-                    a.id === existingPartialAlbum.id ? claimedAlbum : a,
-                  )
-                : [...prev, claimedAlbum],
-            );
-          }
-          setStudentProfile(res.updatedProfile);
-          setStudioSettings(res.updatedProfile.settings);
-          studioSettingsRef.current = res.updatedProfile.settings;
-          saveStudioSettings(res.updatedProfile.settings);
-        } else {
-          const effectiveSeed = mergeStreakWithSessionHistory(
-            studentProfile.streakState,
-            studySessionsRef.current,
-          );
-          if (effectiveSeed.claimedMilestoneIds.includes(milestoneId)) {
-            setNotice("You have already claimed this milestone reward.");
-            return false;
-          }
-
-          const nextUnlocked = studentProfile.unlockedItems;
-          const nextSettings = studioSettingsRef.current;
-
-          let nextTaste = studentProfile.tasteProfile;
-          if (plan.grantsAlbum && bonusOffer && bonusOffer.tracks.length > 0) {
-            const cleanTracks = sanitizePortableTracks(bonusOffer.tracks);
-            nextTaste = mergeTracksIntoTasteProfile(
-              studentProfile.tasteProfile,
-              cleanTracks,
-            ).profile;
-            const safeCid = bonusOffer.collectionId
-              .replace(/[^a-zA-Z0-9_-]/g, "")
-              .slice(0, 48);
-            const guestAlbum: CollectedAlbum = {
-              id: existingPartialAlbum?.id ?? `album-${safeCid || milestone.id}`,
-              uid: "guest",
-              collectionId: bonusOffer.collectionId,
-              title: bonusOffer.title,
-              artist: bonusOffer.artist,
-              year: bonusOffer.year || existingPartialAlbum?.year || "",
-              genre: bonusOffer.genre || existingPartialAlbum?.genre || "Music",
-              art: bonusOffer.art || existingPartialAlbum?.art || null,
-              trackCount: cleanTracks.length,
-              totalAlbumTracks: cleanTracks.length,
-              tracks: cleanTracks,
-              pressing: bonusOffer.pressing,
-              unlockedPressingTiers: [...PRESSING_TIER_ORDER],
-              isFullAlbum: true,
-              pricePaid: existingPartialAlbum?.pricePaid ?? 0,
-              source: existingPartialAlbum
-                ? existingPartialAlbum.source
-                : "streak-milestone",
-              isPinned: existingPartialAlbum
-                ? existingPartialAlbum.isPinned
-                : false,
-              shelfOrder: existingPartialAlbum
-                ? existingPartialAlbum.shelfOrder
-                : collectedAlbumsRef.current.length,
-              personalNote:
-                existingPartialAlbum?.personalNote ||
-                milestone.albumReward?.editionNote ||
-                "",
-              purchasedAtMs: existingPartialAlbum?.purchasedAtMs ?? Date.now(),
-            };
-            awardedAlbumTitle = guestAlbum.title;
-            setCollectedAlbums((prev) => {
-              const next = existingPartialAlbum
-                ? prev.map((a) =>
-                    a.id === existingPartialAlbum.id ? guestAlbum : a,
-                  )
-                : [...prev, guestAlbum];
-              saveGuestCollectedAlbums(next);
-              return next;
-            });
-          }
-
-          const updatedGuest: StudentProfile = {
-            ...studentProfile,
-            coins: Math.min(1000000, studentProfile.coins + coinsAwarded),
-            unlockedItems: nextUnlocked,
-            settings: nextSettings,
-            tasteProfile: nextTaste,
-            streakState: {
-              ...effectiveSeed,
-              claimedMilestoneIds: [
-                ...effectiveSeed.claimedMilestoneIds,
-                milestone.id,
-              ],
-            },
-          };
-          setStudentProfile(updatedGuest);
-          saveGuestStudentProfile(updatedGuest);
-          setStudioSettings(nextSettings);
-          studioSettingsRef.current = nextSettings;
-          saveStudioSettings(nextSettings);
+        if (!authUserRef.current) {
+          throw new Error("Please sign in to your student account.");
         }
+
+        const res = await claimCloudStreakMilestone({
+          milestoneId,
+          bonusOffer,
+          existingPartialAlbumId: existingPartialAlbum?.id ?? null,
+        });
+        const coinsAwarded = res.coinsAdded;
+        let awardedAlbumTitle: string | null = null;
+        if (res.collectedAlbum) {
+          awardedAlbumTitle = res.collectedAlbum.title;
+          const claimedAlbum = res.collectedAlbum;
+          setCollectedAlbums((prev) =>
+            existingPartialAlbum
+              ? prev.map((a) =>
+                  a.id === existingPartialAlbum.id ? claimedAlbum : a,
+                )
+              : [...prev, claimedAlbum],
+          );
+        }
+        setStudentProfile(res.updatedProfile);
+        setStudioSettings(res.updatedProfile.settings);
+        studioSettingsRef.current = res.updatedProfile.settings;
+        saveStudioSettings(res.updatedProfile.settings);
 
         if (sfxEnabledRef.current) {
           vinylSfx.playRadioChime({ force: true });
@@ -8457,7 +7937,7 @@ export default function PopStudio() {
         return;
       }
 
-      if (!authUserRef.current && !guestModeRef.current) return;
+      if (!authUserRef.current) return;
 
       if (event.code === "Escape" && isBoothExtrasOpen && !isFullscreenShowcase) {
         event.preventDefault();
@@ -8652,16 +8132,12 @@ export default function PopStudio() {
     };
   }, [studioView, currentTrack?.id, currentTrack?.art, failedArtIds, tracks, currentIndex]);
 
-  // Two-wave Discogs / Vaults / MusicBrainz / Web Search pressing lookup
+  // Two-wave album-keyed Discogs / Vaults / MusicBrainz / Web Search pressing lookup + next-track prefetch
   useEffect(() => {
     if (studioView !== "booth" || !currentTrack) return;
-    if (discInfoByTrackIdRef.current[currentTrack.id]) return;
 
-    const trackId = currentTrack.id;
-    const lookupKey = `${trackId}::${currentTrack.artist}::${currentTrack.title}::${currentTrack.album || ""}`;
-    const lastAttemptAt = attemptedDiscArtRef.current.get(lookupKey) ?? 0;
-    if (Date.now() - lastAttemptAt < 45_000) return;
-    attemptedDiscArtRef.current.set(lookupKey, Date.now());
+    const getAlbumKey = (t: Track) =>
+      `${t.artist.trim().toLowerCase()}|${(t.album || t.title).trim().toLowerCase()}`;
 
     const isUsefulDiscInfo = (raw: unknown): raw is DiscArtInfo => {
       if (!raw || typeof raw !== "object") return false;
@@ -8675,55 +8151,167 @@ export default function PopStudio() {
       );
     };
 
+    const mergeDiscInfoWaves = (
+      fastInfo: DiscArtInfo | null,
+      deepInfo: DiscArtInfo,
+    ): DiscArtInfo => {
+      if (!fastInfo) return deepInfo;
+      const combinedVariants = [
+        ...(Array.isArray(fastInfo.variants) ? fastInfo.variants : []),
+        ...(Array.isArray(deepInfo.variants) ? deepInfo.variants : []),
+      ];
+      return {
+        ...deepInfo,
+        discArtUrl: deepInfo.discArtUrl ?? fastInfo.discArtUrl ?? null,
+        pressingPhotoUrl:
+          deepInfo.pressingPhotoUrl ?? fastInfo.pressingPhotoUrl ?? null,
+        vinylColorHex: deepInfo.vinylColorHex ?? fastInfo.vinylColorHex ?? null,
+        vinylSecondaryHex:
+          deepInfo.vinylSecondaryHex ?? fastInfo.vinylSecondaryHex ?? null,
+        vinylColorLabel:
+          deepInfo.vinylColorLabel ?? fastInfo.vinylColorLabel ?? null,
+        pressingType: deepInfo.pressingType ?? fastInfo.pressingType ?? null,
+        pressingFormat:
+          deepInfo.pressingFormat ?? fastInfo.pressingFormat ?? null,
+        source: deepInfo.source ?? fastInfo.source ?? null,
+        variants: combinedVariants.length > 0 ? combinedVariants : undefined,
+      };
+    };
+
+    const applyAlbumInfoToTracks = (albumKey: string, info: DiscArtInfo) => {
+      const matchingIds = tracksRef.current
+        .filter((t) => getAlbumKey(t) === albumKey)
+        .map((t) => t.id);
+      setDiscInfoByTrackId((prev) => {
+        const next = { ...prev };
+        for (const id of matchingIds) {
+          next[id] = info;
+        }
+        return next;
+      });
+    };
+
+    const trackId = currentTrack.id;
+    const albumKey = getAlbumKey(currentTrack);
+    const cachedAlbum = discInfoByAlbumKeyRef.current.get(albumKey);
+    const isFreshFull = Boolean(
+      cachedAlbum?.isFull && Date.now() - cachedAlbum.fetchedAt < 15 * 60_000,
+    );
+
+    if (cachedAlbum?.info && !discInfoByTrackIdRef.current[trackId]) {
+      applyAlbumInfoToTracks(albumKey, cachedAlbum.info);
+    }
+
+    const prefetchNextTrackAlbum = () => {
+      const nextTrack = tracksRef.current[currentIndex + 1];
+      if (!nextTrack) return;
+      const nextAlbumKey = getAlbumKey(nextTrack);
+      if (nextAlbumKey === albumKey) return;
+      const nextCached = discInfoByAlbumKeyRef.current.get(nextAlbumKey);
+      if (
+        nextCached?.isFull &&
+        Date.now() - nextCached.fetchedAt < 15 * 60_000
+      ) {
+        if (!discInfoByTrackIdRef.current[nextTrack.id]) {
+          applyAlbumInfoToTracks(nextAlbumKey, nextCached.info);
+        }
+        return;
+      }
+      const nextLastAttempt = attemptedDiscArtRef.current.get(nextAlbumKey) ?? 0;
+      if (Date.now() - nextLastAttempt < 45_000) return;
+      attemptedDiscArtRef.current.set(nextAlbumKey, Date.now());
+      void lookupDiscArtSmart({
+        artist: nextTrack.artist,
+        title: nextTrack.title,
+        album: nextTrack.album || "",
+        fast: false,
+      })
+        .then((raw) => {
+          if (isUsefulDiscInfo(raw)) {
+            discInfoByAlbumKeyRef.current.set(nextAlbumKey, {
+              info: raw,
+              isFull: true,
+              fetchedAt: Date.now(),
+            });
+            applyAlbumInfoToTracks(nextAlbumKey, raw);
+          }
+        })
+        .catch(() => {});
+    };
+
+    if (isFreshFull) {
+      setIsLoadingDiscArtTrackId((prev) => (prev === trackId ? null : prev));
+      const warmTimer = window.setTimeout(prefetchNextTrackAlbum, 350);
+      return () => {
+        window.clearTimeout(warmTimer);
+      };
+    }
+
+    const lastAttemptAt = attemptedDiscArtRef.current.get(albumKey) ?? 0;
+    if (Date.now() - lastAttemptAt < 45_000) {
+      return;
+    }
+    attemptedDiscArtRef.current.set(albumKey, Date.now());
+
     let cancelled = false;
+    let completedFull = false;
     setIsLoadingDiscArtTrackId(trackId);
 
     void (async () => {
       try {
-        const fastRaw = await lookupDiscArtSmart({
-          artist: currentTrack.artist,
-          title: currentTrack.title,
-          album: currentTrack.album || "",
-          fast: true,
-        });
-        if (cancelled) return;
-
-        let fastInfo: DiscArtInfo | null = null;
-        if (isUsefulDiscInfo(fastRaw)) {
-          fastInfo = fastRaw;
-          setDiscInfoByTrackId((prev) => ({
-            ...prev,
-            [trackId]: fastRaw,
-          }));
-        }
-
-        const hasRichVariant = Boolean(
-          fastInfo?.variants?.some(
-            (v) =>
-              v.pressingType === "liquid" ||
-              v.pressingType === "splatter" ||
-              Boolean(v.patternType && v.patternType !== "solid") ||
-              Boolean(v.vaultTag),
-          ),
-        );
-
-        if (!hasRichVariant) {
-          const deepRaw = await lookupDiscArtSmart({
+        let fastInfo: DiscArtInfo | null = cachedAlbum?.info ?? null;
+        if (!fastInfo) {
+          const fastRaw = await lookupDiscArtSmart({
             artist: currentTrack.artist,
             title: currentTrack.title,
             album: currentTrack.album || "",
-            fast: false,
+            fast: true,
           });
-          if (!cancelled && isUsefulDiscInfo(deepRaw)) {
-            setDiscInfoByTrackId((prev) => ({
-              ...prev,
-              [trackId]: deepRaw,
-            }));
+          if (cancelled) return;
+          if (isUsefulDiscInfo(fastRaw)) {
+            fastInfo = fastRaw;
+            discInfoByAlbumKeyRef.current.set(albumKey, {
+              info: fastRaw,
+              isFull: false,
+              fetchedAt: Date.now(),
+            });
+            applyAlbumInfoToTracks(albumKey, fastRaw);
           }
         }
+
+        // Always stream deep Wave 2 (Discogs Master Versions, Vaults, MusicBrainz, Web Search)
+        // so every verified non-picture-disc pressing edition appears in the booth.
+        const deepRaw = await lookupDiscArtSmart({
+          artist: currentTrack.artist,
+          title: currentTrack.title,
+          album: currentTrack.album || "",
+          fast: false,
+        });
+        if (!cancelled) {
+          if (isUsefulDiscInfo(deepRaw)) {
+            const merged = mergeDiscInfoWaves(fastInfo, deepRaw);
+            discInfoByAlbumKeyRef.current.set(albumKey, {
+              info: merged,
+              isFull: true,
+              fetchedAt: Date.now(),
+            });
+            applyAlbumInfoToTracks(albumKey, merged);
+          } else if (fastInfo) {
+            discInfoByAlbumKeyRef.current.set(albumKey, {
+              info: fastInfo,
+              isFull: true,
+              fetchedAt: Date.now(),
+            });
+          }
+          completedFull = true;
+          prefetchNextTrackAlbum();
+        }
       } catch {
-        // Keep Classic Black 180g fallback
+        // Keep Classic Black 180g / Wave 1 fallback
       } finally {
+        if (cancelled && !completedFull) {
+          attemptedDiscArtRef.current.delete(albumKey);
+        }
         if (!cancelled) {
           setIsLoadingDiscArtTrackId((prev) => (prev === trackId ? null : prev));
         }
@@ -8735,6 +8323,7 @@ export default function PopStudio() {
     };
   }, [
     studioView,
+    currentIndex,
     currentTrack?.id,
     currentTrack?.artist,
     currentTrack?.title,
@@ -8863,6 +8452,24 @@ export default function PopStudio() {
     [callInQueue],
   );
 
+  const playingNextTracks = useMemo(() => {
+    if (tracks.length <= 1 || currentIndex < 0) return [];
+    const forward = tracks.slice(currentIndex + 1).map((track, offset) => ({
+      track,
+      index: currentIndex + 1 + offset,
+      wrapped: false,
+    }));
+    if (loopEnabled && currentIndex > 0) {
+      const wrapped = tracks.slice(0, currentIndex).map((track, idx) => ({
+        track,
+        index: idx,
+        wrapped: true,
+      }));
+      return [...forward, ...wrapped];
+    }
+    return forward;
+  }, [tracks, currentIndex, loopEnabled]);
+
   const miniPlayerState: MiniBroadcastState = useMemo(() => {
     const liveLine =
       phase === "playing-break" && activeTurnIndex >= 0
@@ -8871,12 +8478,16 @@ export default function PopStudio() {
     const statusText = isFetchingAutoDj
       ? "Auto-DJ is picking the next wave of tracks…"
       : notice ?? statusLine;
+    const rewardPreview =
+      calculateStudyCoins(studyMinutes) +
+      calculateCoopBonusCoins(studyMinutes, coopPeerCount);
 
     return {
       stationName: effectiveShowName,
       stationFrequency: studioSettings.stationFrequency || "98.4 FM",
       deckMode: studioSettings.deckMode,
       vinylColorMode: effectiveVinylColorMode,
+      themePreset: studioSettings.themePreset,
       discArtUrl: currentDiscInfo?.discArtUrl ?? null,
       vinylColorHex: currentDiscInfo?.vinylColorHex ?? null,
       vinylSecondaryHex: currentDiscInfo?.vinylSecondaryHex ?? null,
@@ -8904,8 +8515,20 @@ export default function PopStudio() {
       liveLine,
       statusText,
       isOnAir: isOnAir || (phase === "playing-track" && isPlaying),
+      studyTimer: {
+        phase: studyTimerPhase,
+        selectedMinutes: studyMinutes,
+        remainingSeconds: studyRemainingSec,
+        rewardPreview,
+        lastEarnedCoins,
+        courseTitle: activeCourse?.title ?? null,
+        isSyncedToHost: Boolean(tunedRoomId && coopTimer),
+      },
       palette: {
         canvas: effectivePalette.canvas,
+        cloud1: effectivePalette.cloud1,
+        cloud2: effectivePalette.cloud2,
+        cloud3: effectivePalette.cloud3,
         ink: effectivePalette.ink,
         muted: effectivePalette.muted,
         accent: effectivePalette.accent,
@@ -8922,6 +8545,7 @@ export default function PopStudio() {
     effectiveShowName,
     studioSettings.stationFrequency,
     studioSettings.deckMode,
+    studioSettings.themePreset,
     effectiveVinylColorMode,
     currentDiscInfo?.discArtUrl,
     currentDiscInfo?.vinylColorHex,
@@ -8950,6 +8574,14 @@ export default function PopStudio() {
     notice,
     statusLine,
     isOnAir,
+    studyTimerPhase,
+    studyMinutes,
+    studyRemainingSec,
+    lastEarnedCoins,
+    activeCourse?.title,
+    tunedRoomId,
+    coopTimer,
+    coopPeerCount,
     effectivePalette,
   ]);
 
@@ -8987,10 +8619,40 @@ export default function PopStudio() {
         return;
       }
       if (action === "cycle-deck") {
+        if (isFocusLockedRef.current) return;
         const order: PlayerDeckMode[] = ["vinyl", "cassette", "cd"];
         const currentIdx = order.indexOf(studioSettingsRef.current.deckMode);
         const nextMode = order[(currentIdx + 1) % order.length];
         handleChangeDeckMode(nextMode);
+        return;
+      }
+      if (action === "timer-start") {
+        handleStartStudyTimer();
+        return;
+      }
+      if (action === "timer-pause") {
+        handlePauseStudyTimer();
+        return;
+      }
+      if (action === "timer-resume") {
+        handleResumeStudyTimer();
+        return;
+      }
+      if (action === "timer-reset") {
+        handleResetCompletedTimer();
+        return;
+      }
+      if (action === "timer-abandon") {
+        handleAbandonStudyTimer();
+        return;
+      }
+      if (action === "timer-cycle-preset") {
+        if (studyTimerPhaseRef.current !== "idle" || isFocusLockedRef.current) return;
+        const presetMins = STUDY_TIMER_PRESETS.map((p) => p.minutes);
+        const idx = presetMins.indexOf(studyMinutes);
+        const nextMins =
+          idx >= 0 ? presetMins[(idx + 1) % presetMins.length] : STUDY_TIMER_PRESETS[1].minutes;
+        handleSelectStudyMinutes(nextMins);
         return;
       }
       if (action === "dock") {
@@ -9003,8 +8665,15 @@ export default function PopStudio() {
     },
     [
       closeDetachedPlayer,
+      handleAbandonStudyTimer,
       handleChangeDeckMode,
+      handlePauseStudyTimer,
+      handleResetCompletedTimer,
+      handleResumeStudyTimer,
+      handleSelectStudyMinutes,
+      handleStartStudyTimer,
       handleTogglePlayPause,
+      studyMinutes,
     ],
   );
 
@@ -9047,7 +8716,7 @@ export default function PopStudio() {
       try {
         const pipWin = await docPip.requestWindow({
           width: 420,
-          height: 188,
+          height: 248,
         });
         pipWin.document.title = `${effectiveShowName} · AIRROOM`;
         pipWin.document.body.style.margin = "0";
@@ -9078,6 +8747,9 @@ export default function PopStudio() {
           : "light";
         const rootStyle = pipRootEl.style;
         rootStyle.setProperty("--ps-canvas", effectivePalette.canvas);
+        rootStyle.setProperty("--ps-cloud-1", effectivePalette.cloud1);
+        rootStyle.setProperty("--ps-cloud-2", effectivePalette.cloud2);
+        rootStyle.setProperty("--ps-cloud-3", effectivePalette.cloud3);
         rootStyle.setProperty("--ps-ink", effectivePalette.ink);
         rootStyle.setProperty("--ps-muted", effectivePalette.muted);
         rootStyle.setProperty("--ps-accent", effectivePalette.accent);
@@ -9156,6 +8828,10 @@ export default function PopStudio() {
       miniPlayerState.activeHostName ?? "",
       miniPlayerState.liveLine ?? "",
       miniPlayerState.statusText,
+      miniPlayerState.themePreset ?? "",
+      miniPlayerState.palette.canvas,
+      miniPlayerState.palette.cloud1 ?? "",
+      miniPlayerState.palette.isDarkAmbient ? "1" : "0",
       miniPlayerState.palette.accent,
       miniPlayerState.vinylColorHex ?? "",
       miniPlayerState.vinylSecondaryHex ?? "",
@@ -9164,6 +8840,13 @@ export default function PopStudio() {
       miniPlayerState.splatterStyle ?? "",
       miniPlayerState.isTranslucent ? "1" : "0",
       miniPlayerState.trackArt ?? "",
+      miniPlayerState.studyTimer?.phase ?? "",
+      String(miniPlayerState.studyTimer?.selectedMinutes ?? 0),
+      String(miniPlayerState.studyTimer?.remainingSeconds ?? 0),
+      String(miniPlayerState.studyTimer?.rewardPreview ?? 0),
+      String(miniPlayerState.studyTimer?.lastEarnedCoins ?? 0),
+      miniPlayerState.studyTimer?.courseTitle ?? "",
+      miniPlayerState.studyTimer?.isSyncedToHost ? "1" : "0",
     ].join("|");
 
     const now = Date.now();
@@ -9348,30 +9031,18 @@ export default function PopStudio() {
         </div>
       )}
 
-      {!authReady ? (
-        <main className="relative z-10 flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-md liquid-glass-surface rounded-[28px] p-8 text-center space-y-4">
-            <div className="w-12 h-12 mx-auto rounded-full obsidian-dock text-white flex items-center justify-center shadow-lg">
-              <Disc3 className="w-6 h-6 animate-spin" aria-hidden="true" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="font-display text-xl font-semibold text-[var(--ps-ink)]">
-                AIRROOM Students
-              </h1>
-              <p className="text-xs text-[var(--ps-muted)]">
-                Checking your student studio session…
-              </p>
-            </div>
-          </div>
-        </main>
-      ) : !authUser && !guestMode ? (
+      {!authUser ? (
         <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
           <motion.section
-            aria-label="Sign in to AIRROOM"
+            aria-label={
+              authMode === "signup"
+                ? "Create your AIRROOM student account"
+                : "Sign in to AIRROOM"
+            }
             initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-md liquid-glass-surface rounded-[28px] p-6 sm:p-8 shadow-xl space-y-6"
+            className="w-full max-w-md liquid-glass-surface rounded-[28px] p-6 sm:p-8 shadow-xl space-y-5"
           >
             <div className="flex items-center gap-3.5">
               <div className="w-11 h-11 rounded-2xl obsidian-dock text-white flex items-center justify-center shrink-0">
@@ -9388,50 +9059,180 @@ export default function PopStudio() {
             </div>
 
             <div className="rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] text-xs font-medium text-[var(--ps-ink)]">
-              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
-                <ListMusic className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <span>50-track starter study playlist</span>
-              </div>
-              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+              <div className="px-3.5 py-2 flex items-center gap-2.5">
                 <Coins className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                <span>2 study coins per focus minute</span>
+                <span>2 study coins per focus minute synced to your account</span>
               </div>
-              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+              <div className="px-3.5 py-2 flex items-center gap-2.5">
                 <Library className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <span>Personal Record Shelf &amp; Store</span>
+                <span>Personal Record Shelf, stations &amp; portable account save</span>
               </div>
             </div>
 
-            {shopError && (
+            {/* Segmented Sign In / Create Account Switcher */}
+            <div
+              role="tablist"
+              aria-label="Account mode"
+              className="grid grid-cols-2 p-1 rounded-full liquid-glass-subtle border border-[var(--ps-border)]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === "signin"}
+                onClick={() => {
+                  setAuthMode("signin");
+                  setAuthError(null);
+                }}
+                className={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
+                  authMode === "signin"
+                    ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
+                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === "signup"}
+                onClick={() => {
+                  setAuthMode("signup");
+                  setAuthError(null);
+                }}
+                className={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
+                  authMode === "signup"
+                    ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
+                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            {!isVaultConfigured && (
+              <p
+                role="status"
+                className="rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+              >
+                GitHub account storage isn&apos;t configured yet on this server. Add{" "}
+                <span className="font-mono font-semibold">GITHUB_ACCOUNTS_TOKEN</span>{" "}
+                and{" "}
+                <span className="font-mono font-semibold">GITHUB_ACCOUNTS_REPO</span>{" "}
+                in environment secrets before signing in.
+              </p>
+            )}
+
+            {(authError || shopError) && (
               <p
                 role="alert"
                 className="rounded-2xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-700 dark:text-red-300"
               >
-                {shopError}
+                {authError || shopError}
               </p>
             )}
 
-            <div className="space-y-2.5">
+            <form onSubmit={(e) => void handleSubmitStudentAuth(e)} className="space-y-3.5">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="airroom-auth-email"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
+                >
+                  Email
+                </label>
+                <input
+                  id="airroom-auth-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="student@university.edu"
+                  className="w-full px-4 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
+                />
+              </div>
+
+              {authMode === "signup" && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="airroom-auth-name"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
+                  >
+                    Display Name
+                  </label>
+                  <input
+                    id="airroom-auth-name"
+                    type="text"
+                    required
+                    maxLength={80}
+                    autoComplete="name"
+                    value={authDisplayName}
+                    onChange={(e) => setAuthDisplayName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    className="w-full px-4 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="airroom-auth-password"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
+                  >
+                    Password
+                  </label>
+                  {authMode === "signup" && (
+                    <span className="text-[11px] text-[var(--ps-muted)]">
+                      At least 8 characters
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="airroom-auth-password"
+                    type={showAuthPassword ? "text" : "password"}
+                    required
+                    maxLength={128}
+                    autoComplete={
+                      authMode === "signup" ? "new-password" : "current-password"
+                    }
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-4 pr-11 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthPassword((v) => !v)}
+                    aria-label={showAuthPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[var(--ps-muted)] hover:text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                  >
+                    {showAuthPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
               <button
-                type="button"
+                type="submit"
                 disabled={isSigningIn}
-                onClick={() => void handleStudentSignIn()}
                 className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
               >
                 <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
-                  {isSigningIn ? "Signing in…" : "Sign in with Google"}
+                  {isSigningIn
+                    ? authMode === "signup"
+                      ? "Creating account…"
+                      : "Signing in…"
+                    : authMode === "signup"
+                      ? "Create Account"
+                      : "Sign In"}
                 </span>
               </button>
-              <button
-                type="button"
-                disabled={isSigningIn}
-                onClick={handleContinueAsGuest}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full liquid-glass-control text-[var(--ps-ink)] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-              >
-                <span>Continue in Local Guest Mode</span>
-              </button>
-            </div>
+            </form>
           </motion.section>
         </main>
       ) : (
@@ -9818,7 +9619,7 @@ export default function PopStudio() {
               />
             </motion.button>
 
-            {authUser ? (
+            {authUser && (
               <button
                 type="button"
                 disabled={isFocusLocked}
@@ -9834,22 +9635,6 @@ export default function PopStudio() {
                   </span>
                 </span>
               </button>
-            ) : (
-              authReady && (
-                <button
-                  type="button"
-                  disabled={isFocusLocked || isSigningIn}
-                  onClick={() => void handleStudentSignIn()}
-                  title="Sign in with Google"
-                  aria-label="Sign in with Google"
-                  className="nav-expand-btn inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-[var(--ps-ink)] liquid-glass-control rounded-full disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                >
-                  <LogIn className="w-3.5 h-3.5 text-[var(--ps-muted)] shrink-0" aria-hidden="true" />
-                  <span className="nav-expand-label">
-                    <span>{isSigningIn ? "Signing in…" : "Sign In"}</span>
-                  </span>
-                </button>
-              )
             )}
 
             <button
@@ -10142,7 +9927,6 @@ export default function PopStudio() {
               isLoadingDaily={isLoadingDailyStore}
               dailyError={dailyStoreError}
               collectedAlbums={collectedAlbums}
-              isSignedIn={Boolean(authUser)}
               isFocusLocked={isFocusLocked}
               isPurchasingAlbumId={isPurchasingAlbumId}
               isPurchasingTrackId={isPurchasingTrackId}
@@ -10171,7 +9955,6 @@ export default function PopStudio() {
                   handleOpenChooseTracks();
                 }
               }}
-              onSignIn={() => void handleStudentSignIn()}
             />
           ) : studioView === "settings" ? (
             <SettingsView
@@ -10180,15 +9963,12 @@ export default function PopStudio() {
               onChangeAmbientConfig={handleChangeAmbientConfig}
               onUnlockAudioGesture={handleUnlockAmbientAudio}
               authUser={authUser}
-              authReady={authReady}
-              isSigningIn={isSigningIn}
               studentProfile={studentProfile}
               studioSettings={studioSettings}
               unlockedItems={unlockedItems}
               savedStationsCount={savedStations.length}
               isFocusLocked={isFocusLocked}
               prefersReducedMotion={prefersReducedMotion}
-              onSignIn={() => void handleStudentSignIn()}
               onSignOut={() => void handleStudentSignOut()}
               onApplyStudioSettings={handleApplyStudioSettings}
               onTestSafetyPause={() => triggerSafetyPause("test")}
@@ -11155,7 +10935,7 @@ export default function PopStudio() {
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-[1260px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-stretch"
+              className="max-w-[1260px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start"
             >
               {/* Left Hero Stage: Turntable & Analog Hardware Console */}
               <section
@@ -11695,42 +11475,146 @@ export default function PopStudio() {
                 </div>
               </section>
 
-              {/* Right Companion Dock: Chronograph Focus Timer */}
-              <aside
-                aria-label="Study timer"
-                className="lg:col-span-4 liquid-glass-surface rounded-[28px] flex flex-col justify-between overflow-hidden"
-              >
-                <StudyTimerPanel
-                  phase={studyTimerPhase}
-                  selectedMinutes={studyMinutes}
-                  remainingSeconds={studyRemainingSec}
-                  lastEarnedCoins={lastEarnedCoins}
-                  totalStudyMinutes={studentProfile.totalStudyMinutes}
-                  completedSessions={studentProfile.completedSessions}
-                  streakState={studentProfile.streakState}
-                  sessions={studySessions}
-                  courses={courses}
-                  selectedCourseId={selectedCourseId}
-                  coopPeerCount={coopPeerCount}
-                  isSyncedToHost={Boolean(tunedRoomId && coopTimer)}
-                  isSignedIn={Boolean(authUser)}
-                  onSelectMinutes={handleSelectStudyMinutes}
-                  onSelectCourse={setSelectedCourseId}
-                  onAddCourse={handleAddCourse}
-                  onDeleteCourse={handleDeleteCourse}
-                  onStartTimer={handleStartStudyTimer}
-                  onPauseTimer={handlePauseStudyTimer}
-                  onResumeTimer={handleResumeStudyTimer}
-                  onAbandonTimer={handleAbandonStudyTimer}
-                  onResetCompleted={handleResetCompletedTimer}
-                  onOpenShop={handleOpenShop}
-                  onOpenStreaks={handleOpenStreaks}
-                  onOpenWrapped={() => {
-                    setWrappedSampleMode(false);
-                    setIsWrappedOpen(true);
-                  }}
-                />
-              </aside>
+              {/* Right Companion Dock: Focus Timer (Top) + Horizontal Playing Next List */}
+              <div className="lg:col-span-4 flex flex-col gap-5 min-w-0">
+                <aside
+                  aria-label="Study timer"
+                  className="liquid-glass-surface rounded-[28px] overflow-hidden"
+                >
+                  <StudyTimerPanel
+                    phase={studyTimerPhase}
+                    selectedMinutes={studyMinutes}
+                    remainingSeconds={studyRemainingSec}
+                    lastEarnedCoins={lastEarnedCoins}
+                    totalStudyMinutes={studentProfile.totalStudyMinutes}
+                    completedSessions={studentProfile.completedSessions}
+                    streakState={studentProfile.streakState}
+                    sessions={studySessions}
+                    courses={courses}
+                    selectedCourseId={selectedCourseId}
+                    coopPeerCount={coopPeerCount}
+                    isSyncedToHost={Boolean(tunedRoomId && coopTimer)}
+                    isSignedIn={Boolean(authUser)}
+                    onSelectMinutes={handleSelectStudyMinutes}
+                    onSelectCourse={setSelectedCourseId}
+                    onAddCourse={handleAddCourse}
+                    onDeleteCourse={handleDeleteCourse}
+                    onStartTimer={handleStartStudyTimer}
+                    onPauseTimer={handlePauseStudyTimer}
+                    onResumeTimer={handleResumeStudyTimer}
+                    onAbandonTimer={handleAbandonStudyTimer}
+                    onResetCompleted={handleResetCompletedTimer}
+                    onOpenShop={handleOpenShop}
+                    onOpenStreaks={handleOpenStreaks}
+                    onOpenWrapped={() => {
+                      setWrappedSampleMode(false);
+                      setIsWrappedOpen(true);
+                    }}
+                  />
+                </aside>
+
+                <section
+                  aria-label="Playing next"
+                  className="liquid-glass-surface rounded-[28px] p-4 sm:p-5 overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h2 className="font-display text-sm font-semibold tracking-tight text-[var(--ps-ink)] whitespace-nowrap">
+                      Playing Next
+                    </h2>
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--ps-muted)] whitespace-nowrap">
+                      {playingNextTracks.length > 0
+                        ? `${playingNextTracks.length} queued${loopEnabled ? " · Loop" : ""}`
+                        : autoDjEnabled
+                          ? "Auto-DJ"
+                          : "End of crate"}
+                    </span>
+                  </div>
+
+                  {playingNextTracks.length > 0 ? (
+                    <div
+                      role="list"
+                      aria-label="Upcoming tracks"
+                      className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5 studio-scroll snap-x snap-mandatory"
+                    >
+                      {playingNextTracks.map(({ track: nextItem, index: nextIdx }) => {
+                        const playable = canPlayTrack(
+                          nextItem,
+                          studioSettings.youtubeFullSongs,
+                        );
+                        const canJump =
+                          playable &&
+                          !isFocusLocked &&
+                          tunedRoomId === null &&
+                          phase !== "loading-break";
+                        const showThumb =
+                          Boolean(nextItem.art) && !failedArtIds[nextItem.id];
+
+                        return (
+                          <button
+                            key={`${nextItem.id}-${nextIdx}`}
+                            type="button"
+                            role="listitem"
+                            disabled={!canJump}
+                            onClick={() => handleSelectBoothTrack(nextIdx)}
+                            title={
+                              !playable
+                                ? "No audio preview available"
+                                : isFocusLocked
+                                  ? "Track jumping is locked during focus timer"
+                                  : tunedRoomId !== null
+                                    ? "Synced to public booth"
+                                    : `Play ${nextItem.title}`
+                            }
+                            className="w-[154px] shrink-0 snap-start rounded-2xl p-2.5 text-left bg-black/[0.035] dark:bg-white/[0.045] hover:bg-black/[0.065] dark:hover:bg-white/[0.08] disabled:hover:bg-black/[0.035] dark:disabled:hover:bg-white/[0.045] disabled:opacity-75 disabled:cursor-default transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 shrink-0 flex items-center justify-center">
+                                {showThumb && nextItem.art ? (
+                                  <img
+                                    src={nextItem.art}
+                                    alt=""
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedArtIds((prev) => ({
+                                        ...prev,
+                                        [nextItem.id]: true,
+                                      }))
+                                    }
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3
+                                    className="w-4 h-4 text-[var(--ps-muted)]"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <span className="text-[10px] font-mono tabular-nums font-semibold text-[var(--ps-muted)]">
+                                {String(nextIdx + 1).padStart(2, "0")}
+                              </span>
+                            </div>
+
+                            <p className="text-xs font-semibold text-[var(--ps-ink)] truncate leading-snug">
+                              {nextItem.title}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[var(--ps-muted)] truncate">
+                              {nextItem.artist}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--ps-muted)] py-1">
+                      {isFetchingAutoDj
+                        ? "Picking the next wave of tracks…"
+                        : autoDjEnabled
+                          ? "Auto-DJ will queue fresh songs after this track."
+                          : "Final track in this crate."}
+                    </p>
+                  )}
+                </section>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -12342,6 +12226,7 @@ export default function PopStudio() {
           }))
         }
         palette={effectivePalette}
+        themePreset={studioSettings.themePreset}
         glowColor={glowColor}
         isPlaying={isPlaying}
         isRecordSpinning={isRecordSpinning}

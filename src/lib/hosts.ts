@@ -27,12 +27,13 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Warm American studio FM host, relaxed unhurried storytelling, natural conversational inflection, close-mic clarity",
     label: "Andrew · Warm Studio (Male · US)",
     description: "Relaxed FM storyteller tone",
-    browserPitch: 0.88,
+    browserPitch: 0.94,
     browserRate: 0.97,
     neuralVoices: [
       { voice: "en-US-AndrewMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-BrianMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-SteffanNeural", lang: "en-US" },
       { voice: "en-US-GuyNeural", lang: "en-US" },
-      { voice: "en-US-EricNeural", lang: "en-US" },
     ],
     preferredKeywords: [
       "andrew",
@@ -75,11 +76,12 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Bright natural American radio co-host, breezy upbeat timing, warm smile in the voice, effortless conversational flow",
     label: "Ava · Bright & Natural (Female · US)",
     description: "Easygoing, upbeat studio banter",
-    browserPitch: 1.07,
-    browserRate: 1.0,
+    browserPitch: 1.03,
+    browserRate: 0.99,
     neuralVoices: [
       { voice: "en-US-AvaMultilingualNeural", lang: "en-US" },
       { voice: "en-US-EmmaMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-JennyNeural", lang: "en-US" },
       { voice: "en-US-AriaNeural", lang: "en-US" },
     ],
     preferredKeywords: [
@@ -121,11 +123,12 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Quick-witted energetic American DJ, playful crisp delivery, lively banter timing without sounding shouty",
     label: "Brian · Energetic & Playful (Male · US)",
     description: "Quick-witted, lively host energy",
-    browserPitch: 0.98,
-    browserRate: 1.03,
+    browserPitch: 0.97,
+    browserRate: 1.01,
     neuralVoices: [
       { voice: "en-US-BrianMultilingualNeural", lang: "en-US" },
-      { voice: "en-US-EricNeural", lang: "en-US" },
+      { voice: "en-US-AndrewMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-SteffanNeural", lang: "en-US" },
       { voice: "en-GB-RyanNeural", lang: "en-GB" },
     ],
     preferredKeywords: [
@@ -168,12 +171,13 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Smooth expressive late-night FM co-host, velvet conversational tone, thoughtful pacing with genuine warmth",
     label: "Emma · Smooth & Expressive (Female · US)",
     description: "Velvet late-night radio warmth",
-    browserPitch: 1.03,
+    browserPitch: 1.01,
     browserRate: 0.96,
     neuralVoices: [
       { voice: "en-US-EmmaMultilingualNeural", lang: "en-US" },
       { voice: "en-US-AvaMultilingualNeural", lang: "en-US" },
       { voice: "en-US-MichelleNeural", lang: "en-US" },
+      { voice: "en-GB-SoniaNeural", lang: "en-GB" },
     ],
     preferredKeywords: [
       "ava",
@@ -217,12 +221,13 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Rich grounded baritone music historian, dry deadpan wit, relaxed late-night studio authority",
     label: "Guy · Rich Baritone (Male · US)",
     description: "Grounded, vinyl-historian cadence",
-    browserPitch: 0.83,
-    browserRate: 0.94,
+    browserPitch: 0.91,
+    browserRate: 0.95,
     neuralVoices: [
+      { voice: "en-US-BrianMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-AndrewMultilingualNeural", lang: "en-US" },
       { voice: "en-US-GuyNeural", lang: "en-US" },
       { voice: "en-US-RogerNeural", lang: "en-US" },
-      { voice: "en-US-AndrewMultilingualNeural", lang: "en-US" },
     ],
     preferredKeywords: [
       "roger",
@@ -264,11 +269,12 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Crisp witty pop-culture host, expressive sparkling inflection, agile comedic timing",
     label: "Aria · Crisp & Witty (Female · US)",
     description: "Dynamic, expressive studio spark",
-    browserPitch: 1.06,
-    browserRate: 1.01,
+    browserPitch: 1.04,
+    browserRate: 1.0,
     neuralVoices: [
-      { voice: "en-US-AriaNeural", lang: "en-US" },
       { voice: "en-US-AvaMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-EmmaMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-AriaNeural", lang: "en-US" },
       { voice: "en-US-JennyNeural", lang: "en-US" },
     ],
     preferredKeywords: ["aria", "ava", "jenny", "emma", "female"],
@@ -282,12 +288,13 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Warm candid American morning-show host, sunny conversational energy, natural approachable phrasing",
     label: "Jenny · Upbeat Morning Host (Female · US)",
     description: "Warm, sunny conversational flow",
-    browserPitch: 1.08,
-    browserRate: 1.02,
+    browserPitch: 1.03,
+    browserRate: 1.0,
     neuralVoices: [
+      { voice: "en-US-EmmaMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-AvaMultilingualNeural", lang: "en-US" },
       { voice: "en-US-JennyNeural", lang: "en-US" },
       { voice: "en-US-MichelleNeural", lang: "en-US" },
-      { voice: "en-US-AvaMultilingualNeural", lang: "en-US" },
     ],
     preferredKeywords: ["jenny", "michelle", "ava", "samantha", "female"],
     excludedKeywords: ["andrew", "brian", "guy", "ryan", "male"],
@@ -300,12 +307,13 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Smooth modern indie night-shift radio host, understated cool warmth, close-mic conversational rhythm",
     label: "Steffan · Indie Night Host (Male · US)",
     description: "Smooth, modern late-night delivery",
-    browserPitch: 0.92,
-    browserRate: 0.98,
+    browserPitch: 0.95,
+    browserRate: 0.97,
     neuralVoices: [
-      { voice: "en-US-SteffanNeural", lang: "en-US" },
-      { voice: "en-US-ChristopherNeural", lang: "en-US" },
       { voice: "en-US-AndrewMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-SteffanNeural", lang: "en-US" },
+      { voice: "en-US-BrianMultilingualNeural", lang: "en-US" },
+      { voice: "en-US-ChristopherNeural", lang: "en-US" },
     ],
     preferredKeywords: ["steffan", "christopher", "eric", "andrew", "male"],
     excludedKeywords: ["aria", "jenny", "ava", "emma", "female"],
@@ -318,8 +326,8 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Polished British London radio host with subtle UK accent, poised articulate wit, crisp studio warmth",
     label: "Sonia · Polished British FM (Female · UK)",
     description: "Crisp London booth sophistication",
-    browserPitch: 1.04,
-    browserRate: 0.99,
+    browserPitch: 1.02,
+    browserRate: 0.98,
     neuralVoices: [
       { voice: "en-GB-SoniaNeural", lang: "en-GB" },
       { voice: "en-GB-LibbyNeural", lang: "en-GB" },
@@ -336,8 +344,8 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Charismatic British music-nerd host with natural UK accent, sharp dry humor, nimble conversational pacing",
     label: "Ryan · Charismatic British (Male · UK)",
     description: "Sharp UK music-nerd banter",
-    browserPitch: 0.95,
-    browserRate: 1.01,
+    browserPitch: 0.96,
+    browserRate: 0.99,
     neuralVoices: [
       { voice: "en-GB-RyanNeural", lang: "en-GB" },
       { voice: "en-GB-ThomasNeural", lang: "en-GB" },
@@ -354,8 +362,8 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Sunny Australian coastal radio host with natural Australian accent, breezy candid storytelling, warm laugh",
     label: "Natasha · Sunny Australian (Female · AU)",
     description: "Breezy, candid coastal radio",
-    browserPitch: 1.05,
-    browserRate: 1.0,
+    browserPitch: 1.02,
+    browserRate: 0.99,
     neuralVoices: [
       { voice: "en-AU-NatashaNeural", lang: "en-AU" },
       { voice: "en-CA-ClaraNeural", lang: "en-CA" },
@@ -372,8 +380,8 @@ export const HOST_VOICE_OPTIONS: HostVoiceOption[] = [
       "Laid-back Australian crate digger with relaxed Melbourne accent, friendly rhythm, warm easygoing banter",
     label: "William · Laid-back Aussie (Male · AU)",
     description: "Easygoing Melbourne crate digger",
-    browserPitch: 0.9,
-    browserRate: 0.98,
+    browserPitch: 0.94,
+    browserRate: 0.97,
     neuralVoices: [
       { voice: "en-AU-WilliamNeural", lang: "en-AU" },
       { voice: "en-CA-LiamNeural", lang: "en-CA" },
@@ -834,10 +842,10 @@ export function computeBrowserSpeechProsody(
   const baseRate = singleVoice
     ? slot === "A"
       ? 0.96
-      : 1.03
-    : Math.max(0.92, Math.min(1.06, option.browserRate));
+      : 1.01
+    : Math.max(0.93, Math.min(1.03, option.browserRate));
   const rate = Number(
-    Math.max(0.8, Math.min(1.3, baseRate * hostSpeed)).toFixed(2),
+    Math.max(0.84, Math.min(1.22, baseRate * hostSpeed)).toFixed(2),
   );
 
   const detectedGender = chosenVoice
@@ -845,19 +853,130 @@ export function computeBrowserSpeechProsody(
     : "unknown";
   let basePitch: number;
   if (singleVoice) {
-    basePitch = option.gender === "male" ? 0.82 : 1.16;
+    basePitch = option.gender === "male" ? 0.92 : 1.06;
   } else if (
     detectedGender !== "unknown" &&
     detectedGender !== option.gender
   ) {
-    basePitch = option.gender === "male" ? 0.8 : 1.18;
+    basePitch = option.gender === "male" ? 0.9 : 1.08;
   } else {
     basePitch = option.browserPitch;
   }
 
   const pitch = Number(
-    Math.max(0.72, Math.min(1.38, basePitch * hostPitch)).toFixed(2),
+    Math.max(0.82, Math.min(1.22, basePitch * hostPitch)).toFixed(2),
   );
 
   return { rate, pitch };
+}
+
+function escapeRegExpForHost(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripSpeakerTagPrefix(raw: string, hostNames: string[]): string {
+  let current = raw.trim();
+  const candidates = Array.from(
+    new Set(
+      hostNames
+        .flatMap((name) => {
+          const trimmed = name.trim();
+          if (!trimmed) return [];
+          const firstWord = trimmed.split(/\s+/)[0] ?? "";
+          return firstWord.length >= 2 && firstWord.toLowerCase() !== trimmed.toLowerCase()
+            ? [trimmed, firstWord]
+            : [trimmed];
+        })
+        .concat(["Host A", "Host B", "Host", "Speaker 1", "Speaker 2", "Speaker A", "Speaker B", "DJ"]),
+    ),
+  )
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  if (candidates.length === 0) return current;
+  const namesAlt = candidates.map(escapeRegExpForHost).join("|");
+  const prefixRegex = new RegExp(
+    `^(?:\\*{1,2}|["'\\[]\\s*)?(?:DJ\\s+)?(?:${namesAlt})(?:\\s*\\])?\\*{0,2}\\s*(?::|(?:\\s*[—–-]\\s+))\\s*["']?`,
+    "i",
+  );
+  for (let pass = 0; pass < 3; pass++) {
+    const next = current.replace(prefixRegex, "").trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Converts expressive Gemini voice markup and written liner-note typography into
+ * natural, un-robotic spoken prose for neural & browser backup voices.
+ */
+export function humanizeSpokenCueText(
+  text: string,
+  hostNames: string[] = [],
+): string {
+  let cleaned = text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    // Remove bracketed stage directions and markdown formatting
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\*+/g, "")
+    // Strip leading speaker tags if they leaked in before cues
+    .trim();
+
+  cleaned = stripSpeakerTagPrefix(cleaned, hostNames);
+
+  // Never insert robotic literal "Haha, " or "Mm-hmm, " into neural TTS
+  cleaned = cleaned
+    .replace(/^\s*(?:<(?:laugh|chuckle|breath|sigh)>)\s*/gi, "")
+    .replace(/<(?:laugh|chuckle)>/gi, "... ")
+    .replace(/^\s*<gasp>\s*(?=(?:oh|wait|whoa|wow|no|hey|really|seriously)\b)/gi, "")
+    .replace(/^\s*<gasp>\s*/gi, "Oh... ")
+    .replace(/<gasp>/gi, "... ")
+    .replace(/<(?:breath|sigh)>/gi, "... ")
+    .replace(/\|oh\|\s*(?=oh\b)/gi, "")
+    .replace(/\|yeah\|\s*(?=yeah|yep|yes\b)/gi, "")
+    .replace(/\|right\|\s*(?=right\b)/gi, "")
+    .replace(/\|mhm\|\s*(?=(?:yeah|right|i\b|it\b|that\b|you\b))/gi, "")
+    .replace(/\|(yeah|mhm|oh|uh-huh|right)\|/gi, (_m, tok: string) => {
+      const lower = tok.toLowerCase();
+      if (lower === "mhm") return "Right, ";
+      if (lower === "uh-huh") return "Yeah, ";
+      return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}, `;
+    })
+    .replace(/\|([a-zA-Z-]{1,14})\|/g, "$1")
+    .replace(/<[^>]+>/g, "");
+
+  // Normalize spoken music & study phrasing
+  cleaned = cleaned
+    // Unwrap quoted song/album titles so neural voices flow across titles cleanly
+    .replace(/(^|[\s(])"([^"\n]{2,90})"([.,!?;:)\s]|$)/g, "$1$2$3")
+    // Convert em-dashes / double-hyphens to natural reflective breathing pauses
+    .replace(/\s*(?:—|--)\s*/g, "... ")
+    .replace(/\s+-\s+/g, "... ")
+    // Expand written symbols & music abbreviations for smooth pronunciation
+    .replace(/\bR\s*&\s*B\b/gi, "R and B")
+    .replace(/\bD\s*&\s*B\b/gi, "drum and bass")
+    .replace(/(\w)\s+&\s+(\w)/g, "$1 and $2")
+    .replace(/\b(?:feat\.?|ft\.?)\s+/gi, "featuring ")
+    .replace(/\bvs\.?\s+/gi, "versus ")
+    .replace(/\bw\/\s+/gi, "with ")
+    .replace(/\bapprox\.\s+/gi, "about ")
+    .replace(/\b'?00s\b/gi, "two thousands")
+    // Tighten ellipsis & punctuation spacing
+    .replace(/\.{3,}/g, "...")
+    .replace(/\.\.\.\s*[,.;]+/g, "...")
+    .replace(/\s*,\s*\.\.\./g, "...")
+    .replace(/,\s*,+/g, ",")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/^[,.;:\s]+/, "")
+    .trim();
+
+  cleaned = stripSpeakerTagPrefix(cleaned, hostNames);
+
+  if (cleaned && !/[.!?]$/.test(cleaned)) {
+    cleaned = `${cleaned}.`;
+  }
+  return cleaned;
 }
