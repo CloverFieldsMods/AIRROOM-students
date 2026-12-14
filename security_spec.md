@@ -5,7 +5,8 @@
 2. **Server-Time Integrity**: `createdAt`, `updatedAt`, `completedAt`, and `purchasedAt` must equal `request.time`.
 3. **Bounded Session Coin & Co-Op Bonus Credit**: Completed study sessions award `durationMinutes * 2` base coins (for `5..180` min) plus an optional `coopBonusCoins` (`0..45`) only when `coopPeerCount >= 1`, capping session credit at `405` coins.
 4. **Course & Sleeve Stamp Bounds**: `StudentProfile.courses` is bounded to `<= 24` map entries; `CollectedAlbum.milestoneStamps` is bounded to `<= 30` map entries and may only be added via authenticated owner updates alongside `isValidCollectedAlbum`.
-5. **No Blanket List or Client Query Delegation**: Every `allow list` verifies `resource.data.uid == request.auth.uid`, and `isValidId` guards document path parameters.
+5. **Winter Gift Single Integrity**: Only the designated one-track seasonal single (`winter-gift-billie-eilish-come-out-and-play`) may be created free with `source == 'winter-gift'` once per account; all other free albums require starter playlist rules or a verified streak milestone claim.
+6. **No Blanket List or Client Query Delegation**: Every `allow list` verifies `resource.data.uid == request.auth.uid`, and `isValidId` guards document path parameters.
 
 ## 2. The "Dirty Dozen" Payloads (Expected `PERMISSION_DENIED`)
 1. Unauthenticated read or write to `/users/{uid}`.

@@ -14,6 +14,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { vinylSfx } from "../lib/sfx";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import type { CollectedAlbum, Track } from "../types";
 import CrateOrbAssistant from "./CrateOrbAssistant";
 
@@ -374,12 +378,17 @@ export default function ChooseTracksView({
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 rounded-xl overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
+                          <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-[var(--ps-border)] shrink-0 flex items-center justify-center">
                             {album.art ? (
                               <img
                                 src={album.art}
                                 alt={`${album.title} cover`}
                                 referrerPolicy="no-referrer"
+                                style={
+                                  isWinterGiftJacketImage(album.art)
+                                    ? WINTER_GIFT_JACKET_IMG_STYLE
+                                    : undefined
+                                }
                                 className="w-full h-full object-cover"
                               />
                             ) : (

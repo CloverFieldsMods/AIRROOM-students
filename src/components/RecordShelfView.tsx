@@ -30,6 +30,7 @@ import {
   pressingVariantToSpec,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
+import { WINTER_GIFT_PRESSING } from "../lib/winterGift";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -287,12 +288,40 @@ export default function RecordShelfView({
   }, [activeAlbum, discMetaByAlbumId]);
 
   const activeExtraPressingVariants = useMemo(() => {
-    if (!activeFiveTier) return [];
+    if (!activeAlbum || !activeFiveTier) return [];
     const primaryIds = new Set(
       PRESSING_TIER_ORDER.map((t) => activeFiveTier.byTier[t][0]?.id).filter(Boolean),
     );
-    return activeFiveTier.all.filter((v) => !primaryIds.has(v.id));
-  }, [activeFiveTier]);
+    const extras = activeFiveTier.all.filter((v) => !primaryIds.has(v.id));
+    if (
+      activeAlbum.source === "winter-gift" ||
+      activeAlbum.pressing.patternType === "snowflake"
+    ) {
+      const snowflakeVariant = {
+        id: "winter-gift-snowflake",
+        label: WINTER_GIFT_PRESSING.editionLabel,
+        pressingType: "color" as const,
+        primaryHex: WINTER_GIFT_PRESSING.primaryHex,
+        secondaryHex: WINTER_GIFT_PRESSING.secondaryHex ?? null,
+        colors: WINTER_GIFT_PRESSING.colors ?? null,
+        patternType: "snowflake" as const,
+        finish: "translucent" as const,
+        splatterColors: null,
+        splatterStyle: null,
+        isTranslucent: true,
+        format: '7" Single',
+        vaultTag: "Winter Gift",
+        artUrl: activeAlbum.art,
+        pressingPhotoUrl: null,
+        source: "winter-gift",
+      };
+      return [
+        snowflakeVariant,
+        ...extras.filter((v) => v.patternType !== "snowflake"),
+      ];
+    }
+    return extras;
+  }, [activeAlbum, activeFiveTier]);
 
   const activeAvailableTiers = useMemo<VinylPressingTier[]>(() => {
     if (!activeFiveTier) return ["black"];
@@ -758,9 +787,11 @@ export default function RecordShelfView({
                         ? "Tracks Collected"
                         : activeAlbum.source === "streak-milestone"
                           ? "Milestone Reward"
-                          : activeAlbum.source === "wildcard"
-                            ? "Custom Crate"
-                            : "Daily Bin"}{" "}
+                          : activeAlbum.source === "winter-gift"
+                            ? "Winter Gift"
+                            : activeAlbum.source === "wildcard"
+                              ? "Custom Crate"
+                              : "Daily Bin"}{" "}
                     · {activeAlbum.isFullAlbum ? "Full Album" : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)}T`}
                     {activeAlbum.pricePaid > 0
                       ? ` · ${activeAlbum.pricePaid}c`
@@ -992,7 +1023,9 @@ export default function RecordShelfView({
                                   const vSelected =
                                     activeAlbum.pressing.editionLabel.toLowerCase() ===
                                       v.label.toLowerCase() &&
-                                    activeAlbum.pressing.pressingType === v.pressingType;
+                                    activeAlbum.pressing.pressingType === v.pressingType &&
+                                    (activeAlbum.pressing.patternType ?? null) ===
+                                      (v.patternType ?? null);
                                   return (
                                     <button
                                       key={v.id}

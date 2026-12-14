@@ -10,6 +10,10 @@ import {
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import VinylDiscSurface from "./VinylDiscSurface";
 import type {
   DiscArtMetadata,
@@ -373,12 +377,19 @@ export default function PressingPickerModal({
                             </div>
 
                             {previewPhoto && (
-                              <img
-                                src={previewPhoto}
-                                alt={`${variant.label} pressing`}
-                                referrerPolicy="no-referrer"
-                                className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[var(--ps-border)]"
-                              />
+                              <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-[var(--ps-border)]">
+                                <img
+                                  src={previewPhoto}
+                                  alt={`${variant.label} pressing`}
+                                  referrerPolicy="no-referrer"
+                                  style={
+                                    isWinterGiftJacketImage(previewPhoto)
+                                      ? WINTER_GIFT_JACKET_IMG_STYLE
+                                      : undefined
+                                  }
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
                             )}
 
                             <div className="min-w-0">

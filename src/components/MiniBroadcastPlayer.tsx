@@ -13,6 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import VinylDiscSurface from "./VinylDiscSurface";
 import type {
   MiniBroadcastAction,
@@ -346,8 +350,19 @@ export default function MiniBroadcastPlayer({
                   compact
                   className="!w-[96px] !h-[96px]"
                 >
-                  <div className="relative z-10 w-10 h-10 rounded-full border-2 border-white/85 overflow-hidden bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)] flex items-center justify-center">
-                    {cleanCoverArt ? (
+                  <div
+                    className={`relative z-10 w-10 h-10 rounded-full overflow-hidden flex items-center justify-center ${
+                      resolvedMiniVinyl.patternType === "snowflake"
+                        ? "border border-white/25"
+                        : "border-2 border-white/85 bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)]"
+                    }`}
+                    style={
+                      resolvedMiniVinyl.patternType === "snowflake"
+                        ? { backgroundColor: "#30467E" }
+                        : undefined
+                    }
+                  >
+                    {cleanCoverArt && resolvedMiniVinyl.patternType !== "snowflake" ? (
                       <img
                         src={cleanCoverArt}
                         alt={`${state.trackTitle} vinyl label`}
@@ -355,10 +370,16 @@ export default function MiniBroadcastPlayer({
                         onError={() => setArtFailed(true)}
                         className="w-full h-full object-cover blur-[1.5px] scale-110 saturate-110"
                       />
-                    ) : (
+                    ) : resolvedMiniVinyl.patternType === "snowflake" ? null : (
                       <Disc3 className="w-4 h-4 text-white/80" aria-hidden="true" />
                     )}
-                    <span className="absolute w-2 h-2 rounded-full bg-[#15121B] border border-white/85 shadow-inner" />
+                    <span
+                      className={`absolute w-2 h-2 rounded-full shadow-inner ${
+                        resolvedMiniVinyl.patternType === "snowflake"
+                          ? "bg-[#F3F4F6] border border-[#1E3A8A]/45"
+                          : "bg-[#15121B] border border-white/85"
+                      }`}
+                    />
                   </div>
                 </VinylDiscSurface>
               )}
@@ -390,13 +411,18 @@ export default function MiniBroadcastPlayer({
             >
               {/* Top Cassette Label */}
               <div className="rounded-md bg-white/90 border border-black/10 px-1.5 py-1 flex items-center gap-1.5 shadow-2xs">
-                <div className="w-5 h-5 rounded-xs overflow-hidden bg-black/10 shrink-0 flex items-center justify-center">
+                <div className="relative w-5 h-5 rounded-xs overflow-hidden bg-black/10 shrink-0 flex items-center justify-center">
                   {cleanCoverArt ? (
                     <img
                       src={cleanCoverArt}
                       alt=""
                       referrerPolicy="no-referrer"
                       onError={() => setArtFailed(true)}
+                      style={
+                        isWinterGiftJacketImage(cleanCoverArt)
+                          ? WINTER_GIFT_JACKET_IMG_STYLE
+                          : undefined
+                      }
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -473,6 +499,11 @@ export default function MiniBroadcastPlayer({
                       alt={`${state.trackTitle} CD artwork`}
                       referrerPolicy="no-referrer"
                       onError={() => setArtFailed(true)}
+                      style={
+                        isWinterGiftJacketImage(cleanCoverArt)
+                          ? WINTER_GIFT_JACKET_IMG_STYLE
+                          : undefined
+                      }
                       className="w-full h-full object-cover"
                     />
                   </div>

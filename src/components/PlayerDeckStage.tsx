@@ -13,6 +13,10 @@ import {
 import type { AlbumPalette } from "../lib/albumPalette";
 import { isDeckUnlocked } from "../lib/studentShop";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import VinylDiscSurface from "./VinylDiscSurface";
 import type {
   BanterTurn,
@@ -469,9 +473,20 @@ export default function PlayerDeckStage({
                   appearance={vinylAppearance}
                   isSpinning={isRecordSpinning}
                 >
-                  {/* Center Label / Spindle — Always Softly Blurred Album Cover */}
-                  <div className="relative z-10 w-[78px] h-[78px] sm:w-[96px] sm:h-[96px] rounded-full border-[3px] border-white/85 overflow-hidden bg-gradient-to-br from-[var(--ps-accent)] via-[var(--ps-accent-2)] to-[var(--ps-progress-to)] flex items-center justify-center shadow-[inset_0_0_0_1px_rgba(33,25,48,0.25)]">
-                    {cleanAlbumArt && (
+                  {/* Center Label / Spindle — Matte Navy for Snowflake Pressing or Blurred Album Cover */}
+                  <div
+                    className={`relative z-10 w-[78px] h-[78px] sm:w-[96px] sm:h-[96px] rounded-full border-[3px] overflow-hidden flex items-center justify-center shadow-[inset_0_0_0_1px_rgba(33,25,48,0.25)] ${
+                      vinylAppearance.patternType === "snowflake"
+                        ? "border-[#1E3369]/90"
+                        : "border-white/85 bg-gradient-to-br from-[var(--ps-accent)] via-[var(--ps-accent-2)] to-[var(--ps-progress-to)]"
+                    }`}
+                    style={
+                      vinylAppearance.patternType === "snowflake"
+                        ? { backgroundColor: "#30467E" }
+                        : undefined
+                    }
+                  >
+                    {cleanAlbumArt && vinylAppearance.patternType !== "snowflake" && (
                       <img
                         src={cleanAlbumArt}
                         alt=""
@@ -487,11 +502,19 @@ export default function PlayerDeckStage({
                       className="absolute inset-0 rounded-full pointer-events-none"
                       style={{
                         background:
-                          "radial-gradient(circle at 35% 30%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.03) 55%, rgba(16,12,24,0.24) 100%)",
+                          vinylAppearance.patternType === "snowflake"
+                            ? "radial-gradient(circle at 35% 30%, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.02) 55%, rgba(8,14,40,0.22) 100%)"
+                            : "radial-gradient(circle at 35% 30%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.03) 55%, rgba(16,12,24,0.24) 100%)",
                       }}
                     />
                     <div className="absolute inset-0 rounded-full ring-1 ring-inset ring-black/15 pointer-events-none" />
-                    <div className="absolute w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-white/60 bg-white/20 pointer-events-none" />
+                    <div
+                      className={`absolute w-7 h-7 sm:w-8 sm:h-8 rounded-full border pointer-events-none ${
+                        vinylAppearance.patternType === "snowflake"
+                          ? "border-white/25 bg-black/10"
+                          : "border-white/60 bg-white/20"
+                      }`}
+                    />
                     <div className="absolute w-3.5 h-3.5 rounded-full bg-gradient-to-br from-[#FFFFFF] via-[#D8CEE8] to-[#8C7CA8] border border-[#43345D]/40 shadow-sm" />
                   </div>
                 </VinylDiscSurface>
@@ -701,15 +724,27 @@ export default function PlayerDeckStage({
                   />
 
                   {hasArt && currentTrack?.art ? (
-                    <img
-                      src={currentTrack.art}
-                      alt={`${currentTrack.title} by ${currentTrack.artist} cover art`}
-                      referrerPolicy="no-referrer"
-                      onError={() => {
-                        if (currentTrack) onArtError(currentTrack.id);
-                      }}
-                      className="w-full h-full object-cover"
-                    />
+                    isWinterGiftJacketImage(currentTrack.art) ? (
+                      <img
+                        src={currentTrack.art}
+                        alt={`${currentTrack.title} by ${currentTrack.artist} cover art`}
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          if (currentTrack) onArtError(currentTrack.id);
+                        }}
+                        style={WINTER_GIFT_JACKET_IMG_STYLE}
+                      />
+                    ) : (
+                      <img
+                        src={currentTrack.art}
+                        alt={`${currentTrack.title} by ${currentTrack.artist} cover art`}
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          if (currentTrack) onArtError(currentTrack.id);
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    )
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-gradient-to-br from-[var(--ps-accent)] via-[var(--ps-accent-2)] to-[var(--ps-progress-to)]">
                       <Disc3

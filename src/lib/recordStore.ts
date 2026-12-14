@@ -378,6 +378,7 @@ const VALID_PATTERN_TYPES = new Set<VinylPatternType>([
   "pinwheel",
   "color-in-color",
   "splatter",
+  "snowflake",
   "liquid",
 ]);
 
@@ -532,6 +533,8 @@ export function getPressingRarityScore(item: {
   let base = 100; // Classic Black fallback
   if (item.pressingType === "liquid" || pattern === "liquid" || item.tier === "liquid") {
     base = 500;
+  } else if (pattern === "snowflake") {
+    base = 485;
   } else if (item.pressingType === "splatter" || pattern === "splatter" || item.tier === "splatter") {
     base = 460;
   } else if (pattern === "pinwheel") {
@@ -614,6 +617,7 @@ export function getPressingRarityShortLabel(item: {
 }): string {
   const score = getPressingRarityScore(item);
   if (score >= 500) return "Liquid";
+  if (inferPressingPattern(item) === "snowflake") return "Snowflake";
   if (score >= 460) return "Splatter";
   if (score >= 400) {
     const p = inferPressingPattern(item);
@@ -1161,15 +1165,46 @@ export function resolveTrackPressingAccess(
     track.art,
   );
   const nextLockedTier = null;
-  const unlockedVariants = fiveTierData.all.filter((v) =>
+  const winterGiftVariant: PressingVariant | null =
+    matchedAlbum &&
+    (matchedAlbum.pressing.patternType === "snowflake" ||
+      matchedAlbum.source === "winter-gift")
+      ? {
+          id: "winter-gift-snowflake",
+          label: matchedAlbum.pressing.editionLabel,
+          pressingType: matchedAlbum.pressing.pressingType,
+          tier: "translucent",
+          primaryHex: matchedAlbum.pressing.primaryHex,
+          secondaryHex: matchedAlbum.pressing.secondaryHex,
+          colors: matchedAlbum.pressing.colors ?? null,
+          patternType: matchedAlbum.pressing.patternType ?? "snowflake",
+          finish: matchedAlbum.pressing.finish ?? "translucent",
+          splatterColors: matchedAlbum.pressing.splatterColors ?? null,
+          splatterStyle: matchedAlbum.pressing.splatterStyle ?? null,
+          isTranslucent: matchedAlbum.pressing.isTranslucent,
+          format: '7" Holiday Etched Single',
+          vaultTag: "Winter Gift",
+          artUrl: matchedAlbum.art ?? track.art ?? null,
+          source: "winter-gift",
+        }
+      : null;
+
+  const unlockedVariantsRaw = fiveTierData.all.filter((v) =>
     unlockedSet.has(classifyPressingTier(v)),
   );
+  const unlockedVariants = winterGiftVariant
+    ? [
+        winterGiftVariant,
+        ...unlockedVariantsRaw.filter((v) => v.id !== winterGiftVariant.id),
+      ]
+    : unlockedVariantsRaw;
 
   // Pick the highest-rarity unlocked variant:
-  // liquid > splatter & specialty patterns (pinwheel/split/swirl/color-in-color/marble) > translucent > color > black
+  // liquid > snowflake > splatter & specialty patterns > translucent > color > black
   const rarestUnlocked = unlockedVariants[0] ?? fiveTierData.byTier.black[0];
-  let activeDefault: PressingVariant | undefined = rarestUnlocked;
+  let activeDefault: PressingVariant | undefined = winterGiftVariant ?? rarestUnlocked;
   if (
+    !winterGiftVariant &&
     matchedAlbum &&
     rarestUnlocked &&
     getPressingRarityScore(matchedAlbum.pressing) >=
@@ -1228,12 +1263,30 @@ export function resolveTrackPressingAccess(
         variants: unlockedVariants,
       };
 
+  const effectiveFiveTierData = winterGiftVariant
+    ? {
+        all: [
+          winterGiftVariant,
+          ...fiveTierData.all.filter((v) => v.id !== winterGiftVariant.id),
+        ],
+        byTier: {
+          ...fiveTierData.byTier,
+          translucent: [
+            winterGiftVariant,
+            ...fiveTierData.byTier.translucent.filter(
+              (v) => v.id !== winterGiftVariant.id,
+            ),
+          ],
+        },
+      }
+    : fiveTierData;
+
   return {
     matchedAlbum,
     isFullAlbum,
     unlockedTiers,
     nextLockedTier,
-    fiveTierData,
+    fiveTierData: effectiveFiveTierData,
     effectiveDiscInfo,
   };
 }
@@ -1256,7 +1309,8 @@ export function sanitizeCollectedAlbum(
     raw.source === "wildcard" ||
     raw.source === "starter-playlist" ||
     raw.source === "single-tracks" ||
-    raw.source === "streak-milestone"
+    raw.source === "streak-milestone" ||
+    raw.source === "winter-gift"
       ? raw.source
       : "daily-pick";
 
@@ -1265,20 +1319,23 @@ export function sanitizeCollectedAlbum(
       ? raw.isFullAlbum
       : source === "daily-pick" ||
         source === "wildcard" ||
-        source === "streak-milestone";
+        source === "streak-milestone" ||
+        source === "winter-gift";
 
   const rawTotal = Number(raw.totalAlbumTracks ?? tracks.length);
   const totalAlbumTracks = Number.isFinite(rawTotal)
     ? Math.max(tracks.length, Math.min(50, Math.round(rawTotal)))
     : tracks.length;
 
-  const rawPrice = Number(
-    raw.pricePaid ??
-      (source === "starter-playlist" || source === "streak-milestone" ? 0 : 40),
-  );
+  const isFreeSource =
+    source === "starter-playlist" ||
+    source === "streak-milestone" ||
+    source === "winter-gift";
+
+  const rawPrice = Number(raw.pricePaid ?? (isFreeSource ? 0 : 40));
   const pricePaid = Number.isFinite(rawPrice)
     ? Math.max(0, Math.min(500, Math.round(rawPrice)))
-    : source === "starter-playlist" || source === "streak-milestone"
+    : isFreeSource
       ? 0
       : 40;
 

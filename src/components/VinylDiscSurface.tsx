@@ -62,6 +62,69 @@ function buildSwirlArmPath(
   return `M ${left0} Q ${left1} ${left2} L ${left3} L ${right3} Q ${right2} ${right1} L ${right0} Z`;
 }
 
+function buildEtchedSnowflakePaths(radius: number): string {
+  const arms: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const deg = i * 60 - 90;
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const px = -sin;
+    const py = cos;
+
+    const tipX = (cos * radius).toFixed(2);
+    const tipY = (sin * radius).toFixed(2);
+    arms.push(`M 0 0 L ${tipX} ${tipY}`);
+
+    const b1 = radius * 0.44;
+    const b1Len = radius * 0.28;
+    const b1BaseX = cos * b1;
+    const b1BaseY = sin * b1;
+    arms.push(
+      `M ${b1BaseX.toFixed(2)} ${b1BaseY.toFixed(2)} L ${(b1BaseX + (cos * 0.52 + px * 0.85) * b1Len).toFixed(2)} ${(b1BaseY + (sin * 0.52 + py * 0.85) * b1Len).toFixed(2)}`,
+    );
+    arms.push(
+      `M ${b1BaseX.toFixed(2)} ${b1BaseY.toFixed(2)} L ${(b1BaseX + (cos * 0.52 - px * 0.85) * b1Len).toFixed(2)} ${(b1BaseY + (sin * 0.52 - py * 0.85) * b1Len).toFixed(2)}`,
+    );
+
+    const b2 = radius * 0.72;
+    const b2Len = radius * 0.22;
+    const b2BaseX = cos * b2;
+    const b2BaseY = sin * b2;
+    arms.push(
+      `M ${b2BaseX.toFixed(2)} ${b2BaseY.toFixed(2)} L ${(b2BaseX + (cos * 0.62 + px * 0.78) * b2Len).toFixed(2)} ${(b2BaseY + (sin * 0.62 + py * 0.78) * b2Len).toFixed(2)}`,
+    );
+    arms.push(
+      `M ${b2BaseX.toFixed(2)} ${b2BaseY.toFixed(2)} L ${(b2BaseX + (cos * 0.62 - px * 0.78) * b2Len).toFixed(2)} ${(b2BaseY + (sin * 0.62 - py * 0.78) * b2Len).toFixed(2)}`,
+    );
+  }
+  const hexPts: string[] = [];
+  const hexR = radius * 0.3;
+  for (let i = 0; i < 6; i++) {
+    const rad = ((i * 60 - 90) * Math.PI) / 180;
+    hexPts.push(
+      `${i === 0 ? "M" : "L"} ${(Math.cos(rad) * hexR).toFixed(2)} ${(Math.sin(rad) * hexR).toFixed(2)}`,
+    );
+  }
+  hexPts.push("Z");
+  return `${arms.join(" ")} ${hexPts.join(" ")}`;
+}
+
+const SNOWFLAKE_MOTIFS = Array.from({ length: 16 }, (_, idx) => {
+  const isLarge = idx % 2 === 0;
+  const angleDeg = idx * 22.5 - 90;
+  const rad = (angleDeg * Math.PI) / 180;
+  const ringR = isLarge ? 76 : 62;
+  return {
+    id: `sf-${idx}`,
+    cx: Number((100 + Math.cos(rad) * ringR).toFixed(2)),
+    cy: Number((100 + Math.sin(rad) * ringR).toFixed(2)),
+    rotate: angleDeg + 90,
+    isLarge,
+    d: buildEtchedSnowflakePaths(isLarge ? 14.5 : 8.2),
+  };
+});
+
 export default function VinylDiscSurface({
   appearance,
   isSpinning = false,
@@ -323,6 +386,57 @@ export default function VinylDiscSurface({
             </radialGradient>
           </defs>
           <circle cx="100" cy="100" r="88" fill={`url(#cicGrad-${uid})`} />
+        </svg>
+      )}
+
+      {patternType === "snowflake" && (
+        <svg
+          viewBox="0 0 200 200"
+          className="pointer-events-none absolute inset-0 w-full h-full"
+          aria-hidden="true"
+        >
+          <defs>
+            <radialGradient id={`snowDisc-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.95" />
+              <stop offset="66%" stopColor={secondaryColor || "#0052B6"} stopOpacity="0.92" />
+              <stop offset="69%" stopColor={baseColor || "#044497"} stopOpacity="0.96" />
+              <stop offset="97%" stopColor="#024BA0" stopOpacity="0.98" />
+              <stop offset="100%" stopColor="#033B85" stopOpacity="1" />
+            </radialGradient>
+          </defs>
+          <circle cx="100" cy="100" r="100" fill={`url(#snowDisc-${uid})`} />
+          <circle
+            cx="100"
+            cy="100"
+            r="68"
+            fill="none"
+            stroke="rgba(191, 219, 254, 0.22)"
+            strokeWidth="0.7"
+          />
+          {SNOWFLAKE_MOTIFS.map((sf) => (
+            <g
+              key={sf.id}
+              transform={`translate(${sf.cx} ${sf.cy}) rotate(${sf.rotate})`}
+            >
+              <path
+                d={sf.d}
+                fill="none"
+                stroke="rgba(2, 26, 78, 0.44)"
+                strokeWidth={sf.isLarge ? (compact ? 1.35 : 1.1) : compact ? 1.05 : 0.85}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={sf.d}
+                transform="translate(0.35 0.35)"
+                fill="none"
+                stroke="rgba(186, 230, 253, 0.34)"
+                strokeWidth={sf.isLarge ? (compact ? 0.8 : 0.65) : compact ? 0.65 : 0.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          ))}
         </svg>
       )}
 

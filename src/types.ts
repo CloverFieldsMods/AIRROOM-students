@@ -112,6 +112,7 @@ export type VinylPatternType =
   | "pinwheel"
   | "color-in-color"
   | "splatter"
+  | "snowflake"
   | "liquid";
 
 export type VinylFinishType =
@@ -585,7 +586,8 @@ export type CollectedAlbumSource =
   | "wildcard"
   | "starter-playlist"
   | "single-tracks"
-  | "streak-milestone";
+  | "streak-milestone"
+  | "winter-gift";
 
 export interface CollectedAlbum {
   id: string;

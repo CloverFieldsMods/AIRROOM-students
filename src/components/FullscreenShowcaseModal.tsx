@@ -35,6 +35,10 @@ import type {
   Track,
   VinylColorMode,
 } from "../types";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import PlayerDeckStage, { type DiscArtInfo } from "./PlayerDeckStage";
 import VinylVariantStrip from "./VinylVariantStrip";
 
@@ -1032,14 +1036,23 @@ export default function FullscreenShowcaseModal({
                             className="flex items-center gap-2.5 min-w-0"
                           >
                             {nextItem.art && !failedArtIds[nextItem.id] ? (
-                              <img
-                                src={nextItem.art}
-                                alt=""
-                                onError={() => onArtError(nextItem.id)}
-                                className={`w-8 h-8 rounded-md object-cover shrink-0 border ${
+                              <div
+                                className={`relative w-8 h-8 rounded-md overflow-hidden shrink-0 border ${
                                   isDark ? "border-white/15" : "border-black/15"
                                 }`}
-                              />
+                              >
+                                <img
+                                  src={nextItem.art}
+                                  alt=""
+                                  onError={() => onArtError(nextItem.id)}
+                                  style={
+                                    isWinterGiftJacketImage(nextItem.art)
+                                      ? WINTER_GIFT_JACKET_IMG_STYLE
+                                      : undefined
+                                  }
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
                             ) : (
                               <div
                                 className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 text-[10px] font-mono tabular-nums ${

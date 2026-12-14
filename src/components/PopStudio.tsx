@@ -17,8 +17,6 @@ import {
   Coins,
   Disc,
   Disc3,
-  Eye,
-  EyeOff,
   Globe2,
   GripVertical,
   Headphones,
@@ -106,24 +104,27 @@ import {
 } from "../lib/recordStore";
 import {
   batchReorderCloudCollectedAlbums,
-  checkGitHubVaultStatus,
   claimCloudStreakMilestone,
+  claimCloudWinterGift,
   createDefaultStudentProfile,
   deleteCloudStation,
   enrichCloudCollectedAlbumMeta,
-  fetchCurrentStudentAccount,
-  getAccountAuthToken,
   grantCloudPromoCoins,
+  hydrateFirebaseStudentAccount,
+  hydrateGuestStudentAccount,
+  isGuestModeEnabled,
+  isGuestUid,
   markCloudStarterPlaylistPicked,
   purchaseCloudAlbum,
   purchaseCloudSingleTrack,
   recordCloudDailyStoreRefresh,
   recordCloudStudyCompletion,
-  registerStudentAccountClient,
   saveCloudStation,
-  signInStudentAccountClient,
+  signInWithGoogleStudent,
   signOutStudent,
   stampCloudAlbumMilestone,
+  subscribeToCloudStudentProfile,
+  subscribeToStudentAuth,
   syncStarterPlaylistAlbumsToCloud,
   unlockCloudAlbumPressingTier,
   updateCloudCollectedAlbum,
@@ -198,6 +199,11 @@ import {
   loadAmbientMixerConfig,
   saveAmbientMixerConfig,
 } from "../lib/ambientAudio";
+import {
+  WINTER_GIFT_ALBUM_ID,
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import { vinylSfx } from "../lib/sfx";
 import CassetteJCardModal from "./CassetteJCardModal";
 import ChooseTracksView from "./ChooseTracksView";
@@ -223,6 +229,7 @@ import StudyTimerPanel from "./StudyTimerPanel";
 import StudioCustomizerModal from "./StudioCustomizerModal";
 import VinylVariantStrip from "./VinylVariantStrip";
 import WeeklyWrappedModal from "./WeeklyWrappedModal";
+import WinterGiftModal from "./WinterGiftModal";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
   AlbumPressingSpec,
@@ -578,13 +585,8 @@ export default function PopStudio() {
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const [authUser, setAuthUser] = useState<StudentAccountUser | null>(null);
-  const [isVaultConfigured, setIsVaultConfigured] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-  const [authEmail, setAuthEmail] = useState("");
-  const [authDisplayName, setAuthDisplayName] = useState("");
-  const [authPassword, setAuthPassword] = useState("");
-  const [showAuthPassword, setShowAuthPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
     createDefaultStudentProfile(),
@@ -638,6 +640,9 @@ export default function PopStudio() {
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [isWrappedOpen, setIsWrappedOpen] = useState(false);
   const [wrappedSampleMode, setWrappedSampleMode] = useState(false);
+  const [winterGiftModalAlbum, setWinterGiftModalAlbum] =
+    useState<CollectedAlbum | null>(null);
+  const winterGiftAttemptedUidsRef = useRef<Set<string>>(new Set());
   const [safetyPausePrompt, setSafetyPausePrompt] = useState<{
     reason: "headphones-disconnected" | "test";
     resumeBoothAudio: boolean;
@@ -1313,19 +1318,6 @@ export default function PopStudio() {
     };
   }, []);
 
-  // Check GitHub account storage readiness once on mount
-  useEffect(() => {
-    let cancelled = false;
-    void checkGitHubVaultStatus().then((configured) => {
-      if (!cancelled) {
-        setIsVaultConfigured(configured);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const resetSignedOutStudioState = useCallback(() => {
     const cleanDefault = sanitizeSettingsForEntitlements(
       DEFAULT_STUDIO_SETTINGS,
@@ -1352,12 +1344,17 @@ export default function PopStudio() {
     setBanterMode("every");
     setAutoDjEnabled(true);
     setIsLoadingCollectedAlbums(false);
+    setWinterGiftModalAlbum(null);
+    winterGiftAttemptedUidsRef.current.clear();
     setStudioView("input");
   }, []);
 
   const applyAccountHydration = useCallback(
     (payload: AccountHydrationPayload, preserveView = false) => {
       const user = payload.user;
+      if (!preserveView && authUserRef.current?.uid === user.uid) {
+        return;
+      }
       authUserRef.current = user;
       setAuthUser(user);
       setShopError(null);
@@ -1457,43 +1454,75 @@ export default function PopStudio() {
     [],
   );
 
-  // Refresh GitHub-synced student account when returning to an active tab
-  const authUid = authUser?.uid ?? null;
+  // Subscribe to Firebase Auth state (or restore Local Guest Mode / ?autostart=1)
   useEffect(() => {
-    if (!authUid || !authUser || !getAccountAuthToken()) return;
     let cancelled = false;
-    let lastRefreshAt = Date.now();
-
-    const handleVisibility = () => {
-      if (document.visibilityState !== "visible") return;
-      if (Date.now() - lastRefreshAt < 30_000) return;
-      lastRefreshAt = Date.now();
-      void fetchCurrentStudentAccount()
-        .then((hydration) => {
-          if (cancelled) return;
-          applyAccountHydration(hydration, true);
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          if (!getAccountAuthToken()) {
-            resetSignedOutStudioState();
+    const unsubscribe = subscribeToStudentAuth((firebaseUser) => {
+      if (cancelled) return;
+      if (firebaseUser) {
+        setIsLoadingCollectedAlbums(true);
+        void hydrateFirebaseStudentAccount(firebaseUser)
+          .then((hydration) => {
+            if (cancelled) return;
+            applyAccountHydration(hydration, false);
+            setAuthReady(true);
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            setIsLoadingCollectedAlbums(false);
             setAuthError(
-              err instanceof Error ? err.message : "Session expired. Please sign in again.",
+              err instanceof Error
+                ? err.message
+                : "Could not load your student account.",
             );
-            return;
-          }
-          setShopError(
-            err instanceof Error ? err.message : "Could not refresh student account.",
-          );
-        });
-    };
+            setAuthReady(true);
+          });
+        return;
+      }
 
-    document.addEventListener("visibilitychange", handleVisibility);
+      const wantsAutostart =
+        typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("autostart") === "1";
+
+      if (isGuestModeEnabled() || wantsAutostart) {
+        const guestHydration = hydrateGuestStudentAccount();
+        applyAccountHydration(guestHydration, false);
+        setAuthReady(true);
+        return;
+      }
+
+      authUserRef.current = null;
+      setAuthUser(null);
+      setIsLoadingCollectedAlbums(false);
+      setAuthReady(true);
+    });
+
     return () => {
       cancelled = true;
-      document.removeEventListener("visibilitychange", handleVisibility);
+      unsubscribe();
     };
-  }, [applyAccountHydration, authUid, authUser, resetSignedOutStudioState]);
+  }, [applyAccountHydration]);
+
+  // Live-sync student profile document from Firestore when signed in with Firebase
+  const authUid = authUser?.uid ?? null;
+  const authDisplayName = authUser?.displayName || "Student";
+  useEffect(() => {
+    if (!authReady || !authUid || isGuestUid(authUid)) return;
+    return subscribeToCloudStudentProfile(
+      authUid,
+      authDisplayName,
+      (nextProfile) => {
+        setStudentProfile(nextProfile);
+        const cleanSettings = sanitizeSettingsForEntitlements(
+          nextProfile.settings,
+          nextProfile.unlockedItems,
+        );
+        setStudioSettings(cleanSettings);
+        studioSettingsRef.current = cleanSettings;
+        saveStudioSettings(cleanSettings);
+      },
+    );
+  }, [authDisplayName, authReady, authUid]);
 
   // Animate header coin pill when balance increases
   useEffect(() => {
@@ -1532,6 +1561,66 @@ export default function PopStudio() {
     isPreBoothTimerOpen,
     studioView,
     tracks.length,
+  ]);
+
+  // Automatically grant the free Billie Eilish "come out and play" Winter Gift when an account enters the shop
+  useEffect(() => {
+    if (
+      !authReady ||
+      !authUser ||
+      studioView !== "shop" ||
+      isLoadingCollectedAlbums
+    ) {
+      return;
+    }
+
+    const alreadyOwnsGift = collectedAlbums.some(
+      (a) =>
+        a.id === WINTER_GIFT_ALBUM_ID ||
+        a.collectionId === WINTER_GIFT_ALBUM_ID ||
+        a.source === "winter-gift",
+    );
+    if (alreadyOwnsGift) {
+      return;
+    }
+
+    if (winterGiftAttemptedUidsRef.current.has(authUser.uid)) {
+      return;
+    }
+    winterGiftAttemptedUidsRef.current.add(authUser.uid);
+
+    let cancelled = false;
+    void claimCloudWinterGift(collectedAlbumsRef.current.length)
+      .then((gift) => {
+        if (cancelled || !gift) return;
+        setCollectedAlbums((prev) => {
+          const exists = prev.some(
+            (a) =>
+              a.id === gift.id ||
+              a.collectionId === gift.collectionId ||
+              a.source === "winter-gift",
+          );
+          if (exists) return prev;
+          return [...prev, gift].sort((a, b) => a.shelfOrder - b.shelfOrder);
+        });
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setWinterGiftModalAlbum(gift);
+      })
+      .catch((err) => {
+        console.warn("Could not claim Winter Gift single:", err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    authUser,
+    collectedAlbums,
+    isLoadingCollectedAlbums,
+    studioView,
   ]);
 
   const finalizeStudyCompletion = useCallback(
@@ -5990,76 +6079,40 @@ export default function PopStudio() {
     }
   }, [handleTogglePlayPause, safetyPausePrompt]);
 
-  const handleSubmitStudentAuth = useCallback(
-    async (e?: React.FormEvent) => {
-      if (e) e.preventDefault();
-      if (isSigningIn) return;
-
-      const email = authEmail.trim().toLowerCase();
-      const displayName = authDisplayName.trim();
-      const password = authPassword;
-
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        setAuthError("Enter a valid email address.");
-        return;
-      }
-      if (authMode === "signup" && !displayName) {
-        setAuthError("Enter a display name for your account.");
-        return;
-      }
-      if (!password) {
-        setAuthError("Enter your password.");
-        return;
-      }
-      if (authMode === "signup" && password.length < 8) {
-        setAuthError("Password must be at least 8 characters.");
-        return;
-      }
-
-      setIsSigningIn(true);
+  const handleGoogleSignIn = useCallback(async () => {
+    if (isSigningIn) return;
+    vinylSfx.playSoftSwitch();
+    setIsSigningIn(true);
+    setAuthError(null);
+    setShopError(null);
+    try {
+      const firebaseUser = await signInWithGoogleStudent();
+      const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
+      applyAccountHydration(hydration, false);
       setAuthError(null);
-      setShopError(null);
-      try {
-        const result =
-          authMode === "signup"
-            ? await registerStudentAccountClient({
-                email,
-                displayName,
-                password,
-              })
-            : await signInStudentAccountClient({
-                email,
-                password,
-              });
-        applyAccountHydration(result, false);
-        setAuthPassword("");
-        setAuthError(null);
-        setNotice(
-          authMode === "signup"
-            ? `Account created for ${result.user.displayName} — backed up to GitHub vault.`
-            : `Welcome back, ${result.user.displayName} — coins, vinyls & stations synced.`,
-        );
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : authMode === "signup"
-              ? "Could not create your account."
-              : "Could not sign in to your account.";
-        setAuthError(msg);
-      } finally {
-        setIsSigningIn(false);
-      }
-    },
-    [
-      applyAccountHydration,
-      authDisplayName,
-      authEmail,
-      authMode,
-      authPassword,
-      isSigningIn,
-    ],
-  );
+      setNotice(
+        `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Could not sign in with Google.";
+      setAuthError(msg);
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [applyAccountHydration, isSigningIn]);
+
+  const handleContinueAsGuest = useCallback(() => {
+    if (isSigningIn) return;
+    vinylSfx.playSoftSwitch();
+    setAuthError(null);
+    setShopError(null);
+    const guestHydration = hydrateGuestStudentAccount();
+    applyAccountHydration(guestHydration, false);
+    setNotice(
+      "Local Guest Mode active — study coins & shelf save on this device.",
+    );
+  }, [applyAccountHydration, isSigningIn]);
 
   const handleStudentSignOut = useCallback(async () => {
     if (isFocusLockedRef.current) return;
@@ -9034,11 +9087,7 @@ export default function PopStudio() {
       {!authUser ? (
         <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
           <motion.section
-            aria-label={
-              authMode === "signup"
-                ? "Create your AIRROOM student account"
-                : "Sign in to AIRROOM"
-            }
+            aria-label="Sign in to AIRROOM"
             initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
@@ -9065,62 +9114,9 @@ export default function PopStudio() {
               </div>
               <div className="px-3.5 py-2 flex items-center gap-2.5">
                 <Library className="w-4 h-4 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                <span>Personal Record Shelf, stations &amp; portable account save</span>
+                <span>Personal Record Shelf, saved stations &amp; study streaks</span>
               </div>
             </div>
-
-            {/* Segmented Sign In / Create Account Switcher */}
-            <div
-              role="tablist"
-              aria-label="Account mode"
-              className="grid grid-cols-2 p-1 rounded-full liquid-glass-subtle border border-[var(--ps-border)]"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMode === "signin"}
-                onClick={() => {
-                  setAuthMode("signin");
-                  setAuthError(null);
-                }}
-                className={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
-                  authMode === "signin"
-                    ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMode === "signup"}
-                onClick={() => {
-                  setAuthMode("signup");
-                  setAuthError(null);
-                }}
-                className={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
-                  authMode === "signup"
-                    ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shadow-sm"
-                    : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            {!isVaultConfigured && (
-              <p
-                role="status"
-                className="rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200"
-              >
-                GitHub account storage isn&apos;t configured yet on this server. Add{" "}
-                <span className="font-mono font-semibold">GITHUB_ACCOUNTS_TOKEN</span>{" "}
-                and{" "}
-                <span className="font-mono font-semibold">GITHUB_ACCOUNTS_REPO</span>{" "}
-                in environment secrets before signing in.
-              </p>
-            )}
 
             {(authError || shopError) && (
               <p
@@ -9131,108 +9127,39 @@ export default function PopStudio() {
               </p>
             )}
 
-            <form onSubmit={(e) => void handleSubmitStudentAuth(e)} className="space-y-3.5">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="airroom-auth-email"
-                  className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
+            {!authReady ? (
+              <div className="py-4 text-center text-xs font-medium text-[var(--ps-muted)]">
+                Loading your study desk…
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={() => void handleGoogleSignIn()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
                 >
-                  Email
-                </label>
-                <input
-                  id="airroom-auth-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="student@university.edu"
-                  className="w-full px-4 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
-                />
+                  <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isSigningIn ? "Signing in with Google…" : "Continue with Google"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={handleContinueAsGuest}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full liquid-glass-control border border-[var(--ps-border)] text-sm font-semibold text-[var(--ps-ink)] hover:border-[var(--ps-ink)]/25 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                >
+                  <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Continue in Local Guest Mode</span>
+                </button>
+
+                <p className="text-center text-[11px] text-[var(--ps-muted)] leading-relaxed">
+                  Google Sign-In syncs your coins &amp; shelf across devices. Local Guest Mode saves on this device immediately.
+                </p>
               </div>
-
-              {authMode === "signup" && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="airroom-auth-name"
-                    className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
-                  >
-                    Display Name
-                  </label>
-                  <input
-                    id="airroom-auth-name"
-                    type="text"
-                    required
-                    maxLength={80}
-                    autoComplete="name"
-                    value={authDisplayName}
-                    onChange={(e) => setAuthDisplayName(e.target.value)}
-                    placeholder="Alex Rivera"
-                    className="w-full px-4 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="airroom-auth-password"
-                    className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ps-muted)]"
-                  >
-                    Password
-                  </label>
-                  {authMode === "signup" && (
-                    <span className="text-[11px] text-[var(--ps-muted)]">
-                      At least 8 characters
-                    </span>
-                  )}
-                </div>
-                <div className="relative">
-                  <input
-                    id="airroom-auth-password"
-                    type={showAuthPassword ? "text" : "password"}
-                    required
-                    maxLength={128}
-                    autoComplete={
-                      authMode === "signup" ? "new-password" : "current-password"
-                    }
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-4 pr-11 py-2.5 rounded-2xl liquid-glass-subtle border border-[var(--ps-border)] text-sm text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAuthPassword((v) => !v)}
-                    aria-label={showAuthPassword ? "Hide password" : "Show password"}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[var(--ps-muted)] hover:text-[var(--ps-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                  >
-                    {showAuthPassword ? (
-                      <EyeOff className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="w-4 h-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSigningIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-sm font-semibold shadow-sm disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] focus-visible:ring-offset-2"
-              >
-                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {isSigningIn
-                    ? authMode === "signup"
-                      ? "Creating account…"
-                      : "Signing in…"
-                    : authMode === "signup"
-                      ? "Create Account"
-                      : "Sign In"}
-                </span>
-              </button>
-            </form>
+            )}
           </motion.section>
         </main>
       ) : (
@@ -9970,6 +9897,8 @@ export default function PopStudio() {
               isFocusLocked={isFocusLocked}
               prefersReducedMotion={prefersReducedMotion}
               onSignOut={() => void handleStudentSignOut()}
+              onGoogleSignIn={() => void handleGoogleSignIn()}
+              isSigningIn={isSigningIn}
               onApplyStudioSettings={handleApplyStudioSettings}
               onTestSafetyPause={() => triggerSafetyPause("test")}
               onOpenCustomizer={() => setIsCustomizerOpen(true)}
@@ -10848,12 +10777,17 @@ export default function PopStudio() {
                           {idx + 1}
                         </span>
 
-                        <div className="w-10 h-10 rounded-xl overflow-hidden liquid-glass-subtle shrink-0 flex items-center justify-center">
+                        <div className="relative w-10 h-10 rounded-xl overflow-hidden liquid-glass-subtle shrink-0 flex items-center justify-center">
                           {track.art && !failedArtIds[track.id] ? (
                             <img
                               src={track.art}
                               alt={`${track.title} cover`}
                               referrerPolicy="no-referrer"
+                              style={
+                                isWinterGiftJacketImage(track.art)
+                                  ? WINTER_GIFT_JACKET_IMG_STYLE
+                                  : undefined
+                              }
                               onError={() =>
                                 setFailedArtIds((prev) => ({
                                   ...prev,
@@ -11568,12 +11502,17 @@ export default function PopStudio() {
                             className="w-[154px] shrink-0 snap-start rounded-2xl p-2.5 text-left bg-black/[0.035] dark:bg-white/[0.045] hover:bg-black/[0.065] dark:hover:bg-white/[0.08] disabled:hover:bg-black/[0.035] dark:disabled:hover:bg-white/[0.045] disabled:opacity-75 disabled:cursor-default transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
                           >
                             <div className="flex items-center justify-between gap-2 mb-2">
-                              <div className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 shrink-0 flex items-center justify-center">
+                              <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 shrink-0 flex items-center justify-center">
                                 {showThumb && nextItem.art ? (
                                   <img
                                     src={nextItem.art}
                                     alt=""
                                     referrerPolicy="no-referrer"
+                                    style={
+                                      isWinterGiftJacketImage(nextItem.art)
+                                        ? WINTER_GIFT_JACKET_IMG_STYLE
+                                        : undefined
+                                    }
                                     onError={() =>
                                       setFailedArtIds((prev) => ({
                                         ...prev,
@@ -12310,6 +12249,20 @@ export default function PopStudio() {
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         onClose={() => setIsWrappedOpen(false)}
         onSwitchToLive={() => setWrappedSampleMode(false)}
+      />
+
+      <WinterGiftModal
+        album={winterGiftModalAlbum}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
+        onSpinInBooth={(giftAlbum) => {
+          setWinterGiftModalAlbum(null);
+          void handleLoadAlbumInBooth(giftAlbum);
+        }}
+        onViewShelf={() => {
+          setWinterGiftModalAlbum(null);
+          handleOpenShelf();
+        }}
+        onClose={() => setWinterGiftModalAlbum(null)}
       />
         </>
       )}

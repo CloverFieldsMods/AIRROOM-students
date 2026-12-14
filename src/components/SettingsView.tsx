@@ -9,6 +9,7 @@ import {
   Flame,
   Headphones,
   Lock,
+  LogIn,
   LogOut,
   SlidersHorizontal,
   Sparkles,
@@ -48,6 +49,8 @@ interface SettingsViewProps {
   isFocusLocked: boolean;
   prefersReducedMotion: boolean | null;
   onSignOut: () => void;
+  onGoogleSignIn?: () => void;
+  isSigningIn?: boolean;
   onApplyStudioSettings: (next: StudioSettings) => void;
   onOpenCustomizer: () => void;
   onOpenHosts: () => void;
@@ -81,6 +84,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isFocusLocked,
   prefersReducedMotion,
   onSignOut,
+  onGoogleSignIn,
+  isSigningIn = false,
   onApplyStudioSettings,
   onOpenCustomizer,
   onOpenHosts,
@@ -438,7 +443,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Account
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ps-muted)]">
-                  GitHub Account Sync
+                  {authUser?.uid === "guest"
+                    ? "Local Guest Mode · Saved on this device"
+                    : "Cloud Sync · Firebase"}
                 </p>
               </div>
               {authUser && (
@@ -449,30 +456,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
 
-            <div className="rounded-2xl liquid-glass-subtle p-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-display font-semibold text-sm flex items-center justify-center shrink-0">
-                  {initialLetter}
+            <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] font-display font-semibold text-sm flex items-center justify-center shrink-0">
+                    {initialLetter}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[var(--ps-ink)] truncate">
+                      {displayName}
+                    </p>
+                    <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                      {authUser?.uid === "guest"
+                        ? "Saved on this device"
+                        : authUser?.email || "Synced student studio account"}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--ps-ink)] truncate">
-                    {displayName}
-                  </p>
-                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                    {authUser?.email || "Synced student studio account"}
-                  </p>
-                </div>
+
+                <button
+                  type="button"
+                  disabled={isFocusLocked}
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{authUser?.uid === "guest" ? "Switch Account" : "Sign Out"}</span>
+                </button>
               </div>
 
-              <button
-                type="button"
-                disabled={isFocusLocked}
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-control text-xs font-semibold text-[var(--ps-ink)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-              >
-                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Sign Out</span>
-              </button>
+              {authUser?.uid === "guest" && onGoogleSignIn && (
+                <button
+                  type="button"
+                  disabled={isFocusLocked || isSigningIn}
+                  onClick={onGoogleSignIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                >
+                  <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isSigningIn ? "Connecting Google…" : "Sign in with Google for Cloud Sync"}
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">

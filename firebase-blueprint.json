@@ -297,7 +297,7 @@
         },
         "source": {
           "type": "string",
-          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks", "streak-milestone"],
+          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks", "streak-milestone", "winter-gift"],
           "maxLength": 24,
           "description": "How this edition was first added to the shelf."
         },

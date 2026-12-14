@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { Disc3 } from "lucide-react";
 import { resolveVinylAppearance } from "../lib/vinylAppearance";
+import {
+  WINTER_GIFT_JACKET_IMG_STYLE,
+  isWinterGiftJacketImage,
+} from "../lib/winterGift";
 import type { AlbumPressingSpec } from "../types";
 import VinylDiscSurface from "./VinylDiscSurface";
 
@@ -163,27 +167,38 @@ export default function VinylSleeveVisual({
               className="relative z-10 w-[32%] h-[32%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
               style={{
                 background:
-                  pressing.pressingType === "liquid"
-                    ? "linear-gradient(145deg, #F8F4EA 0%, #E7E0D0 100%)"
-                    : "#F5F0E3",
+                  pressing.patternType === "snowflake"
+                    ? "#30467E"
+                    : pressing.pressingType === "liquid"
+                      ? "linear-gradient(145deg, #F8F4EA 0%, #E7E0D0 100%)"
+                      : "#F5F0E3",
               }}
             >
               <div
                 className="absolute inset-[3px] rounded-full border border-black/15 pointer-events-none"
                 style={{
-                  borderColor: pressing.primaryHex
-                    ? `${pressing.primaryHex}55`
-                    : "rgba(27,30,27,0.16)",
+                  borderColor:
+                    pressing.patternType === "snowflake"
+                      ? "rgba(255,255,255,0.22)"
+                      : pressing.primaryHex
+                        ? `${pressing.primaryHex}55`
+                        : "rgba(27,30,27,0.16)",
                 }}
               />
-              {size !== "sm" && (
+              {size !== "sm" && pressing.patternType !== "snowflake" && (
                 <span className="text-[6px] font-mono tracking-[0.14em] uppercase text-[#1B1E1B]/70 leading-none mb-0.5 truncate max-w-[90%]">
                   33⅓ RPM
                 </span>
               )}
               {/* Spindle Hole */}
-              <div className="w-2 h-2 rounded-full bg-[#1B1E1B] ring-1 ring-black/25 shadow-inner shrink-0" />
-              {size === "lg" && (
+              <div
+                className={`w-2 h-2 rounded-full ring-1 shadow-inner shrink-0 ${
+                  pressing.patternType === "snowflake"
+                    ? "bg-[#F8FAFC] ring-white/40"
+                    : "bg-[#1B1E1B] ring-black/25"
+                }`}
+              />
+              {size === "lg" && pressing.patternType !== "snowflake" && (
                 <span className="text-[6px] font-medium text-[#1B1E1B]/75 leading-none mt-0.5 truncate max-w-[85%]">
                   {stamp}
                 </span>
@@ -201,13 +216,23 @@ export default function VinylSleeveVisual({
         className={`relative z-10 w-full h-full ${cornerClass} overflow-hidden border border-black/20 dark:border-white/15 bg-[#EAE4D7] dark:bg-[#1E1E22] flex items-center justify-center shadow-[0_14px_26px_-12px_rgba(20,14,10,0.48),0_2px_4px_rgba(20,14,10,0.16)]`}
       >
         {showArt ? (
-          <img
-            src={art || ""}
-            alt={`${title} by ${artist} cover`}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover"
-          />
+          isWinterGiftJacketImage(art) ? (
+            <img
+              src={art || ""}
+              alt={`${title} by ${artist} cover`}
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              style={WINTER_GIFT_JACKET_IMG_STYLE}
+            />
+          ) : (
+            <img
+              src={art || ""}
+              alt={`${title} by ${artist} cover`}
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          )
         ) : (
           <div className="w-full h-full p-3 flex flex-col justify-between bg-gradient-to-br from-[#DED6C4] via-[#CEC4AF] to-[#B7AC95] text-[#1B1E1B]">
             <Disc3 className="w-5 h-5 opacity-70 ml-auto" aria-hidden="true" />

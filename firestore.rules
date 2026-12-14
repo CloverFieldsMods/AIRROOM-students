@@ -395,7 +395,7 @@ service cloud.firestore {
         && data.pricePaid >= 0
         && data.pricePaid <= 500
         && data.source is string
-        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks', 'streak-milestone']
+        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks', 'streak-milestone', 'winter-gift']
         && data.isPinned is bool
         && data.shelfOrder is int
         && data.shelfOrder >= 0
@@ -611,6 +611,14 @@ service cloud.firestore {
                   && getAfter(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size()
                      == get(/databases/$(database)/documents/users/$(userId)).data.streakState.claimedMilestoneIds.size() + 1)
               )
+            )
+            || (
+              albumId == 'winter-gift-billie-eilish-come-out-and-play'
+              && incoming().collectionId == 'winter-gift-billie-eilish-come-out-and-play'
+              && incoming().source == 'winter-gift'
+              && incoming().pricePaid == 0
+              && incoming().trackCount == 1
+              && incoming().tracks.size() == 1
             )
           );
 

@@ -8,8 +8,12 @@ const MAX_SAVED_STATIONS = 24;
 
 function isSafeMediaUrl(value: unknown): value is string {
   if (typeof value !== "string" || !value.trim()) return false;
+  const trimmed = value.trim();
+  if (trimmed.startsWith("/assets/") && !trimmed.includes("..")) {
+    return true;
+  }
   try {
-    const parsed = new URL(value.trim());
+    const parsed = new URL(trimmed);
     return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch {
     return false;
