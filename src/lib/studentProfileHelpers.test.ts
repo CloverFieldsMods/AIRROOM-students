@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLASSIC_BLACK_PRESSING,
+  extractOwnedLibraryTracks,
+  isTrackOwnedInLibrary,
+  pickAutoDjLibraryTracks,
   resolveTrackPressingAccess,
+  searchOwnedLibraryTracks,
 } from "./recordStore.ts";
 import {
   appendMilestoneStampBounded,
@@ -239,3 +243,140 @@ test("readMigratedStorageItem migrates legacy keys forward without overwriting e
   ]);
   assert.equal(existing, '{"themePreset":"warm-analog"}');
 });
+
+test("Auto-DJ and song requests strictly pull only from owned library albums", () => {
+  const albumA: CollectedAlbum = {
+    id: "alb-a",
+    uid: "u1",
+    collectionId: "c-a",
+    title: "Channel Orange",
+    artist: "Frank Ocean",
+    year: "2012",
+    genre: "R&B",
+    art: "https://example.com/orange.jpg",
+    trackCount: 2,
+    totalAlbumTracks: 17,
+    tracks: [
+      {
+        id: "t-thinkin",
+        title: "Thinkin Bout You",
+        artist: "Frank Ocean",
+        album: "",
+        year: "",
+        genre: "",
+        art: null,
+        preview: "https://example.com/thinkin.mp3",
+        youtubeId: "yt1",
+      },
+      {
+        id: "t-pyramids",
+        title: "Pyramids",
+        artist: "Frank Ocean",
+        album: "Channel Orange",
+        year: "2012",
+        genre: "R&B",
+        art: null,
+        preview: null,
+        youtubeId: "yt2",
+      },
+    ],
+    pressing: { ...CLASSIC_BLACK_PRESSING },
+    unlockedPressingTiers: ["black"],
+    isFullAlbum: false,
+    pricePaid: 10,
+    source: "single-tracks",
+    isPinned: false,
+    shelfOrder: 0,
+    personalNote: "",
+    purchasedAtMs: 1,
+  };
+
+  const albumB: CollectedAlbum = {
+    ...albumA,
+    id: "alb-b",
+    collectionId: "c-b",
+    title: "Discovery",
+    artist: "Daft Punk",
+    year: "2001",
+    genre: "Electronic",
+    art: "https://example.com/discovery.jpg",
+    shelfOrder: 1,
+    tracks: [
+      {
+        id: "t-digital",
+        title: "Digital Love",
+        artist: "Daft Punk",
+        album: "Discovery",
+        year: "2001",
+        genre: "Electronic",
+        art: null,
+        preview: "https://example.com/digital.mp3",
+      },
+    ],
+  };
+
+  const library = extractOwnedLibraryTracks([albumB, albumA]);
+  assert.equal(library.length, 3);
+  assert.equal(library[0]?.album, "Channel Orange");
+  assert.equal(library[0]?.art, "https://example.com/orange.jpg");
+
+  // Search only matches library tracks
+  const rnbMatches = searchOwnedLibraryTracks([albumA, albumB], "pyramids", 5);
+  assert.equal(rnbMatches.length, 1);
+  assert.equal(rnbMatches[0]?.title, "Pyramids");
+
+  const unownedMatches = searchOwnedLibraryTracks([albumA, albumB], "Bohemian Rhapsody", 5);
+  assert.equal(unownedMatches.length, 0);
+
+  assert.equal(
+    isTrackOwnedInLibrary([albumA, albumB], {
+      id: "ext-1",
+      title: "Thinkin Bout You",
+      artist: "Frank Ocean",
+    }),
+    true,
+  );
+  assert.equal(
+    isTrackOwnedInLibrary([albumA, albumB], {
+      id: "ext-2",
+      title: "Bohemian Rhapsody",
+      artist: "Queen",
+    }),
+    false,
+  );
+
+  // Auto-DJ picks only unqueued library tracks
+  const autoPicked = pickAutoDjLibraryTracks(
+    [albumA, albumB],
+    [albumA.tracks[0]],
+    { count: 4, useYoutube: true, randomFn: () => 0.5 },
+  );
+  assert.equal(autoPicked.length, 2);
+  assert.equal(
+    autoPicked.every((t) => isTrackOwnedInLibrary([albumA, albumB], t)),
+    true,
+  );
+  assert.equal(
+    autoPicked.some((t) => t.title === "Thinkin Bout You"),
+    false,
+  );
+
+  // When useYoutube is false, Auto-DJ skips tracks without preview audio
+  const previewOnlyPicked = pickAutoDjLibraryTracks(
+    [albumA, albumB],
+    [albumA.tracks[0]],
+    { count: 4, useYoutube: false, randomFn: () => 0.5 },
+  );
+  assert.deepEqual(
+    previewOnlyPicked.map((t) => t.title),
+    ["Digital Love"],
+  );
+
+  // Exhausted or empty library returns empty
+  assert.equal(pickAutoDjLibraryTracks([], [albumA.tracks[0]]).length, 0);
+  assert.equal(
+    pickAutoDjLibraryTracks([albumA, albumB], library).length,
+    0,
+  );
+});
+

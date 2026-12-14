@@ -1448,3 +1448,207 @@ export function reorderShelfAlbums(
 
   return { nextAlbums: normalized, changedPairs };
 }
+
+export function normalizeLibraryTrackKey(title: string, artist: string): string {
+  const cleanTitle = normalizeTextSegment(title) || title.trim().toLowerCase();
+  const cleanArtist = normalizeTextSegment(artist) || artist.trim().toLowerCase();
+  return `${cleanTitle}::${cleanArtist}`;
+}
+
+export function extractOwnedLibraryTracks(
+  collectedAlbums: readonly CollectedAlbum[],
+): Track[] {
+  const orderedAlbums = [...collectedAlbums].sort(
+    (a, b) => a.shelfOrder - b.shelfOrder,
+  );
+  const indexByKey = new Map<string, number>();
+  const list: Track[] = [];
+
+  for (const album of orderedAlbums) {
+    for (const rawTrack of album.tracks) {
+      const title = rawTrack.title.trim();
+      if (!title) continue;
+      const artist = rawTrack.artist.trim() || album.artist.trim() || "Unknown Artist";
+      const key = normalizeLibraryTrackKey(title, artist);
+      const enriched: Track = {
+        ...rawTrack,
+        title,
+        artist,
+        album: rawTrack.album?.trim() || album.title,
+        year: rawTrack.year?.trim() || album.year,
+        genre: rawTrack.genre?.trim() || album.genre,
+        art: rawTrack.art || album.art || null,
+      };
+
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        const current = list[existingIdx];
+        const currentPlayableScore =
+          (current.youtubeId ? 2 : 0) + (current.preview ? 1 : 0);
+        const nextPlayableScore =
+          (enriched.youtubeId ? 2 : 0) + (enriched.preview ? 1 : 0);
+        if (nextPlayableScore > currentPlayableScore) {
+          list[existingIdx] = enriched;
+        }
+        continue;
+      }
+
+      indexByKey.set(key, list.length);
+      list.push(enriched);
+    }
+  }
+
+  return list;
+}
+
+export function isTrackOwnedInLibrary(
+  collectedAlbums: readonly CollectedAlbum[],
+  track: Pick<Track, "id" | "title" | "artist">,
+): boolean {
+  const targetTitle = normalizeTextSegment(track.title);
+  const targetArtist = normalizeTextSegment(track.artist);
+  if (!targetTitle && !track.id) return false;
+
+  for (const album of collectedAlbums) {
+    for (const owned of album.tracks) {
+      if (track.id && owned.id === track.id) return true;
+      const ownedTitle = normalizeTextSegment(owned.title);
+      if (!targetTitle || ownedTitle !== targetTitle) continue;
+      if (!targetArtist) return true;
+      const ownedArtist = normalizeTextSegment(owned.artist || album.artist);
+      if (ownedArtist === targetArtist) return true;
+    }
+  }
+  return false;
+}
+
+export function searchOwnedLibraryTracks(
+  collectedAlbums: readonly CollectedAlbum[],
+  query: string,
+  limit = 8,
+): Track[] {
+  const library = extractOwnedLibraryTracks(collectedAlbums);
+  if (library.length === 0) return [];
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) {
+    return library.slice(0, Math.max(1, limit));
+  }
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const scored: Array<{ track: Track; score: number }> = [];
+
+  for (const track of library) {
+    const titleLower = track.title.toLowerCase();
+    const artistLower = track.artist.toLowerCase();
+    const albumLower = (track.album || "").toLowerCase();
+    const combined = `${titleLower} ${artistLower} ${albumLower}`;
+
+    let score = 0;
+    if (titleLower === trimmed) score += 140;
+    else if (titleLower.startsWith(trimmed)) score += 100;
+    else if (titleLower.includes(trimmed)) score += 65;
+
+    if (artistLower === trimmed) score += 90;
+    else if (artistLower.startsWith(trimmed)) score += 55;
+    else if (artistLower.includes(trimmed)) score += 35;
+
+    if (albumLower.includes(trimmed)) score += 20;
+
+    if (
+      score === 0 &&
+      tokens.length > 1 &&
+      tokens.every((token) => combined.includes(token))
+    ) {
+      score += 25;
+    }
+
+    if (score > 0) {
+      const playableBonus = track.youtubeId || track.preview ? 5 : 0;
+      scored.push({ track, score: score + playableBonus });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, Math.max(1, limit)).map((entry) => entry.track);
+}
+
+export function pickAutoDjLibraryTracks(
+  collectedAlbums: readonly CollectedAlbum[],
+  currentQueueTracks: readonly Track[],
+  options: {
+    count?: number;
+    useYoutube?: boolean;
+    randomFn?: () => number;
+  } = {},
+): Track[] {
+  const count = Math.max(1, Math.min(12, Math.floor(options.count ?? 4)));
+  const useYoutube = options.useYoutube ?? true;
+  const randomFn = options.randomFn ?? Math.random;
+
+  const library = extractOwnedLibraryTracks(collectedAlbums);
+  if (library.length === 0) return [];
+
+  const existingKeys = new Set(
+    currentQueueTracks.map((t) => normalizeLibraryTrackKey(t.title, t.artist)),
+  );
+
+  const candidates = library.filter((track) => {
+    const key = normalizeLibraryTrackKey(track.title, track.artist);
+    if (existingKeys.has(key)) return false;
+    if (track.isLocalFile) return Boolean(track.preview);
+    if (!useYoutube) return Boolean(track.preview);
+    return true;
+  });
+
+  if (candidates.length === 0) return [];
+
+  const recentWindow = currentQueueTracks.slice(-8);
+  const recentGenres = new Set(
+    recentWindow
+      .map((t) => (t.genre || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const lastArtist = normalizeTextSegment(
+    recentWindow[recentWindow.length - 1]?.artist || "",
+  );
+
+  const scored = candidates.map((track) => {
+    const trackGenre = (track.genre || "").trim().toLowerCase();
+    const trackArtist = normalizeTextSegment(track.artist);
+    let score = randomFn() * 3;
+    if (trackGenre && recentGenres.has(trackGenre)) score += 2;
+    if (lastArtist && trackArtist && trackArtist !== lastArtist) score += 1.5;
+    if (track.preview || track.youtubeId) score += 1;
+    return { track, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  // Interleave artists when possible so Auto-DJ doesn't stack identical artists back-to-back
+  const picked: Track[] = [];
+  const deferred: Track[] = [];
+  let prevPickedArtist = lastArtist;
+
+  for (const { track } of scored) {
+    if (picked.length >= count) break;
+    const artistNorm = normalizeTextSegment(track.artist);
+    if (prevPickedArtist && artistNorm === prevPickedArtist) {
+      deferred.push(track);
+      continue;
+    }
+    picked.push(track);
+    prevPickedArtist = artistNorm;
+  }
+
+  for (const track of deferred) {
+    if (picked.length >= count) break;
+    picked.push(track);
+  }
+
+  const stamp = Date.now();
+  return picked.map((track, idx) => ({
+    ...track,
+    id: `autodj-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+  }));
+}
+

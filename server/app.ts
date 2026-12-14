@@ -37,6 +37,7 @@ import { sanitizeHostDuo } from "../src/lib/hosts.ts";
 import type {
   AlbumPressingSpec,
   BanterLength,
+  BanterTurn,
   BreakKind,
   BreakResponse,
   ClockWeatherContext,
@@ -661,6 +662,17 @@ export async function createAirroomServer(
         rawBody?.studyContext && typeof rawBody.studyContext === "object"
           ? (rawBody.studyContext as Record<string, unknown>)
           : null;
+      const parsedTimerPhase =
+        rawStudy?.timerPhase === "idle" ||
+        rawStudy?.timerPhase === "running" ||
+        rawStudy?.timerPhase === "paused" ||
+        rawStudy?.timerPhase === "completed"
+          ? rawStudy.timerPhase
+          : undefined;
+      const hasActiveStudyTimer =
+        parsedTimerPhase === "running" ||
+        parsedTimerPhase === "paused" ||
+        parsedTimerPhase === "completed";
       const studyContext: StudyBreakContext | null = rawStudy
         ? {
             ...(typeof rawStudy.courseTitle === "string" && rawStudy.courseTitle.trim()
@@ -669,26 +681,54 @@ export async function createAirroomServer(
             ...(typeof rawStudy.daysUntilExam === "number" && Number.isFinite(rawStudy.daysUntilExam)
               ? { daysUntilExam: Math.max(0, Math.min(365, Math.round(rawStudy.daysUntilExam))) }
               : {}),
-            ...(rawStudy.timerPhase === "idle" ||
-            rawStudy.timerPhase === "running" ||
-            rawStudy.timerPhase === "paused" ||
-            rawStudy.timerPhase === "completed"
-              ? { timerPhase: rawStudy.timerPhase }
-              : {}),
-            ...(typeof rawStudy.elapsedMinutes === "number" && Number.isFinite(rawStudy.elapsedMinutes)
+            ...(hasActiveStudyTimer ? { timerPhase: parsedTimerPhase } : {}),
+            ...(hasActiveStudyTimer &&
+            typeof rawStudy.elapsedMinutes === "number" &&
+            Number.isFinite(rawStudy.elapsedMinutes)
               ? { elapsedMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.elapsedMinutes))) }
               : {}),
-            ...(typeof rawStudy.remainingMinutes === "number" && Number.isFinite(rawStudy.remainingMinutes)
+            ...(hasActiveStudyTimer &&
+            typeof rawStudy.remainingMinutes === "number" &&
+            Number.isFinite(rawStudy.remainingMinutes)
               ? { remainingMinutes: Math.max(0, Math.min(240, Math.round(rawStudy.remainingMinutes))) }
               : {}),
-            ...(typeof rawStudy.totalMinutes === "number" && Number.isFinite(rawStudy.totalMinutes)
+            ...(hasActiveStudyTimer &&
+            typeof rawStudy.totalMinutes === "number" &&
+            Number.isFinite(rawStudy.totalMinutes)
               ? { totalMinutes: Math.max(1, Math.min(240, Math.round(rawStudy.totalMinutes))) }
               : {}),
-            ...(typeof rawStudy.completedBlocks === "number" && Number.isFinite(rawStudy.completedBlocks)
+            ...(hasActiveStudyTimer &&
+            typeof rawStudy.completedBlocks === "number" &&
+            Number.isFinite(rawStudy.completedBlocks)
               ? { completedBlocks: Math.max(0, Math.min(500, Math.floor(rawStudy.completedBlocks))) }
               : {}),
             ...(typeof rawStudy.currentStreak === "number" && Number.isFinite(rawStudy.currentStreak)
               ? { currentStreak: Math.max(0, Math.min(5000, Math.floor(rawStudy.currentStreak))) }
+              : {}),
+            ...(Array.isArray(rawStudy.favoriteArtists)
+              ? {
+                  favoriteArtists: rawStudy.favoriteArtists
+                    .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+                    .map((a) => a.trim().slice(0, 48))
+                    .slice(0, 3),
+                }
+              : {}),
+            ...(Array.isArray(rawStudy.favoriteGenres)
+              ? {
+                  favoriteGenres: rawStudy.favoriteGenres
+                    .filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+                    .map((g) => g.trim().slice(0, 32))
+                    .slice(0, 2),
+                }
+              : {}),
+            ...(typeof rawStudy.isOwnedAlbum === "boolean"
+              ? { isOwnedAlbum: rawStudy.isOwnedAlbum }
+              : {}),
+            ...(typeof rawStudy.vinylPressingLabel === "string" && rawStudy.vinylPressingLabel.trim()
+              ? { vinylPressingLabel: rawStudy.vinylPressingLabel.trim().slice(0, 64) }
+              : {}),
+            ...(typeof rawStudy.sleeveNote === "string" && rawStudy.sleeveNote.trim()
+              ? { sleeveNote: rawStudy.sleeveNote.trim().slice(0, 120) }
               : {}),
           }
         : null;
@@ -766,7 +806,7 @@ export async function createAirroomServer(
           ? `${isPublicBooth ? "pub" : "live"}:${typeof listenerCount === "number" && listenerCount > 0 ? "crowd" : "solo"}`
           : "";
       const studySig = studyContext
-        ? `${studyContext.courseTitle ?? ""}:${studyContext.timerPhase === "completed" ? `done-${studyContext.completedBlocks ?? 0}` : studyContext.timerPhase ?? ""}`
+        ? `${studyContext.courseTitle ?? ""}:${studyContext.isOwnedAlbum ? "own" : ""}:${studyContext.vinylPressingLabel ?? ""}:${studyContext.timerPhase === "completed" ? `done-${studyContext.completedBlocks ?? 0}` : studyContext.timerPhase ?? ""}`
         : "";
       const cacheKey = `${broadcastSeed ?? ""}|${callInNote ? nonce : "std"}|${hostSig}|${kind}:${isStationId ? "sid" : ""}:${showName ?? ""}:${prev?.id ?? "start"}->${next?.id ?? "end"}:${prev?.title ?? ""}->${next?.title ?? ""}:${next?.requestNote ?? ""}:${bridgeSig}:${callInSig}:${clockSig}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
       const cached = callInNote ? undefined : breakCache.get(cacheKey);
@@ -917,6 +957,69 @@ export async function createAirroomServer(
       const message =
         error instanceof Error ? error.message : "Voice preview unavailable.";
       res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/tts", async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        turns?: BanterTurn[];
+        hosts?: HostDuo;
+        hostFormat?: HostFormat;
+      };
+      const hosts = sanitizeHostDuo(body?.hosts);
+      const hostFormat: HostFormat = body?.hostFormat === "solo" ? "solo" : "duo";
+      const turns: BanterTurn[] = Array.isArray(body?.turns)
+        ? body.turns
+            .filter(
+              (t): t is BanterTurn =>
+                Boolean(t && typeof t.text === "string" && t.text.trim()),
+            )
+            .slice(0, 8)
+            .map((t) => ({
+              host:
+                typeof t.host === "string" && t.host.trim()
+                  ? t.host.trim().slice(0, 40)
+                  : hosts[0].name,
+              slot: t.slot === "B" ? "B" : "A",
+              text: t.text.trim().slice(0, 520),
+              ...(typeof t.speechText === "string" && t.speechText.trim()
+                ? { speechText: t.speechText.trim().slice(0, 600) }
+                : {}),
+            }))
+        : [];
+
+      if (turns.length === 0) {
+        res.status(400).json({ error: "At least one turn is required." });
+        return;
+      }
+
+      const remoteOrigin = getSafeRemoteApiBase();
+      if (remoteOrigin && !process.env.GEMINI_API_KEY) {
+        const proxied = await proxyJsonPost(remoteOrigin, "/api/tts", {
+          turns,
+          hosts,
+          hostFormat,
+        });
+        res.status(proxied.status).json(proxied.data);
+        return;
+      }
+
+      const result = await synthesizeBanterAudio(
+        turns,
+        hosts,
+        hostFormat === "solo",
+      );
+      res.json({
+        audio: result.audio,
+        mimeType: result.mimeType,
+        ...(result.ttsNotice ? { ttsError: result.ttsNotice } : {}),
+        ...(result.ttsQuotaExceeded ? { ttsQuotaExceeded: result.ttsQuotaExceeded } : {}),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Voice synthesis unavailable.";
+      res.json({ audio: null, mimeType: null, ttsError: message });
     }
   });
 

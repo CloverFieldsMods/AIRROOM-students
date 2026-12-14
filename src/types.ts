@@ -230,6 +230,11 @@ export interface StudyBreakContext {
   totalMinutes?: number;
   completedBlocks?: number;
   currentStreak?: number;
+  favoriteArtists?: string[];
+  favoriteGenres?: string[];
+  isOwnedAlbum?: boolean;
+  vinylPressingLabel?: string | null;
+  sleeveNote?: string | null;
 }
 
 export interface CoopTimerState {

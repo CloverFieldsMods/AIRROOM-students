@@ -539,15 +539,34 @@ export default function MiniBroadcastPlayer({
             </p>
 
             <p
+              aria-live={isHostTalking ? "polite" : "off"}
+              title={isHostTalking && state.liveLine ? `${state.activeHostName}: ${state.liveLine}` : state.statusText}
               className={
-                isHostTalking
-                  ? "text-[11px] font-medium text-[var(--ps-ink)] line-clamp-2 mt-1 leading-snug"
+                isHostTalking && state.liveLine
+                  ? "text-[11px] font-medium text-[var(--ps-ink)] truncate mt-1 leading-tight"
                   : "text-[11px] font-medium text-[var(--ps-muted)] truncate mt-1"
               }
             >
-              {isHostTalking && state.liveLine
-                ? `“${state.liveLine}”`
-                : state.statusText}
+              {isHostTalking && state.liveLine ? (
+                <>
+                  <span
+                    className={
+                      state.activeHostSlot === "B"
+                        ? state.palette.isDarkAmbient
+                          ? "font-semibold text-teal-300 mr-1"
+                          : "font-semibold text-teal-800 mr-1"
+                        : state.palette.isDarkAmbient
+                          ? "font-semibold text-amber-200 mr-1"
+                          : "font-semibold text-amber-800 mr-1"
+                    }
+                  >
+                    {state.activeHostName}:
+                  </span>
+                  <span>{state.liveLine}</span>
+                </>
+              ) : (
+                state.statusText
+              )}
             </p>
           </div>
 

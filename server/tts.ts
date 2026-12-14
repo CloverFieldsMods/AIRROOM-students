@@ -5,6 +5,7 @@ import {
   buildHostVoiceStyle,
   getVoiceOption,
   humanizeSpokenCueText,
+  normalizeMusicPronunciationForSpeech,
   sanitizeHostDuo,
   type GeminiPrebuiltVoice,
 } from "../src/lib/hosts.ts";
@@ -199,6 +200,7 @@ function prepareGeminiSpeechText(
     } else {
       cleaned = stripLeadingSpeakerPrefix(cleaned, hostNames);
     }
+    cleaned = normalizeMusicPronunciationForSpeech(cleaned);
   } else {
     cleaned = stripExpressiveSpeechMarkup(cleaned, hostNames);
   }

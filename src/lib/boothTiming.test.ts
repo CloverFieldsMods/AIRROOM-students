@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   awaitBreakWithDeadline,
   buildInstantCachedBreak,
+  getActiveSingleLineCaption,
   pickRandomBoothNoteScene,
+  splitTextIntoCaptionLines,
 } from "./boothTiming";
 import { getInstantClockWeatherContext } from "./clockWeather";
 
@@ -40,10 +42,12 @@ test("buildInstantCachedBreak builds curated turns immediately without audioUrl"
   assert.equal(result.audioUrl, null);
   assert.equal(result.kind, "intro");
   assert.ok(result.turns.length >= 1);
-  assert.ok(result.turns[0].text.includes("Dreams"));
+  const joinedText = result.turns.map((t) => t.text).join(" ");
+  assert.ok(joinedText.includes("Dreams"));
+  assert.ok(!joinedText.includes("focus block"));
 });
 
-test("awaitBreakWithDeadline enforces <= 3000ms ceiling and falls back to instant break when backend hangs", async () => {
+test("awaitBreakWithDeadline falls back cleanly to instant break when backend hangs", async () => {
   const hangingPromise = new Promise<null>(() => {
     // intentionally never resolves
   });
@@ -72,5 +76,48 @@ test("awaitBreakWithDeadline enforces <= 3000ms ceiling and falls back to instan
   assert.ok(elapsed < 1000, `Expected fast fallback, took ${elapsed}ms`);
   assert.equal(res.audioUrl, null);
   assert.ok(res.turns.length >= 1);
-  assert.ok(res.turns[0].text.includes("Pink + White"));
+  assert.ok(res.turns.some((t) => t.text.includes("Pink + White")));
 });
+
+test("splitTextIntoCaptionLines splits multi-sentence turns into clean single lines", () => {
+  const lines = splitTextIntoCaptionLines(
+    "Welcome back to the late-night study booth. We've got warm coffee on the desk, fresh lo-fi notes ready, and Frank Ocean spinning next.",
+    48,
+  );
+  assert.ok(lines.length >= 3);
+  for (const line of lines) {
+    assert.ok(line.length <= 54, `Line unexpectedly long: ${line}`);
+  }
+  assert.equal(lines[0], "Welcome back to the late-night study booth.");
+});
+
+test("getActiveSingleLineCaption steps one line at a time across turn progress", () => {
+  const turns = [
+    {
+      host: "Maya",
+      slot: "A" as const,
+      text: "First line stays focused and calm. Second line rolls right in next. Third line drops the needle.",
+    },
+    {
+      host: "Leo",
+      slot: "B" as const,
+      text: "Here comes the chorus from the library shelf.",
+    },
+  ];
+
+  const early = getActiveSingleLineCaption(turns, 0, 0.2, 12, 42);
+  const middle = getActiveSingleLineCaption(turns, 0, 4.2, 12, 42);
+  const late = getActiveSingleLineCaption(turns, 0, 7.6, 12, 42);
+  const turnTwoPartA = getActiveSingleLineCaption(turns, 1, 9.5, 12, 42);
+  const turnTwoPartB = getActiveSingleLineCaption(turns, 1, 11.2, 12, 42);
+
+  assert.equal(early?.host, "Maya");
+  assert.equal(early?.text, "First line stays focused and calm.");
+  assert.equal(middle?.text, "Second line rolls right in next.");
+  assert.equal(late?.text, "Third line drops the needle.");
+  assert.equal(turnTwoPartA?.host, "Leo");
+  assert.equal(turnTwoPartA?.text, "Here comes the chorus from");
+  assert.equal(turnTwoPartB?.text, "the library shelf.");
+  assert.equal(getActiveSingleLineCaption(turns, -1, 0, 12, 42), null);
+});
+

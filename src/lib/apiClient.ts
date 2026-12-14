@@ -433,6 +433,7 @@ export interface InstantHostBreakParams {
   listenerCount?: number;
   isPublicBooth?: boolean;
   studyContext?: StudyBreakContext | null;
+  clockContext?: ClockWeatherContext | null;
 }
 
 export function buildInstantHostBreak(
@@ -456,19 +457,23 @@ export function buildInstantHostBreak(
       ? "short"
       : params.banterLength === "deep" || params.deepDive
         ? "long"
-        : lastWords >= 60
-          ? r < 0.65
-            ? "short"
-            : "medium"
-          : lastWords > 0 && lastWords <= 36
-            ? r < 0.5
-              ? "long"
-              : "medium"
-            : r < 0.35
+        : kind === "intro"
+          ? r < 0.7
+            ? "medium"
+            : "long"
+          : lastWords >= 60
+            ? r < 0.65
               ? "short"
-              : r < 0.68
-                ? "medium"
-                : "long";
+              : "medium"
+            : lastWords > 0 && lastWords <= 36
+              ? r < 0.5
+                ? "long"
+                : "medium"
+              : r < 0.35
+                ? "short"
+                : r < 0.68
+                  ? "medium"
+                  : "long";
 
   const turns: BanterTurn[] = [];
   const attendanceSnippet =
@@ -477,27 +482,66 @@ export function buildInstantHostBreak(
     (params.isPublicBooth || params.listenerCount > 1)
       ? params.isPublicBooth
         ? params.listenerCount === 1
-          ? " Today we have 1 listener tuned into the public booth kicking off the study block."
+          ? " Today we have 1 listener tuned into the public booth kicking off the session."
           : ` Today we have ${params.listenerCount} listeners locked into the public booth studying together.`
         : ` Today we have ${params.listenerCount} listeners tuned into this booth right now.`
       : "";
+  const examSuffix =
+    typeof params.studyContext?.daysUntilExam === "number"
+      ? params.studyContext.daysUntilExam === 0
+        ? " — deadline day"
+        : params.studyContext.daysUntilExam === 1
+          ? " — exam tomorrow"
+          : params.studyContext.daysUntilExam <= 7
+            ? ` — ${params.studyContext.daysUntilExam} days until exam`
+            : ""
+      : "";
   const studySnippet = params.studyContext?.timerPhase === "completed"
-    ? ` Congrats on wrapping that ${params.studyContext.totalMinutes ?? 25}-minute block${params.studyContext.courseTitle ? ` for ${params.studyContext.courseTitle}` : ""}.`
+    ? ` Congrats on wrapping that ${params.studyContext.totalMinutes ?? 25}-minute sprint${params.studyContext.courseTitle ? ` for ${params.studyContext.courseTitle}` : ""}.`
     : params.studyContext?.courseTitle
-      ? ` Keeping pace with ${params.studyContext.courseTitle}${
+      ? ` Locking in for ${params.studyContext.courseTitle}${examSuffix}${
           typeof params.studyContext.remainingMinutes === "number" &&
           params.studyContext.timerPhase === "running" &&
           params.studyContext.remainingMinutes > 0
-            ? ` (${params.studyContext.remainingMinutes} min left on the clock)`
+            ? ` — ${params.studyContext.remainingMinutes} min left on the timer`
             : ""
         }.`
+      : params.studyContext?.timerPhase === "running" &&
+          params.studyContext?.totalMinutes &&
+          kind === "intro"
+        ? ` Starting a fresh ${params.studyContext.totalMinutes}-minute study timer.`
+        : "";
+  const shelfSnippet = params.studyContext?.isOwnedAlbum
+    ? params.studyContext.vinylPressingLabel
+      ? ` Pulling your own ${params.studyContext.vinylPressingLabel} copy straight off the shelf.`
+      : ` Pulling a record straight off your own shelf.`
+    : params.studyContext?.vinylPressingLabel
+      ? ` Spinning the ${params.studyContext.vinylPressingLabel} pressing on platter one.`
       : "";
+
+  const daypart = params.clockContext?.daypart;
+  const weatherNote = params.clockContext?.weatherSummary
+    ? ` with ${params.clockContext.weatherSummary}`
+    : "";
+  const freqClause = freq ? ` at ${freq}` : "";
+  const introScene =
+    daypart === "late night"
+      ? `Desk lamps low, campus quiet${weatherNote}—this is peak late-night study hours.`
+      : daypart === "early morning"
+        ? `Early morning shift${weatherNote}, first coffee poured while the rest of campus is still asleep.`
+        : daypart === "morning"
+          ? `Clean morning light hitting the study desk${weatherNote}.`
+          : daypart === "afternoon"
+            ? `Afternoon study sprint${weatherNote}—headphones on to tune out the crowd.`
+            : daypart === "evening"
+              ? `Evening study hours locked in${weatherNote}, notes open on the desk.`
+              : `Booth lights warm and headphones on—time to settle into the desk.`;
 
   if (kind === "outro") {
     turns.push({
       host: hostA.name,
       slot: "A",
-      text: `That closes out ${params.prev?.title ? `${params.prev.artist}'s "${params.prev.title}" and ` : ""}tonight's study block on ${station} (${freq}).${attendanceSnippet}`,
+      text: `That closes out ${params.prev?.title ? `${params.prev.artist}'s "${params.prev.title}" and ` : ""}this study session on ${station}${freqClause}.${attendanceSnippet}`,
     });
     if (!solo) {
       turns.push({
@@ -509,19 +553,41 @@ export function buildInstantHostBreak(
   } else if (kind === "intro" && params.next) {
     const t = params.next;
     const yearNote = t.year ? ` back from ${t.year}` : "";
-    turns.push({
-      host: hostA.name,
-      slot: "A",
-      text: `Welcome to ${station} on ${freq}! I'm ${hostA.name}${solo ? "" : `, here with ${hostB.name}`}.${attendanceSnippet}${studySnippet} Opening tonight's ${params.trackCount || "fresh"}-record study stack with ${t.artist}'s "${t.title}"${yearNote}.`,
-    });
-    if (!solo && pacing !== "short") {
+    if (solo) {
+      turns.push({
+        host: hostA.name,
+        slot: "A",
+        text: `${introScene} Good to have you here on ${station}${freqClause}—${hostA.name} behind the faders.${attendanceSnippet}${studySnippet}${shelfSnippet} Opening this ${params.trackCount || "fresh"}-record study stack with "${t.title}" by ${t.artist}${yearNote}.`,
+      });
+      if (pacing !== "short") {
+        turns.push({
+          host: hostA.name,
+          slot: "A",
+          text: wikiFact
+            ? wikiFact.fact
+            : `Those opening bars clear out forty browser tabs in ten seconds flat—let's roll it.`,
+        });
+      }
+    } else {
+      turns.push({
+        host: hostA.name,
+        slot: "A",
+        text: `${introScene} Good to have you at the study desk—I'm ${hostA.name} with ${hostB.name} on ${station}${freqClause}.${attendanceSnippet}${studySnippet}`,
+      });
       turns.push({
         host: hostB.name,
         slot: "B",
-        text: wikiFact
-          ? `Love starting a focus sprint here — ${wikiFact.fact}`
-          : `Honestly I've had "${t.title}" stuck in my head since my morning coffee run—let's lock into the session.`,
+        text: `We picked "${t.title}" by ${t.artist}${yearNote} to set the exact tone from bar one.${shelfSnippet}`,
       });
+      if (pacing !== "short") {
+        turns.push({
+          host: hostA.name,
+          slot: "A",
+          text: wikiFact
+            ? wikiFact.fact
+            : `Notebooks open, coffee poured—let's lock into track one.`,
+        });
+      }
     }
   } else if (params.next) {
     const prev = params.prev;
@@ -752,6 +818,44 @@ export async function generateBreakSmart(
     ),
   ]);
   return buildInstantHostBreak(payload, wikiFact);
+}
+
+export async function synthesizeBreakAudioSmart(
+  turns: BanterTurn[],
+  hosts: HostDuo,
+  hostFormat: HostFormat,
+  timeoutMs = 2600,
+): Promise<{ audio: string | null; mimeType: string | null; ttsError?: string }> {
+  if (!hasBackendApi() || turns.length === 0) {
+    return { audio: null, mimeType: null };
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(apiUrl("/api/tts"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turns, hosts, hostFormat }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { audio: null, mimeType: null };
+    }
+    const data = (await response.json()) as {
+      audio?: string | null;
+      mimeType?: string | null;
+      ttsError?: string;
+    };
+    return {
+      audio: typeof data.audio === "string" && data.audio ? data.audio : null,
+      mimeType: typeof data.mimeType === "string" ? data.mimeType : null,
+      ...(data.ttsError ? { ttsError: data.ttsError } : {}),
+    };
+  } catch {
+    return { audio: null, mimeType: null };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }
 
 export async function transcribeCallInSmart(

@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import type { AlbumPalette } from "../lib/albumPalette";
+import { getActiveSingleLineCaption } from "../lib/boothTiming";
 import {
   getPressingRarityScore,
   getPressingRarityShortLabel,
@@ -378,6 +379,16 @@ export default function FullscreenShowcaseModal({
     deckMode === "vinyl" && (sortedVariants.length > 0 || isLoadingDiscArt);
 
   const isCompactWidth = viewportSize.width < 640;
+  const activeCaption = useMemo(() => {
+    if (!activeTurn) return null;
+    return getActiveSingleLineCaption(
+      turns,
+      activeTurnIndex,
+      currentTime,
+      duration,
+      isCompactWidth ? 42 : 60,
+    );
+  }, [activeTurn, turns, activeTurnIndex, currentTime, duration, isCompactWidth]);
   const baseDeckH = isCompactWidth ? 256 : 306;
   const baseDeckW = isCompactWidth ? 328 : 416;
   const chromeReserve = controlsIdle ? 24 : isCompactWidth ? 136 : 146;
@@ -889,20 +900,21 @@ export default function FullscreenShowcaseModal({
                       </span>
                     </div>
 
-                    <div className="mt-1 min-h-[18px] flex items-center justify-center">
+                    <div className="mt-1.5 min-h-[20px] flex items-center justify-center max-w-full overflow-hidden">
                       <AnimatePresence mode="wait">
-                        {activeTurn ? (
+                        {activeCaption ? (
                           <motion.p
-                            key={`fs-turn-${activeTurnIndex}`}
-                            initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+                            key={`fs-cap-${activeCaption.key}`}
+                            initial={prefersReducedMotion ? false : { opacity: 0, y: 3 }}
                             animate={{ opacity: 1, y: 0 }}
-                            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
-                            transition={{ duration: 0.2 }}
-                            className={`lg:hidden text-xs leading-relaxed line-clamp-2 max-w-md ${secondaryText}`}
+                            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -3 }}
+                            transition={{ duration: 0.16, ease: "easeOut" }}
+                            aria-live="polite"
+                            className={`text-[11px] sm:text-xs font-medium whitespace-nowrap truncate max-w-full leading-tight ${secondaryText}`}
                           >
                             <span
                               className={
-                                activeHostSlot === "B"
+                                (activeCaption.slot ?? activeHostSlot) === "B"
                                   ? isDark
                                     ? "font-semibold text-teal-300 mr-1.5"
                                     : "font-semibold text-teal-800 mr-1.5"
@@ -911,9 +923,9 @@ export default function FullscreenShowcaseModal({
                                     : "font-semibold text-amber-800 mr-1.5"
                               }
                             >
-                              {activeTurn.host}:
+                              {activeCaption.host}:
                             </span>
-                            <span>{activeTurn.text}</span>
+                            <span>{activeCaption.text}</span>
                           </motion.p>
                         ) : phase === "loading-break" ? (
                           <motion.p

@@ -618,10 +618,11 @@ export function buildHostVoiceStyle(host: HostPersona): string {
   const personaSnippet = host.persona
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 90);
+    .slice(0, 82);
   if (personaSnippet) {
     cues.push(personaSnippet);
   }
+  cues.push("clear natural pronunciation of artist names and song titles");
 
   return cues.join("; ").slice(0, 260);
 }
@@ -907,6 +908,246 @@ function stripSpeakerTagPrefix(raw: string, hostNames: string[]): string {
   return current;
 }
 
+const PRESERVED_UPPERCASE_TOKENS = new Set([
+  "FM",
+  "AM",
+  "DJ",
+  "MC",
+  "TV",
+  "UK",
+  "US",
+  "LA",
+  "NY",
+  "DC",
+  "ID",
+  "AI",
+  "OK",
+  "EP",
+  "LP",
+  "CD",
+  "EQ",
+  "BPM",
+  "UCLA",
+  "STEM",
+  "NASA",
+  "HTML",
+  "MIDI",
+  "HTTP",
+]);
+
+const MUSIC_PRONUNCIATION_RULES: Array<[RegExp, string]> = [
+  // Symbol & leetspeak stylized names first
+  [/\bA\$AP\b/gi, "A-sap"],
+  [/\$uicideboy\$/gi, "Suicide Boys"],
+  [/\bJoey\s+Bada\$\$/gi, "Joey Badass"],
+  [/\bKe\$ha\b/gi, "Kesha"],
+  [/\b6LACK\b/g, "Black"],
+  [/\bdeadmau5\b/gi, "dead-mouse"],
+  [/\bP!nk\b/gi, "Pink"],
+  [/\b3OH!3\b/gi, "Three Oh Three"],
+  [/(^|\s)\*?NSYNC\b/gi, "$1N Sync"],
+  [/\bFred\s+again\.\.+/gi, "Fred again"],
+  [/\bblink-?182\b/gi, "blink one-eighty-two"],
+  [/\bSum\s+41\b/gi, "Sum forty-one"],
+  [/\bMaroon\s+5\b/gi, "Maroon Five"],
+  [/\bM83\b/g, "M eighty-three"],
+  [/\bU2\b/g, "U two"],
+  [/\b808s\b/gi, "eight-oh-eights"],
+  [/\bBoy[sz]\s+II\s+Men\b/gi, "Boyz Two Men"],
+  [/\bAC\/?DC\b/gi, "A C D C"],
+  [/\bR\.E\.M\.?/g, "R E M"],
+  [/\bN\.E\.R\.D\.?/g, "N E R D"],
+  [/\bD\.A\.N\.C\.E\.?/gi, "D A N C E"],
+  [/\bT\.L\.C\.?/g, "T L C"],
+  [/\bB\.T\.S\.?/g, "B T S"],
+  [/\bS\.O\.S\.?/g, "S O S"],
+  [/\bTLC\b/g, "T L C"],
+  [/\bBTS\b/g, "B T S"],
+  [/\bGNX\b/g, "G N X"],
+  [/\bSOS\b/g, "S O S"],
+  [/\bCTRL\b/g, "Control"],
+  [/\bIGOR\b/g, "Ee-gor"],
+  [/\bDaft\s+Punk'?s\s+RAM\b/g, "Daft Punk's Ram"],
+
+  // Uppercase/stylized letter & silent-letter artists
+  [/\bSZA\b/g, "Sizzah"],
+  [/\bRZA\b/g, "Rizzah"],
+  [/\bGZA\b/g, "Jizzah"],
+  [/\bCHVRCHES\b/gi, "Churches"],
+  [/\bPVRIS\b/gi, "Paris"],
+  [/\bAlvvays\b/gi, "Always"],
+  [/\bSAULT\b/g, "Salt"],
+  [/\bRAYE\b/g, "Ray"],
+  [/\bHAIM\b/g, "Hime"],
+  [/\bFKA\s+twigs\b/gi, "F K A twigs"],
+  [/\bMF\s+DOOM\b/gi, "M F Doom"],
+  [/\bJPEGMAFIA\b/gi, "J-peg Mafia"],
+  [/\bODESZA\b/gi, "Oh-dess-ah"],
+  [/\bZHU\b/g, "Zoo"],
+  [/\bMNEK\b/g, "Em-en-ee-kay"],
+  [/\bMGMT\b/g, "M G M T"],
+  [/\bLCD\s+Soundsystem\b/gi, "L C D Soundsystem"],
+  [/\bCharli\s+xcx\b/gi, "Charli X C X"],
+  [/\bbeabadoobee\b/gi, "bee-buh-doo-bee"],
+  [/\bboygenius\b/gi, "boy-genius"],
+  [/\bD'Angelo\b/gi, "Dee-Angelo"],
+  [/\bGinuwine\b/gi, "Genuine"],
+  [/\bJ\s+Dilla\b/gi, "Jay Dilla"],
+  [/\bK\.?Flay\b/gi, "Kay Flay"],
+  [/\bDjo\b/g, "Joe"],
+  [/\bINXS\b/g, "In Excess"],
+
+  // Non-English, diacritics & notoriously mispronounced artists/titles
+  [/\bLaufey\b/gi, "Lay-vey"],
+  [/\bBon\s+Iver\b/gi, "Bone Ee-vair"],
+  [/\bSufjan\s+Stevens\b/gi, "Soof-yahn Stevens"],
+  [/\bSufjan\b/gi, "Soof-yahn"],
+  [/\bSigur\s+R[oó]s\b/gi, "See-gur Rohs"],
+  [/\bKhruangbin\b/gi, "Kroong-bin"],
+  [/\bNujabes\b/gi, "Noo-jah-bess"],
+  [/\bKaytranada\b/gi, "Kay-truh-nah-duh"],
+  [/\bR[ÜU]F[ÜU]S\s+DU\s+SOL\b/gi, "Roo-fuss doo sol"],
+  [/\bM[åa]neskin\b/gi, "Maw-neh-skin"],
+  [/\bRosal[ií]a\b/gi, "Roh-sah-lee-ah"],
+  [/\bBeyonc[eé]\b/gi, "Bee-yon-say"],
+  [/\bVictoria\s+Mon[eé]t\b/gi, "Victoria Mo-nay"],
+  [/\bJhen[eé]\s+Aiko\b/gi, "Juh-nay Eye-ko"],
+  [/\bJanelle\s+Mon[aá]e\b/gi, "Janelle Mo-nay"],
+  [/\bC[eé]line\s+Dion\b/gi, "Suh-leen Dee-on"],
+  [/\bSin[eé]ad\s+O'Connor\b/gi, "Shi-nayd O'Connor"],
+  [/\bMichael\s+Bubl[eé]\b/gi, "Michael Boo-blay"],
+  [/\bBj[oö]rk\b/gi, "Byork"],
+  [/\bTi[eë]sto\b/gi, "Tee-es-to"],
+  [/\bR[oö]yksopp\b/gi, "Royk-sop"],
+  [/\bAutechre\b/gi, "Aw-tek-er"],
+  [/\bL'Imp[eé]ratrice\b/gi, "Lahm-pay-rah-treece"],
+  [/\bThe\s+Mar[ií]as\b/gi, "The Mah-ree-ahs"],
+  [/\bTove\s+Lo\b/gi, "Too-veh Loo"],
+  [/\bYaeji\b/gi, "Yay-jee"],
+  [/\bHozier\b/gi, "Ho-zee-er"],
+  [/\bKehlani\b/gi, "Keh-lah-nee"],
+  [/\bKhalid\b/gi, "Kah-leed"],
+  [/\bSolange\b/gi, "So-lahnj"],
+  [/\bChappell\s+Roan\b/gi, "Chap-uhl Rohn"],
+  [/\bPhoebe\s+Bridgers\b/gi, "Fee-bee Bridgers"],
+  [/\bSade\b/g, "Shah-day"],
+  [/\bKelela\b/gi, "Keh-lay-luh"],
+  [/\bRavyn\s+Lenae\b/gi, "Ray-vin Luh-nay"],
+  [/\bBiig\s+Piig\b/gi, "Big Pig"],
+  [/\bCocteau\s+Twins\b/gi, "Cock-toe Twins"],
+  [/\bDepeche\s+Mode\b/gi, "Duh-pesh Mode"],
+  [/\bChihiro\b/gi, "Chee-hee-roh"],
+  [/\bMdou\s+Moctar\b/gi, "Em-doo Mock-tar"],
+];
+
+const ROMAN_NUMERAL_TO_SPOKEN: Record<string, string> = {
+  II: "Two",
+  III: "Three",
+  IV: "Four",
+  V: "Five",
+  VI: "Six",
+  VII: "Seven",
+  VIII: "Eight",
+  IX: "Nine",
+  X: "Ten",
+};
+
+/**
+ * Normalizes stylized artist names, album titles, parenthetical edition clutter,
+ * Roman numerals, music symbols, and ALL-CAPS titles for natural TTS flow,
+ * while preserving Gemini expressive cues (<laugh>, |yeah|, etc.).
+ */
+export function normalizeMusicPronunciationForSpeech(text: string): string {
+  const preservedCues: string[] = [];
+  let working = text.replace(
+    /<(?:laugh|chuckle|gasp|breath|sigh)>|\|(?:yeah|mhm|oh|uh-huh|right)\|/gi,
+    (match) => {
+      const idx = preservedCues.length;
+      preservedCues.push(match);
+      return ` __AIRROOM_CUE_${idx}__ `;
+    },
+  );
+
+  // Strip noisy release/edition tags that sound unnatural when read aloud
+  working = working
+    .replace(/\(\s*Taylor'?s\s+Version\s*\)/gi, ", Taylor's Version")
+    .replace(
+      /\s*[([]\s*(?:super\s+deluxe|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|(?:\d+(?:st|nd|rd|th)\s+)?anniversary(?:\s+edition|\s+remaster)?|(?:19|20)\d{2}\s+remaster(?:ed)?|remaster(?:ed)?(?:\s+(?:19|20)\d{2})?|explicit|clean|radio\s+edit|single\s+version|album\s+version|original\s+mix|bonus\s+track(?:\s+version)?)\s*[)\]]/gi,
+      "",
+    )
+    .replace(/\s+-\s+(?:Single|EP)\b/g, "");
+
+  // Unwrap tight quotation marks around song/album titles so voices flow smoothly
+  working = working.replace(
+    /(^|[\s(])"([^"\n]{2,90})"([.,!?;:)\s]|$)/g,
+    "$1$2$3",
+  );
+
+  // Apply phonetic lexicon for commonly mispronounced stylized & international names
+  for (const [pattern, replacement] of MUSIC_PRONUNCIATION_RULES) {
+    working = working.replace(pattern, replacement);
+  }
+
+  // Smooth multi-word ALL-CAPS phrases (e.g. "HIT ME HARD AND SOFT") into readable casing
+  // so TTS doesn't spell letters out or shout each word.
+  working = working.replace(
+    /\b([A-Z]{2,}(?:\s+[A-Z]{2,})+)\b/g,
+    (phrase) =>
+      phrase
+        .split(/\s+/)
+        .map((w) =>
+          PRESERVED_UPPERCASE_TOKENS.has(w)
+            ? w
+            : `${w.charAt(0)}${w.slice(1).toLowerCase()}`,
+        )
+        .join(" "),
+  );
+  // Single standalone ALL-CAPS word >= 4 chars not in allowlist (e.g., "CHROMAKOPIA", "MELODRAMA")
+  working = working.replace(/\b([A-Z]{4,})\b/g, (word) =>
+    PRESERVED_UPPERCASE_TOKENS.has(word)
+      ? word
+      : `${word.charAt(0)}${word.slice(1).toLowerCase()}`,
+  );
+
+  // Expand music symbols, abbreviations & Roman-numeral volumes/parts cleanly
+  working = working
+    .replace(/\bR\s*&\s*B\b/gi, "R and B")
+    .replace(/\bD\s*&\s*B\b/gi, "drum and bass")
+    .replace(/(\w)\s*\+\s*(\w)/g, "$1 plus $2")
+    .replace(/(\w)\s+&\s+(\w)/g, "$1 and $2")
+    .replace(/\b(?:feat\.?|ft\.?)\s+/gi, "featuring ")
+    .replace(/\bvs\.?\s+/gi, "versus ")
+    .replace(/\bw\/\s+/gi, "with ")
+    .replace(/\bapprox\.\s+/gi, "about ")
+    .replace(/\b(?:lo-fi|lofi)\b/gi, "low-fi")
+    .replace(/\bhi-fi\b/gi, "high-fi")
+    .replace(/\bB2B\b/gi, "back to back")
+    .replace(/\bpt\.?\s*(\d+|II|III|IV|V|VI|VII|VIII|IX|X)\b/gi, (_m, n: string) => {
+      const upper = n.toUpperCase();
+      return `Part ${ROMAN_NUMERAL_TO_SPOKEN[upper] ?? n}`;
+    })
+    .replace(/\bvol\.?\s*(\d+|II|III|IV|V|VI|VII|VIII|IX|X)\b/gi, (_m, n: string) => {
+      const upper = n.toUpperCase();
+      return `Volume ${ROMAN_NUMERAL_TO_SPOKEN[upper] ?? n}`;
+    })
+    .replace(
+      /\b(Part|Volume|Act|Chapter|Side|Book|Episode|No\.?|Number)\s+(II|III|IV|VI|VII|VIII|IX)\b/g,
+      (_m, label: string, roman: string) =>
+        `${label} ${ROMAN_NUMERAL_TO_SPOKEN[roman] ?? roman}`,
+    )
+    .replace(/\b'?(?:00s|2000s)\b/gi, "two thousands")
+    .replace(/\b(\d+)%/g, "$1 percent");
+
+  if (preservedCues.length > 0) {
+    working = working.replace(/__AIRROOM_CUE_(\d+)__/g, (_m, idxStr: string) => {
+      const idx = Number(idxStr);
+      return preservedCues[idx] ?? "";
+    });
+  }
+
+  return working.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Converts expressive Gemini voice markup and written liner-note typography into
  * natural, un-robotic spoken prose for neural & browser backup voices.
@@ -947,22 +1188,11 @@ export function humanizeSpokenCueText(
     .replace(/\|([a-zA-Z-]{1,14})\|/g, "$1")
     .replace(/<[^>]+>/g, "");
 
-  // Normalize spoken music & study phrasing
-  cleaned = cleaned
-    // Unwrap quoted song/album titles so neural voices flow across titles cleanly
-    .replace(/(^|[\s(])"([^"\n]{2,90})"([.,!?;:)\s]|$)/g, "$1$2$3")
+  // Normalize artist/album names, edition tags, symbols, and punctuation pauses
+  cleaned = normalizeMusicPronunciationForSpeech(cleaned)
     // Convert em-dashes / double-hyphens to natural reflective breathing pauses
     .replace(/\s*(?:—|--)\s*/g, "... ")
     .replace(/\s+-\s+/g, "... ")
-    // Expand written symbols & music abbreviations for smooth pronunciation
-    .replace(/\bR\s*&\s*B\b/gi, "R and B")
-    .replace(/\bD\s*&\s*B\b/gi, "drum and bass")
-    .replace(/(\w)\s+&\s+(\w)/g, "$1 and $2")
-    .replace(/\b(?:feat\.?|ft\.?)\s+/gi, "featuring ")
-    .replace(/\bvs\.?\s+/gi, "versus ")
-    .replace(/\bw\/\s+/gi, "with ")
-    .replace(/\bapprox\.\s+/gi, "about ")
-    .replace(/\b'?00s\b/gi, "two thousands")
     // Tighten ellipsis & punctuation spacing
     .replace(/\.{3,}/g, "...")
     .replace(/\.\.\.\s*[,.;]+/g, "...")

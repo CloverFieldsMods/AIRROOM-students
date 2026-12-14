@@ -85,22 +85,27 @@ import {
   SINGLE_TRACK_PRICE,
   calculateAlbumDiscount,
   classifyPressingTier,
+  extractOwnedLibraryTracks,
   findMatchingCollectedAlbum,
   getLocalDateKey,
   getNextLockedPressingTier,
   groupTracksIntoStarterAlbums,
   isSameAlbumIdentity,
   isTrackOwnedInAlbum,
+  isTrackOwnedInLibrary,
   loadCachedDailyStore,
   MAX_DAILY_STORE_MANUAL_REFRESHES,
   MAX_PINNED_SHELF_ALBUMS,
   mergeTracksIntoTasteProfile,
   normalizeAlbumLookupKey,
+  normalizeLibraryTrackKey,
+  pickAutoDjLibraryTracks,
   pressingVariantToSpec,
   reorderShelfAlbums,
   resolveTrackPressingAccess,
   sanitizeDailyStoreState,
   saveCachedDailyStore,
+  searchOwnedLibraryTracks,
   sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import {
@@ -170,7 +175,6 @@ import {
   createLiveRoomSmart,
   createStationSnapshotSmart,
   fetchAlbumEditionSmart,
-  fetchAutoDjSmart,
   fetchDailyRecordStoreSmart,
   fetchLiveRoomSmart,
   fetchPublicRoomsSmart,
@@ -183,11 +187,13 @@ import {
   resolveExportFetchUrl,
   resolveWebSocketUrl,
   searchSongsSmart,
+  synthesizeBreakAudioSmart,
 } from "../lib/apiClient";
 import {
   BOOTH_BANTER_LIVE_BUDGET_MS,
   BOOTH_BANTER_PREFETCH_BUDGET_MS,
   awaitBreakWithDeadline,
+  getActiveSingleLineCaption,
   pickRandomBoothNoteScene,
   type BoothNoteScene,
 } from "../lib/boothTiming";
@@ -410,6 +416,36 @@ function getActiveTurnIndex(
     }
   }
   return turns.length - 1;
+}
+
+function base64ToRawBlobUrl(base64: string, mimeType: string | null): string | null {
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return URL.createObjectURL(
+      new Blob([bytes.buffer], { type: mimeType || "audio/mpeg" }),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function unlockBrowserSpeechSync(): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.resume();
+    if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+      const primer = new SpeechSynthesisUtterance(" ");
+      primer.volume = 0;
+      primer.rate = 2;
+      window.speechSynthesis.speak(primer);
+    }
+  } catch {
+    // Ignore browser speech unlock restrictions
+  }
 }
 
 function canPlayTrack(
@@ -704,8 +740,11 @@ export default function PopStudio() {
   const [requestQuery, setRequestQuery] = useState("");
   const [requestNote, setRequestNote] = useState("");
   const [requestResults, setRequestResults] = useState<Track[]>([]);
-  const [isSearchingRequests, setIsSearchingRequests] = useState(false);
   const [lastRequestedLabel, setLastRequestedLabel] = useState<string | null>(null);
+  const ownedLibraryTrackCount = useMemo(
+    () => extractOwnedLibraryTracks(collectedAlbums).length,
+    [collectedAlbums],
+  );
   const [discInfoByTrackId, setDiscInfoByTrackId] = useState<
     Record<string, DiscArtInfo>
   >({});
@@ -2348,6 +2387,87 @@ export default function PopStudio() {
     };
   }, [studioView, studioSettings.youtubeFullSongs, tracks, resolveYoutubeForTrack]);
 
+  const buildBreakStudyContext = useCallback(
+    (focusTrack: Track | null, activeSettings: StudioSettings): StudyBreakContext | null => {
+      const profileSnap = studentProfileRef.current;
+      const includeStudyCheckIn = activeSettings.studyCheckInsInBreaks !== false;
+      const activeStudyCourse = activeCourseRef.current;
+      const timerPhase = studyTimerPhaseRef.current;
+      const hasActiveOrDoneTimer =
+        timerPhase === "running" ||
+        timerPhase === "paused" ||
+        timerPhase === "completed";
+      const totalMins = clampStudyMinutes(studyMinutesRef.current);
+      const remainingMins = Math.max(0, Math.ceil(studyRemainingSecRef.current / 60));
+      const elapsedMins =
+        timerPhase === "completed"
+          ? totalMins
+          : timerPhase === "running" || timerPhase === "paused"
+            ? Math.max(0, totalMins - remainingMins)
+            : 0;
+
+      const access = focusTrack
+        ? resolveTrackPressingAccess(
+            focusTrack,
+            collectedAlbumsRef.current,
+            (discInfoByTrackIdRef.current[focusTrack.id] as DiscArtMetadata | undefined) ?? null,
+          )
+        : null;
+      const matchedAlbum = access?.matchedAlbum ?? null;
+      const rawPressingLabel =
+        (focusTrack ? selectedPressingsRef.current[focusTrack.id]?.label : undefined) ??
+        access?.effectiveDiscInfo?.vinylColorLabel ??
+        matchedAlbum?.pressing?.editionLabel ??
+        null;
+      const distinctivePressingLabel =
+        rawPressingLabel &&
+        !/^(?:standard|classic)\s+black(?:\s+vinyl)?$/i.test(rawPressingLabel.trim())
+          ? rawPressingLabel.trim().slice(0, 64)
+          : null;
+      const sleeveNote = matchedAlbum?.personalNote?.trim().slice(0, 120) || null;
+      const favoriteArtists = (profileSnap.tasteProfile?.topArtists ?? [])
+        .map((a) => a.trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      const favoriteGenres = (profileSnap.tasteProfile?.topGenres ?? [])
+        .map((g) => g.trim())
+        .filter(Boolean)
+        .slice(0, 2);
+
+      const ctx: StudyBreakContext = {
+        ...(favoriteArtists.length > 0 ? { favoriteArtists } : {}),
+        ...(favoriteGenres.length > 0 ? { favoriteGenres } : {}),
+        ...(matchedAlbum ? { isOwnedAlbum: true } : {}),
+        ...(distinctivePressingLabel ? { vinylPressingLabel: distinctivePressingLabel } : {}),
+        ...(sleeveNote ? { sleeveNote } : {}),
+        ...(includeStudyCheckIn
+          ? {
+              ...(activeStudyCourse?.title ? { courseTitle: activeStudyCourse.title } : {}),
+              ...(activeStudyCourse?.examDateIso
+                ? (() => {
+                    const days = getDaysUntilExam(activeStudyCourse.examDateIso);
+                    return days !== null && days >= 0 ? { daysUntilExam: days } : {};
+                  })()
+                : {}),
+              ...(hasActiveOrDoneTimer
+                ? {
+                    timerPhase,
+                    elapsedMinutes: elapsedMins,
+                    remainingMinutes: remainingMins,
+                    totalMinutes: totalMins,
+                    completedBlocks: profileSnap.completedSessions,
+                  }
+                : {}),
+              currentStreak: profileSnap.streakState?.currentStreak ?? 0,
+            }
+          : {}),
+      };
+
+      return Object.keys(ctx).length > 0 ? ctx : null;
+    },
+    [],
+  );
+
   const buildBreakCacheKey = useCallback(
     (
       kind: BreakKind,
@@ -2376,13 +2496,21 @@ export default function PopStudio() {
       const includeStudyCheckIn = activeSettings.studyCheckInsInBreaks !== false;
       const timerPhase = studyTimerPhaseRef.current;
       const activeStudyCourse = activeCourseRef.current;
-      const studySig = includeStudyCheckIn
-        ? `${activeStudyCourse?.title ?? ""}:${
-            timerPhase === "completed"
-              ? `done-${studentProfileRef.current.completedSessions}`
-              : "active"
-          }`
+      const focusTrack = kind === "outro" ? prevTrack : nextTrack;
+      const pressingSig = focusTrack
+        ? selectedPressingsRef.current[focusTrack.id]?.label ?? ""
         : "";
+      const timerSig =
+        timerPhase === "completed"
+          ? `done-${studentProfileRef.current.completedSessions}`
+          : timerPhase === "running" || timerPhase === "paused"
+            ? "active"
+            : "idle";
+      const studySig = `${pressingSig}:${
+        includeStudyCheckIn
+          ? `${activeStudyCourse?.title ?? ""}:${timerSig}`
+          : "no-study"
+      }`;
       return `${hostSig}|${kind}:${showLabel}:${prevTrack?.id ?? "start"}->${nextTrack?.id ?? "end"}:${nextTrack?.requestNote ?? ""}:${audienceSig}:${studySig}:${deepDive ? "deep" : "std"}`;
     },
     [],
@@ -2417,35 +2545,8 @@ export default function PopStudio() {
       const effectiveIsPublicBooth = Boolean(
         activeSessionRoom?.isPublic || tunedRoomMetaRef.current?.isPublic,
       );
-      const activeStudyCourse = activeCourseRef.current;
-      const timerPhase = studyTimerPhaseRef.current;
-      const totalMins = clampStudyMinutes(studyMinutesRef.current);
-      const remainingMins = Math.max(0, Math.ceil(studyRemainingSecRef.current / 60));
-      const elapsedMins =
-        timerPhase === "completed"
-          ? totalMins
-          : timerPhase === "running" || timerPhase === "paused"
-            ? Math.max(0, totalMins - remainingMins)
-            : 0;
-      const profileSnap = studentProfileRef.current;
-      const includeStudyCheckIn = activeSettings.studyCheckInsInBreaks !== false;
-      const studyContext: StudyBreakContext | null = includeStudyCheckIn
-        ? {
-            ...(activeStudyCourse?.title ? { courseTitle: activeStudyCourse.title } : {}),
-            ...(activeStudyCourse?.examDateIso
-              ? (() => {
-                  const days = getDaysUntilExam(activeStudyCourse.examDateIso);
-                  return days !== null && days >= 0 ? { daysUntilExam: days } : {};
-                })()
-              : {}),
-            timerPhase,
-            elapsedMinutes: elapsedMins,
-            remainingMinutes: remainingMins,
-            totalMinutes: totalMins,
-            completedBlocks: profileSnap.completedSessions,
-            currentStreak: profileSnap.streakState?.currentStreak ?? 0,
-          }
-        : null;
+      const focusTrack = kind === "outro" ? prevTrack : nextTrack;
+      const studyContext = buildBreakStudyContext(focusTrack, activeSettings);
 
       const cacheKey = buildBreakCacheKey(kind, prevTrack, nextTrack, deepDive);
       if (!skipCache) {
@@ -2534,14 +2635,17 @@ export default function PopStudio() {
               audioUrl = await Promise.race([
                 masterVoiceAudioToBlobUrl(data.audio, data.mimeType),
                 new Promise<null>((resolve) =>
-                  window.setTimeout(() => resolve(null), 500),
+                  window.setTimeout(() => resolve(null), 1400),
                 ),
               ]);
-              if (audioUrl) {
-                objectUrlsRef.current.push(audioUrl);
-              }
             } catch {
               audioUrl = null;
+            }
+            if (!audioUrl) {
+              audioUrl = base64ToRawBlobUrl(data.audio, data.mimeType);
+            }
+            if (audioUrl) {
+              objectUrlsRef.current.push(audioUrl);
             }
           }
 
@@ -2554,7 +2658,12 @@ export default function PopStudio() {
             ttsError: data.ttsError,
           };
           if (!skipCache) {
-            settledBreakKeysRef.current.add(cacheKey);
+            if (audioUrl) {
+              settledBreakKeysRef.current.add(cacheKey);
+            } else {
+              breakCacheRef.current.delete(cacheKey);
+              settledBreakKeysRef.current.delete(cacheKey);
+            }
           }
           return resolved;
         } catch {
@@ -2572,62 +2681,124 @@ export default function PopStudio() {
       }
       return promise;
     },
-    [buildBreakCacheKey],
+    [buildBreakCacheKey, buildBreakStudyContext],
   );
 
-  const fetchMoreAutoDjTracks = useCallback(async (): Promise<number> => {
-    if (autoDjInFlightRef.current) {
-      return autoDjInFlightRef.current;
-    }
-    const list = tracksRef.current;
-    if (list.length === 0) return -1;
-
-    const activeSession = sessionIdRef.current;
-    const promise = (async (): Promise<number> => {
-      setIsFetchingAutoDj(true);
-      try {
-        const incoming = await fetchAutoDjSmart({
-          recentTracks: list.slice(-16).map((t) => ({
-            title: t.title,
-            artist: t.artist,
-            genre: t.genre,
-            year: t.year,
-          })),
-          stationName: showNameRef.current,
-          customVibe: studioSettingsRef.current.customVibePrompt,
-          count: 4,
-        });
-        if (incoming.length === 0 || sessionIdRef.current !== activeSession) {
-          return -1;
-        }
-
-        const existingKeys = new Set(
-          tracksRef.current.map(
-            (t) => `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`,
-          ),
-        );
-        const filtered = incoming.filter(
-          (t) =>
-            !existingKeys.has(`${t.title.toLowerCase()}::${t.artist.toLowerCase()}`),
-        );
-        if (filtered.length === 0) return -1;
-
-        const insertStartIdx = tracksRef.current.length;
-        const nextList = [...tracksRef.current, ...filtered];
-        tracksRef.current = nextList;
-        setTracks(nextList);
-        return insertStartIdx;
-      } catch {
-        return -1;
-      } finally {
-        autoDjInFlightRef.current = null;
-        setIsFetchingAutoDj(false);
+  const fetchMoreAutoDjTracks = useCallback(
+    async (notifyWhenExhausted = false): Promise<number> => {
+      if (autoDjInFlightRef.current) {
+        return autoDjInFlightRef.current;
       }
-    })();
+      const list = tracksRef.current;
+      if (list.length === 0) return -1;
 
-    autoDjInFlightRef.current = promise;
-    return promise;
-  }, []);
+      const activeSession = sessionIdRef.current;
+      const useYoutube = studioSettingsRef.current.youtubeFullSongs;
+      const promise = (async (): Promise<number> => {
+        setIsFetchingAutoDj(true);
+        try {
+          const ownedAlbums = collectedAlbumsRef.current;
+          const ownedCount = extractOwnedLibraryTracks(ownedAlbums).length;
+          if (ownedCount === 0) {
+            if (notifyWhenExhausted) {
+              setNotice(
+                "Your library is empty — collect albums in the Record Store for Auto-DJ.",
+              );
+            }
+            return -1;
+          }
+
+          const candidates = pickAutoDjLibraryTracks(ownedAlbums, list, {
+            count: 6,
+            useYoutube,
+          });
+          if (candidates.length === 0) {
+            if (notifyWhenExhausted) {
+              setNotice(
+                "All playable songs from your library are already in this crate.",
+              );
+            }
+            return -1;
+          }
+
+          const resolvedCandidates = await Promise.all(
+            candidates.map(async (candidate) => {
+              if (
+                canPlayTrack(candidate, useYoutube) ||
+                !useYoutube ||
+                candidate.isLocalFile
+              ) {
+                return candidate;
+              }
+              try {
+                const yt = await lookupYoutubeMatchSmart(
+                  candidate.title,
+                  candidate.artist,
+                );
+                if (yt?.videoId) {
+                  return {
+                    ...candidate,
+                    youtubeId: yt.videoId,
+                    youtubeCandidates:
+                      Array.isArray(yt.candidates) && yt.candidates.length > 0
+                        ? yt.candidates
+                        : [yt.videoId],
+                    durationSec: yt.durationSec ?? candidate.durationSec ?? null,
+                    matched: true,
+                  };
+                }
+              } catch {
+                // Keep original candidate metadata
+              }
+              return candidate;
+            }),
+          );
+
+          if (sessionIdRef.current !== activeSession) {
+            return -1;
+          }
+
+          const existingKeys = new Set(
+            tracksRef.current.map((t) =>
+              normalizeLibraryTrackKey(t.title, t.artist),
+            ),
+          );
+          const playablePicked = resolvedCandidates
+            .filter((t) => {
+              const key = normalizeLibraryTrackKey(t.title, t.artist);
+              if (existingKeys.has(key)) return false;
+              existingKeys.add(key);
+              return canPlayTrack(t, useYoutube);
+            })
+            .slice(0, 4);
+
+          if (playablePicked.length === 0) {
+            if (notifyWhenExhausted) {
+              setNotice(
+                "All playable songs from your library are already in this crate.",
+              );
+            }
+            return -1;
+          }
+
+          const insertStartIdx = tracksRef.current.length;
+          const nextList = [...tracksRef.current, ...playablePicked];
+          tracksRef.current = nextList;
+          setTracks(nextList);
+          return insertStartIdx;
+        } catch {
+          return -1;
+        } finally {
+          autoDjInFlightRef.current = null;
+          setIsFetchingAutoDj(false);
+        }
+      })();
+
+      autoDjInFlightRef.current = promise;
+      return promise;
+    },
+    [],
+  );
 
   const schedulePrefetchUpcomingBreak = useCallback(
     (currentIdx: number, sessionId: number) => {
@@ -3253,16 +3424,15 @@ export default function PopStudio() {
       const { voiceA, voiceB, singleVoice, hasEnglishVoice } =
         pickBrowserSpeechDuo(voices, activeHosts);
 
-      // On Web/Desktop, still speak with default OS voice if getVoices() hasn't populated yet
-      const canSpeak =
-        speechSupported && (hasEnglishVoice || voices.length === 0);
+      // On Web/Desktop, always allow OS default speech fallback if studio audio was unavailable
+      const canSpeak = speechSupported;
       if (speechSupported && voices.length > 0 && !hasEnglishVoice) {
         setTtsNotice((prev) =>
           prev
             ? prev.includes("English")
               ? prev
-              : `${prev} Showing live host captions.`
-            : "Studio & neural audio unavailable—showing live host captions.",
+              : `${prev} Using device fallback voice.`
+            : "Using device fallback voice for host audio.",
         );
       }
 
@@ -3670,6 +3840,10 @@ export default function PopStudio() {
           setIsInitialBoothLoading(true);
         }
 
+        const fallbackFocusTrack = nextTrack ?? prevTrack;
+        const fallbackIsInLiveBooth = Boolean(
+          liveRoomSessionRef.current || tunedRoomIdRef.current,
+        );
         const fallbackParams = {
           prev: prevTrack,
           next: nextTrack,
@@ -3689,6 +3863,18 @@ export default function PopStudio() {
           customVibe: studioSettingsRef.current.customVibePrompt,
           stationFrequency: studioSettingsRef.current.stationFrequency,
           stationTagline: studioSettingsRef.current.stationTagline,
+          clockContext: getInstantClockWeatherContext(),
+          studyContext: buildBreakStudyContext(
+            fallbackFocusTrack,
+            studioSettingsRef.current,
+          ),
+          listenerCount: fallbackIsInLiveBooth
+            ? Math.max(1, liveListenerCountRef.current)
+            : undefined,
+          isPublicBooth: Boolean(
+            liveRoomSessionRef.current?.isPublic ||
+              tunedRoomMetaRef.current?.isPublic,
+          ),
         };
 
         let breakData: CachedBreak | null = null;
@@ -3786,6 +3972,42 @@ export default function PopStudio() {
             }
           }
 
+          if (!breakData.audioUrl && breakData.turns.length > 0) {
+            const ttsFallback = await synthesizeBreakAudioSmart(
+              breakData.turns,
+              hostsRef.current,
+              studioSettingsRef.current.hostFormat,
+              2600,
+            );
+            if (sessionIdRef.current !== activeSession || phaseRef.current !== "playing-break") {
+              return;
+            }
+            if (ttsFallback.audio && ttsFallback.mimeType) {
+              let fallbackUrl: string | null = null;
+              try {
+                fallbackUrl = await Promise.race([
+                  masterVoiceAudioToBlobUrl(ttsFallback.audio, ttsFallback.mimeType),
+                  new Promise<null>((resolve) =>
+                    window.setTimeout(() => resolve(null), 1100),
+                  ),
+                ]);
+              } catch {
+                fallbackUrl = null;
+              }
+              if (!fallbackUrl) {
+                fallbackUrl = base64ToRawBlobUrl(ttsFallback.audio, ttsFallback.mimeType);
+              }
+              if (fallbackUrl) {
+                objectUrlsRef.current.push(fallbackUrl);
+                breakData = {
+                  ...breakData,
+                  audioUrl: fallbackUrl,
+                  ...(ttsFallback.ttsError ? { ttsError: ttsFallback.ttsError } : {}),
+                };
+              }
+            }
+          }
+
           if (breakData.audioUrl && audioRef.current) {
             const activeDuo = hostsRef.current;
             const isSolo = studioSettingsRef.current.hostFormat === "solo";
@@ -3801,7 +4023,20 @@ export default function PopStudio() {
             audioRef.current.load();
 
             try {
-              await audioRef.current.play();
+              try {
+                await audioRef.current.play();
+              } catch (firstErr) {
+                const firstErrName = firstErr instanceof Error ? firstErr.name : "";
+                if (firstErrName === "AbortError" && sessionIdRef.current === activeSession) {
+                  await new Promise((r) => window.setTimeout(r, 70));
+                  if (sessionIdRef.current !== activeSession || phaseRef.current !== "playing-break") {
+                    return;
+                  }
+                  await audioRef.current.play();
+                } else {
+                  throw firstErr;
+                }
+              }
               if (sessionIdRef.current !== activeSession) {
                 return;
               }
@@ -4110,8 +4345,8 @@ export default function PopStudio() {
       }
 
       if (autoDjEnabledRef.current) {
-        setNotice("Auto-DJ is queuing the next wave of tracks…");
-        const appendedIdx = await fetchMoreAutoDjTracks();
+        setNotice("Auto-DJ is queuing songs from your library…");
+        const appendedIdx = await fetchMoreAutoDjTracks(true);
         if (sessionIdRef.current !== activeSession) return;
         if (appendedIdx !== -1) {
           triggerBroadcastSfx("airhorn", {
@@ -4518,6 +4753,7 @@ export default function PopStudio() {
 
   const handleTogglePlayPause = useCallback(async () => {
     if (tracksRef.current.length === 0) return;
+    unlockBrowserSpeechSync();
     const audio = audioRef.current;
 
     if (tunedRoomIdRef.current && !listenerAudioUnlockedRef.current) {
@@ -5180,12 +5416,13 @@ export default function PopStudio() {
       }
       const list = tracksRef.current;
       if (list.length <= 1) return;
+      unlockBrowserSpeechSync();
       const useYoutube = studioSettingsRef.current.youtubeFullSongs;
       let cursor = indexRef.current + delta;
       while (cursor >= 0 && cursor < list.length) {
         if (canPlayTrack(list[cursor], useYoutube)) {
           vinylSfx.playSoftSwitch();
-          void startPlaybackAt(cursor, false, list[indexRef.current] ?? null);
+          void startPlaybackAt(cursor, true, list[indexRef.current] ?? null);
           return;
         }
         cursor += delta;
@@ -5209,8 +5446,9 @@ export default function PopStudio() {
       if (!canPlayTrack(target, studioSettingsRef.current.youtubeFullSongs)) {
         return;
       }
+      unlockBrowserSpeechSync();
       vinylSfx.playSoftSwitch();
-      void startPlaybackAt(targetIndex, false, list[indexRef.current] ?? null);
+      void startPlaybackAt(targetIndex, true, list[indexRef.current] ?? null);
     },
     [startPlaybackAt],
   );
@@ -5253,7 +5491,7 @@ export default function PopStudio() {
       autoDjEnabledRef.current = next;
       if (next && phaseRef.current === "playing-track") {
         if (tracksRef.current.length - 1 - indexRef.current <= 1) {
-          void fetchMoreAutoDjTracks();
+          void fetchMoreAutoDjTracks(true);
         }
         schedulePrefetchUpcomingBreak(indexRef.current, sessionIdRef.current);
       }
@@ -6107,6 +6345,7 @@ export default function PopStudio() {
   const handleSkipPreBoothTimer = useCallback(() => {
     const shouldAutoPlay = pendingBoothAutoPlayRef.current;
     pendingBoothAutoPlayRef.current = false;
+    unlockBrowserSpeechSync();
     vinylSfx.playSoftSwitch();
     setIsPreBoothTimerOpen(false);
     setStudioView("booth");
@@ -7685,36 +7924,15 @@ export default function PopStudio() {
     };
   }, [arrangeSearchQuery, studioView]);
 
-  // Live song search inside Booth Request Song card
+  // Live song search inside Booth Request Song card (strictly constrained to user's library)
   useEffect(() => {
     const q = requestQuery.trim();
-    if (studioView !== "booth" || q.length < 2) {
+    if (studioView !== "booth" || q.length < 1) {
       setRequestResults([]);
-      setIsSearchingRequests(false);
       return;
     }
-
-    let cancelled = false;
-    setIsSearchingRequests(true);
-    const timer = window.setTimeout(() => {
-      void searchSongsSmart(q, 5)
-        .then((found) => {
-          if (cancelled) return;
-          setRequestResults(found);
-        })
-        .catch(() => {
-          if (!cancelled) setRequestResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setIsSearchingRequests(false);
-        });
-    }, 320);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [requestQuery, studioView]);
+    setRequestResults(searchOwnedLibraryTracks(collectedAlbums, q, 8));
+  }, [requestQuery, studioView, collectedAlbums]);
 
   const handleAddSearchResultToText = useCallback((track: Track) => {
     vinylSfx.playSoftSwitch();
@@ -7748,6 +7966,10 @@ export default function PopStudio() {
 
   const handleQueueRequestTrack = useCallback(
     (track: Track) => {
+      if (!isTrackOwnedInLibrary(collectedAlbumsRef.current, track)) {
+        setNotice("You can only request songs from your library.");
+        return;
+      }
       vinylSfx.playCrateShuffle();
       const cleanNote = requestNote.trim().slice(0, 140) || "Listener Request";
       const requestedTrack: Track = {
@@ -8672,12 +8894,19 @@ export default function PopStudio() {
   }, [tracks, currentIndex, loopEnabled]);
 
   const miniPlayerState: MiniBroadcastState = useMemo(() => {
-    const liveLine =
+    const activeCaption =
       phase === "playing-break" && activeTurnIndex >= 0
-        ? turns[activeTurnIndex]?.text ?? null
+        ? getActiveSingleLineCaption(
+            turns,
+            activeTurnIndex,
+            currentTime,
+            duration,
+            36,
+          )
         : null;
+    const liveLine = activeCaption?.text ?? null;
     const statusText = isFetchingAutoDj
-      ? "Auto-DJ is picking the next wave of tracks…"
+      ? "Auto-DJ is picking songs from your library…"
       : notice ?? statusLine;
     const rewardPreview =
       calculateStudyCoins(studyMinutes) +
@@ -11423,7 +11652,7 @@ export default function PopStudio() {
                         type="button"
                         aria-pressed={autoDjEnabled}
                         aria-label={autoDjEnabled ? "Auto-DJ on" : "Auto-DJ off"}
-                        title="Auto-DJ endless crate"
+                        title="Auto-DJ from your library"
                         onClick={toggleAutoDj}
                         className={
                           autoDjEnabled
@@ -11694,9 +11923,9 @@ export default function PopStudio() {
                   ) : (
                     <p className="text-xs text-[var(--ps-muted)] py-1">
                       {isFetchingAutoDj
-                        ? "Picking the next wave of tracks…"
+                        ? "Picking songs from your library…"
                         : autoDjEnabled
-                          ? "Auto-DJ will queue fresh songs after this track."
+                          ? "Auto-DJ will queue songs from your library after this track."
                           : "Final track in this crate."}
                     </p>
                   )}
@@ -12074,82 +12303,96 @@ export default function PopStudio() {
                   aria-label="Request a song"
                   className="pt-5 border-t border-[var(--ps-border)] space-y-2.5"
                 >
-                  <h3 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
-                    Request a Song
-                  </h3>
-
-                  <div className="relative">
-                    <Search
-                      className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      value={requestQuery}
-                      onChange={(e) => setRequestQuery(e.target.value)}
-                      placeholder="Song or artist…"
-                      aria-label="Search song or artist to request"
-                      className="w-full rounded-xl liquid-glass-subtle pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                    />
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-sm font-semibold text-[var(--ps-ink)]">
+                      Request a Song
+                    </h3>
+                    <span className="text-[11px] text-[var(--ps-muted)]">
+                      From your library ({ownedLibraryTrackCount})
+                    </span>
                   </div>
 
-                  <input
-                    type="text"
-                    value={requestNote}
-                    onChange={(e) => setRequestNote(e.target.value)}
-                    maxLength={120}
-                    placeholder="Optional study note…"
-                    aria-label="Optional study note"
-                    className="w-full rounded-xl liquid-glass-subtle px-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                  />
-
-                  {(isSearchingRequests || requestResults.length > 0) &&
-                    requestQuery.trim().length >= 2 && (
-                      <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-48 overflow-y-auto studio-scroll liquid-glass-surface">
-                        {isSearchingRequests && requestResults.length === 0 ? (
-                          <p className="px-3 py-2.5 text-[11px] text-[var(--ps-muted)]">
-                            Searching…
-                          </p>
-                        ) : (
-                          requestResults.map((result) => (
-                            <button
-                              key={result.id}
-                              type="button"
-                              onClick={() => handleQueueRequestTrack(result)}
-                              className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.04] transition-colors"
-                            >
-                              <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
-                                {result.art ? (
-                                  <img
-                                    src={result.art}
-                                    alt={`${result.title} cover`}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <Disc3
-                                    className="w-3.5 h-3.5 text-[var(--ps-muted)]/65"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
-                                  {result.title}
-                                </p>
-                                <p className="text-[11px] text-[var(--ps-muted)] truncate">
-                                  {result.artist}
-                                </p>
-                              </div>
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold shrink-0">
-                                <Plus className="w-3 h-3" aria-hidden="true" />
-                                <span>Queue</span>
-                              </span>
-                            </button>
-                          ))
-                        )}
+                  {ownedLibraryTrackCount === 0 ? (
+                    <p className="rounded-xl liquid-glass-subtle px-3 py-2.5 text-[11px] text-[var(--ps-muted)] leading-relaxed">
+                      Your library is empty — collect albums in the Record Store
+                      or finish a starter crate to request songs.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search
+                          className="w-3.5 h-3.5 text-[var(--ps-muted)]/70 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={requestQuery}
+                          onChange={(e) => setRequestQuery(e.target.value)}
+                          placeholder="Search your library (song, artist, album)…"
+                          aria-label="Search library for song or artist to request"
+                          className="w-full rounded-xl liquid-glass-subtle pl-8 pr-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                        />
                       </div>
-                    )}
+
+                      <input
+                        type="text"
+                        value={requestNote}
+                        onChange={(e) => setRequestNote(e.target.value)}
+                        maxLength={120}
+                        placeholder="Optional study note…"
+                        aria-label="Optional study note"
+                        className="w-full rounded-xl liquid-glass-subtle px-3 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                      />
+
+                      {requestQuery.trim().length >= 1 && (
+                        <div className="rounded-xl overflow-hidden border border-[var(--ps-border)] divide-y divide-[var(--ps-border)] max-h-48 overflow-y-auto studio-scroll liquid-glass-surface">
+                          {requestResults.length === 0 ? (
+                            <p className="px-3 py-2.5 text-[11px] text-[var(--ps-muted)]">
+                              No matching songs found in your library.
+                            </p>
+                          ) : (
+                            requestResults.map((result) => (
+                              <button
+                                key={result.id}
+                                type="button"
+                                onClick={() => handleQueueRequestTrack(result)}
+                                className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-black/[0.04] transition-colors"
+                              >
+                                <div className="w-8 h-8 rounded-lg overflow-hidden liquid-glass-control shrink-0 flex items-center justify-center">
+                                  {result.art ? (
+                                    <img
+                                      src={result.art}
+                                      alt={`${result.title} cover`}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Disc3
+                                      className="w-3.5 h-3.5 text-[var(--ps-muted)]/65"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-medium text-[var(--ps-ink)] truncate">
+                                    {result.title}
+                                  </p>
+                                  <p className="text-[11px] text-[var(--ps-muted)] truncate">
+                                    {result.artist}
+                                    {result.album ? ` · ${result.album}` : ""}
+                                  </p>
+                                </div>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[11px] font-semibold shrink-0">
+                                  <Plus className="w-3 h-3" aria-hidden="true" />
+                                  <span>Queue</span>
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
 
                   {lastRequestedLabel && (
                     <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -12333,7 +12576,7 @@ export default function PopStudio() {
         duration={duration}
         progressPercent={progressPercent}
         subtitleParts={subtitleParts}
-        statusLine={isFetchingAutoDj ? "Auto-DJ is picking the next wave of tracks…" : notice ?? statusLine}
+        statusLine={isFetchingAutoDj ? "Auto-DJ is picking songs from your library…" : notice ?? statusLine}
         isMuted={isMuted}
         prefersReducedMotion={Boolean(prefersReducedMotion)}
         cassetteSide={currentCassetteSide}

@@ -350,6 +350,7 @@ interface PromptContext {
   listenerCount?: number;
   isPublicBooth?: boolean;
   studyContext?: StudyBreakContext | null;
+  clockContext?: ClockWeatherContext | null;
 }
 
 function buildPublicAttendanceClause(
@@ -370,11 +371,11 @@ function buildPublicAttendanceClause(
 function buildStudyPromptCue(
   studyContext?: StudyBreakContext | null,
   kind?: BreakKind,
+  clockContext?: ClockWeatherContext | null,
 ): string {
-  if (!studyContext) return "";
   const parts: string[] = [];
 
-  if (studyContext.courseTitle) {
+  if (studyContext?.courseTitle) {
     let coursePart = `Active study course: "${studyContext.courseTitle}"`;
     if (typeof studyContext.daysUntilExam === "number") {
       if (studyContext.daysUntilExam === 0) {
@@ -388,40 +389,82 @@ function buildStudyPromptCue(
     parts.push(coursePart);
   }
 
-  if (studyContext.timerPhase === "completed") {
+  if (studyContext?.timerPhase === "completed") {
     const mins = studyContext.totalMinutes ? `${studyContext.totalMinutes}-minute ` : "";
     const blocks =
       typeof studyContext.completedBlocks === "number" && studyContext.completedBlocks > 0
-        ? ` (${studyContext.completedBlocks} completed today)`
+        ? ` (${studyContext.completedBlocks} completed total)`
         : "";
     parts.push(
-      `Study timer milestone: listener JUST completed a ${mins}focus block${blocks}—give a brief, warm breather nod before rolling the track`,
+      `Study timer milestone: listener JUST finished a ${mins}focus sprint${blocks}—celebrate that win warmly before rolling the next cut`,
     );
-  } else if (studyContext.timerPhase === "running") {
+  } else if (studyContext?.timerPhase === "running") {
     const elapsed = studyContext.elapsedMinutes ?? 0;
     const remaining = studyContext.remainingMinutes ?? 0;
     const total = studyContext.totalMinutes ?? 25;
     if (remaining > 0 && remaining <= 5) {
       parts.push(
-        `Study timer status: final stretch (${remaining} min left in this ${total}m block)`,
+        `Study timer status: final stretch (${remaining} min left in this ${total}m study timer)`,
       );
     } else if (elapsed >= Math.max(8, Math.floor(total * 0.48)) && remaining > 5) {
       parts.push(
-        `Study timer status: deep in the middle of a ${total}m sprint (${elapsed}m in, ${remaining}m to go)`,
+        `Study timer status: locked in mid-session (${elapsed}m in, ${remaining}m left in this ${total}m timer)`,
       );
     } else if (kind === "intro" || elapsed <= 4) {
-      parts.push(`Study timer status: kicking off a fresh ${total}m focus block`);
+      parts.push(`Study timer status: starting a fresh ${total}m study timer right now`);
     }
-  } else if (studyContext.timerPhase === "paused") {
-    parts.push("Study timer status: paused for a quick breather or coffee refill");
+  } else if (studyContext?.timerPhase === "paused") {
+    parts.push("Study timer status: study clock paused for a quick breather or coffee/water refill");
+  } else {
+    parts.push(
+      "Study timer status: NO study clock/Pomodoro timer is running right now — do NOT mention starting a timer, 25-minute block, or countdown",
+    );
   }
 
-  if (typeof studyContext.currentStreak === "number" && studyContext.currentStreak >= 2) {
+  if (typeof studyContext?.currentStreak === "number" && studyContext.currentStreak >= 2) {
     parts.push(`Study streak: ${studyContext.currentStreak} days running`);
   }
 
+  if (studyContext?.isOwnedAlbum) {
+    const pressingNote = studyContext.vinylPressingLabel
+      ? ` on their ${studyContext.vinylPressingLabel} pressing`
+      : "";
+    parts.push(
+      `Personal record shelf tie-in: this track comes straight off the listener's own collected vinyl shelf${pressingNote}—drop a warm, personal nod to pulling that specific record out`,
+    );
+  } else if (studyContext?.vinylPressingLabel) {
+    parts.push(`Active turntable pressing: spinning the ${studyContext.vinylPressingLabel} vinyl variant`);
+  }
+
+  if (studyContext?.sleeveNote?.trim()) {
+    parts.push(
+      `Listener's personal sleeve note on this record: "${studyContext.sleeveNote.trim().slice(0, 120)}" (optionally wink at this memory naturally)`,
+    );
+  }
+
+  if (
+    Array.isArray(studyContext?.favoriteArtists) &&
+    studyContext.favoriteArtists.length > 0
+  ) {
+    parts.push(
+      `Listener's go-to rotation: ${studyContext.favoriteArtists.slice(0, 3).join(", ")}${
+        studyContext.favoriteGenres?.length
+          ? ` (${studyContext.favoriteGenres.slice(0, 2).join(" / ")})`
+          : ""
+      }`,
+    );
+  }
+
+  if (clockContext?.timeLabel) {
+    parts.push(
+      `Study desk hour: ${clockContext.timeLabel} (${clockContext.daypart})${
+        clockContext.weatherSummary ? `, ${clockContext.weatherSummary}` : ""
+      }`,
+    );
+  }
+
   if (parts.length === 0) return "";
-  return `\nListener Study Desk Context (weave at most ONE brief, natural peer-to-peer aside when it fits—never lecture or sound like a productivity coach):\n- ${parts.join("\n- ")}`;
+  return `\nPersonal Student & Shelf Context (make the show feel genuinely personal and custom-built for this student's study session—weave naturally, never lecture):\n- ${parts.join("\n- ")}`;
 }
 
 type DialoguePacingTier = "short" | "medium" | "long";
@@ -446,14 +489,13 @@ function resolveDialoguePacingTier(
   const lastWordCount = countWordsSimple(lastSummary);
   const r = Math.random();
 
+  // The Show Opening sets the entire vibe—never cut it down to a throwaway 2-liner unless the user picked Short.
   if (mode === "intro") {
-    if (r < 0.25) return "short";
-    if (r < 0.72) return "medium";
-    return "long";
+    return r < 0.68 ? "medium" : "long";
   }
 
   if (mode === "outro") {
-    return r < 0.45 ? "short" : "medium";
+    return r < 0.4 ? "short" : "medium";
   }
 
   // Milestone timer completion deserves a quick celebratory beat + music lore
@@ -500,24 +542,30 @@ function buildWordBudget(
   if (pacing === "short") {
     return {
       turnsLabel: isSolo ? "1 to 2 brisk, razor-sharp lines" : "2 snappy alternating turns",
-      wordsLabel: "22 and 40 words total",
+      wordsLabel: mode === "intro" ? "30 and 46 words total" : "22 and 40 words total",
       pacingDirective:
-        "PACING MODE — QUICK FOCUS HIT: Ultra-crisp, tight, and energizing. Drop one sharp liner-note detail, course nod, or witty reaction and launch straight into the music with zero fluff.",
+        mode === "intro"
+          ? "PACING MODE — PUNCHY VIBE-SETTING OPENER: Compact but electric—instantly establish the study atmosphere, welcome the student warmly, and launch right into Track 1."
+          : "PACING MODE — QUICK FOCUS HIT: Ultra-crisp, tight, and energizing. Drop one sharp liner-note detail, course nod, or witty reaction and launch straight into the music with zero fluff.",
     };
   }
   if (pacing === "long" || mode === "deep") {
     return {
       turnsLabel: isSolo ? "4 vivid spoken lines" : "4 to 6 crisp alternating turns",
-      wordsLabel: "86 and 128 words total",
+      wordsLabel: mode === "intro" ? "84 and 118 words total" : "86 and 128 words total",
       pacingDirective:
-        "PACING MODE — DEEP STORY & BANTER: Unpack a genuinely surprising studio/sample/artist story with crisp co-host ping-pong reactions before rolling the song—keep every line tight, never rambling.",
+        mode === "intro"
+          ? "PACING MODE — SIGNATURE OPENING SET-PIECE: Paint the study room mood immediately, connect personally with the listener's session/course/shelf, share a crisp hook on the opening artist, and launch Track 1 seamlessly."
+          : "PACING MODE — DEEP STORY & BANTER: Unpack a genuinely surprising studio/sample/artist story with crisp co-host ping-pong reactions before rolling the song—keep every line tight, never rambling.",
     };
   }
   return {
     turnsLabel: isSolo ? "2 to 3 natural spoken lines" : "3 to 4 dynamic alternating turns",
-    wordsLabel: mode === "intro" ? "46 and 74 words total" : "46 and 76 words total",
+    wordsLabel: mode === "intro" ? "62 and 92 words total" : "46 and 76 words total",
     pacingDirective:
-      "PACING MODE — CRISP CO-HOST EXCHANGE: Keep rhythmic momentum—one sharp trivia hook or study-desk observation traded cleanly between hosts with zero wasted throat-clearing.",
+      mode === "intro"
+        ? "PACING MODE — ATMOSPHERIC SHOW OPENER: Set the scene in Turn 1, make the welcome personal to the student and their study block, and drop a razor-sharp lead-in to Track 1."
+        : "PACING MODE — CRISP CO-HOST EXCHANGE: Keep rhythmic momentum—one sharp trivia hook or study-desk observation traded cleanly between hosts with zero wasted throat-clearing.",
   };
 }
 
@@ -568,8 +616,8 @@ function buildSystemPrompt(
     isSolo,
   );
   const hostModeDesc = isSolo
-    ? `a razor-sharp, charismatic campus/late-night solo DJ on ${stationLabel}${freqSuffix}`
-    : `two razor-sharp, genuinely funny, culturally dialed-in campus/late-night radio co-hosts on ${stationLabel}${freqSuffix} who sound like smart college/twentysomething friends running a live listening booth`;
+    ? `a razor-sharp, warm campus/study-room solo DJ on ${stationLabel}${freqSuffix} who sounds like a close music-obsessed friend keeping a student company at their desk`
+    : `two razor-sharp, genuinely funny, culturally dialed-in campus/study-room co-hosts on ${stationLabel}${freqSuffix} who sound like smart college/grad friends running a live listening booth for students`;
 
   const openerGuard =
     forbiddenOpeners.length > 0
@@ -581,36 +629,41 @@ function buildSystemPrompt(
       : "";
 
   const craftRules = `
-Audience & Liner-Note Framing (Ages 18–26 Studying Students):
-- Your listeners are college, grad-school, and young-adult students (18–26 Y/O) locking into Pomodoro study sprints, writing papers, debugging code, prepping problem sets, or reading late at dorm desks, campus libraries, apartments, and coffee shops.
-- Speak peer-to-peer—never parental, never cheesy motivational-poster talk, and NEVER default to commuter/highway-traffic/laundry-chore/dinner-cooking clichés. Keep references grounded in campus life, 40 open browser tabs, library quiet floors, iced espresso/matcha runs, and sharp music-nerd liner notes.
-- Remember your dialogue ALSO appears live in the on-screen "Liner Notes" feed while students study—keep every line readable, crisp, and rewarding to glance at between study intervals.
+Student Audience & Personal Booth Identity (College / Grad Students Studying Live):
+- Every break is EXPLICITLY for students studying right now: locking into Pomodoro focus blocks, outlining essays, grinding problem sets, running flashcards, debugging code, or reading late at dorm desks, campus libraries, apartments, and coffee shops.
+- Talk LIKE fellow music-obsessed students who get the grind—warm, observant, sharp, and personal. NEVER talk like a morning commuter DJ (no highway traffic, laundry chores, dinner recipes, corporate workday fluff) and NEVER lecture like a productivity coach or guidance counselor.
+- Make it feel PERSONAL: when the student's active course, exam countdown, active focus timer, streak, favorite artists, or collected vinyl pressing / sleeve note is provided, weave those details in naturally like friends who actually know what's on their desk tonight.
+- CRITICAL PRIVACY & NATURALNESS RULE: NEVER say, guess, or invent any listener's personal name (always address them naturally as "you" or "everyone studying with us", never by a first name). Also NEVER mention a study clock, Pomodoro, or "25-minute block" unless an active study timer was explicitly provided above.
+- Remember your dialogue ALSO appears live in the on-screen "Liner Notes" feed while students study—keep every line readable, crisp, and rewarding to glance at between paragraphs.
 
-Craft, Intelligence & Anti-Repetition Rules:
+Pronunciation & Dual Text Formatting (CRITICAL FOR VOICE AUDIO CLARITY):
+- "text": clean, crisp dialogue for the on-screen Liner Notes display. Keep exact official artist, song, and album titles cleanly spelled (e.g., "SZA", "Laufey", "Bon Iver", "RÜFÜS DU SOL", "BIRDS OF A FEATHER"). NEVER include [brackets], XML tags <laugh>, pipes |mhm|, asterisks, markdown, or emojis in "text".
+- "speechText": REQUIRED whenever you mention ANY artist, song, or album name (or add vocal warmth). Rewrite "text" so studio TTS pronounces EVERY artist, track, and album name cleanly and accurately on the first try:
+  * Spell out stylized, ambiguous, silent-letter, or non-English artist & album names phonetically in natural English syllables (examples: "SZA" -> "Sizzah", "Laufey" -> "Lay-vey", "Bon Iver" -> "Bone Ee-vair", "Sigur Rós" -> "See-gur Rohs", "Khruangbin" -> "Kroong-bin", "CHVRCHES" -> "Churches", "PVRIS" -> "Paris", "6LACK" -> "Black", "deadmau5" -> "dead-mouse", "RÜFÜS DU SOL" -> "Roo-fuss doo sol", "The Marías" -> "The Mah-ree-ahs", "Sufjan Stevens" -> "Soof-yahn Stevens", "Kaytranada" -> "Kay-truh-nah-duh", "Nujabes" -> "Noo-jah-bess", "HAIM" -> "Hime", "RAYE" -> "Ray", "CTRL" -> "Control", "blink-182" -> "blink one-eighty-two"). Apply this same phonetic care to ANY non-English or stylized artist/album name!
+  * Drop quotation marks around song/album titles in "speechText" so TTS flows without stiff pauses, turn ALL-CAPS titles into natural Title Case ("HIT ME HARD AND SOFT" -> "Hit Me Hard and Soft"), strip edition tags ("(Deluxe)", "(Remastered)"), expand symbols ("&" -> "and", "+" -> "plus", "Vol. II" -> "Volume Two"), and optionally add at most ONE natural vocal cue (<laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh|)—never at the very start of turn 1 of an intro.
+- CRITICAL: NEVER include any speaker prefix, host name label, or stage tag inside "text" or "speechText" (NEVER "${hostA.name}: ...", "${hostB.name}: ...", "[${hostA.name}]:", or "Host:") — the JSON "host" field already identifies who speaks.
+
+Craft, Rhythm & Anti-Repetition Rules:
 - ${pacingDirective}${leadGuard}${openerGuard}
 - Use the provided researched trivia naturally: weave real producers, samples, chord/synth choices, recent tour/chart buzz, pop culture callbacks, or track-to-track links into casual conversation—NEVER recite Wikipedia summaries or list facts robotically.
-- Zero repetitive formulas: NEVER reuse the same sentence cadence, joke pattern, or transition style across consecutive breaks. Vary how you enter each break (jump straight into a detail, an observation, a playful disagreement, a lyric moment, a question, or a dry aside).
-- Crisp co-host back-and-forth: write tight, natural conversational ping-pong where turns actually react to the specific previous line—skip bloated preamble, keep most lines 1–2 crisp sentences, and avoid artificial announcer signposts.
+- Zero repetitive formulas: NEVER reuse the same sentence cadence, joke pattern, or transition style across consecutive breaks. Vary how you enter each break.
 - Sound 100% unscripted and alive: use contractions ("we're", "didn't", "that's", "you're"), crisp mid-thought pauses ("—"), and varied turn lengths (mix 4–8 word sharp reactions with vivid music-lore observations).
-- Personality contrast is everything: lean HARD into each host's specific persona, blind spots, teasing dynamic, and humor style. Let them lovingly roast each other, finish each other's jokes, push back playfully, or geek out over a mix detail.
-- Study-aware, never preachy: if active course or study timer context is given, slip in at most one effortless peer-to-peer nod (like celebrating finishing a block or clocking an exam week) without lecturing or sounding like a generic study coach.
-- STRICTLY BANNED clichés & overused AI radio filler: NEVER use "Coming up next", "Did you know", "Without further ado", "Sit back and relax", "Pure magic", "Timeless classic", "Speaking of...", "Speaking of which", "That never gets old", "Take it away", "Drop the needle", "Let's spin it", "Hits different", "Zero skips", "No skips", "Full confession", "Pleading the fifth", "Catching my breath", "Turn it up", "Monitors up", "Speak for yourself", "Alright guys", "Lock in and vibe", or "Let is".
-- Dual text formatting:
-  * "text": clean, crisp spoken dialogue for reading on screen and standard TTS. Use natural words like "Haha," or "Wait—" and NEVER include brackets [laughs], XML tags <laugh>, pipes |mhm|, asterisks, markdown, or emojis.
-  * "speechText" (optional, for expressive studio voice synthesis): the same line, optionally adding ONLY these exact voice cues sparingly where genuinely natural: <laugh>, <gasp>, <breath>, |yeah|, |mhm|, |oh| (max 1 cue across the whole break—never at the start of turn 1 of an intro). Example: {"host": "${hostA.name}", "text": "Wait—you seriously didn't know that?", "speechText": "|oh| Wait—you seriously didn't know that?"}.
-  * CRITICAL: NEVER include any speaker prefix, host name label, or stage tag inside "text" or "speechText" (for example NEVER write "${hostA.name}: ...", "${hostB.name}: ...", "[${hostA.name}]:", or "Host:") — the JSON "host" field already identifies who is speaking.`;
+- Personality contrast is everything: lean HARD into each host's specific persona, blind spots, teasing dynamic, and humor style.
+- STRICTLY BANNED clichés & overused AI radio filler: NEVER use "Coming up next", "Did you know", "Without further ado", "Sit back and relax", "Pure magic", "Timeless classic", "Speaking of...", "Speaking of which", "That never gets old", "Take it away", "Drop the needle", "Let's spin it", "Hits different", "Zero skips", "No skips", "Full confession", "Pleading the fifth", "Catching my breath", "Turn it up", "Monitors up", "Speak for yourself", "Alright guys", "Lock in and vibe", or "Let is".`;
 
   if (mode === "intro") {
-    return `You are writing the live opening Show Intro and Liner Notes for ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+    return `You are writing the MOST IMPORTANT SEGMENT OF THE BROADCAST — the live Show Opening & Liner Notes for ${stationLabel}${freqSuffix}, featuring ${hostModeDesc}:
 ${roster}
 ${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
-Segment Goal:
+Show Opening Blueprint (SET THE VIBE IMMEDIATELY):
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
-2. Total length MUST be between ${wordsLabel}.
-3. Open with personality—maybe mid-thought, sharing a crisp booth or study-session observation, dropping a researched nugget or timely tour/pop-culture hook—welcome studying listeners to ${stationLabel}${freqSuffix}${
-      audienceAttendanceLine ? " (and mention today's live listener count if provided)" : ""
-    }, and drop smoothly into the opening track.
+2. Total length MUST be between ${wordsLabel}. Make every word earn its place—no generic radio throat-clearing!
+3. TURN 1 MUST SET THE STUDY VIBE RIGHT AWAY: Paint the exact sensory room atmosphere in the first breath (quiet late-night desk lamp, rain tapping the window, sleepy iced-coffee morning sprint, golden afternoon library corner, or shared study-booth energy using the live clock/weather/tagline if provided). Do NOT start with sterile boilerplate like "Welcome to AIRROOM on 98.4 FM".
+4. MAKE IT PERSONAL TO THIS STUDENT'S SESSION: Address the listener naturally as "you" (NEVER say any personal name) and acknowledge their actual setup naturally—their active class or exam if listed, active study timer ONLY if one is running, study streak, custom vibe, live booth crowd${
+      audienceAttendanceLine ? " (mention today's real listener count if provided)" : ""
+    }, or pulling an album/special pressing straight from their own shelf.
+5. LOCK THE MOOD INTO TRACK 1: Spark genuine chemistry (a quick playful booth confession, shared student habit, or sharp musical angle) and explain *why* this opening song/artist kicks off this exact study session, gliding effortlessly into Track 1.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
@@ -623,7 +676,7 @@ ${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel}.
-3. React to the closing track, land one memorable final laugh or callback to the session's setlist or study run, thank everyone who locked in tonight without sounding canned, and sign off from ${stationLabel}.
+3. React to the closing track, give the student listener a genuinely personal pat on the back for the session they just wrapped (using their name, course, streak, or late-night hour if provided without sounding preachy), land one sharp callback laugh, and sign off warmly from ${stationLabel}.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
@@ -636,20 +689,20 @@ ${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel} so there's room for real storytelling, reactions, and humor without dragging.
-3. Tell a genuinely surprising, specific story from the researched track facts (a producer quirk, sample mystery, recent tour moment, chart turnaround, or cultural lore) like two sharp friends in a college radio booth—never like reading an encyclopedia.
+3. Tell a genuinely surprising, specific story from the researched track facts (a producer quirk, sample mystery, recent tour moment, chart turnaround, or cultural lore) like two sharp friends in a college radio booth keeping a student company between paragraphs—never like reading an encyclopedia.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
   }
 
-  return `You are writing witty, smart, unscripted-sounding live radio commentary and Liner Notes on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
+  return `You are writing witty, smart, personal live student-radio commentary and Liner Notes on ${stationLabel}${freqSuffix} featuring ${hostModeDesc}:
 ${roster}
 ${taglineLine}${wildcardLine}${customDirection}${audienceAttendanceLine}
 
 Segment Goal:
 1. Write ${turnsLabel}${isSolo ? ` by ${hostA.name}` : ` between ${hostA.name} and ${hostB.name}`}.
 2. Total length MUST be between ${wordsLabel}. Respect this length strictly!
-3. Follow the creative direction, wildcard energy, and surprise booth moment (if rolled) for this break—make every break feel structurally fresh from earlier breaks.
-4. Anchor your banter in the verified research dossier or track-pairing insight when provided—if citing music history, tours, producers, or samples, stick strictly to the researched facts or high-confidence knowledge.
+3. Follow the creative direction, wildcard energy, and surprise booth moment (if rolled) for this break—make every break feel structurally fresh and unmistakably geared toward studying students.
+4. Anchor your banter in the verified research dossier, track-pairing insight, or personal shelf/study context when provided—stick strictly to real facts when citing music history, tours, producers, or samples.
 5. If a previous track is provided, react to it organically and bridge into the next track without clunky announcer transitions.
 ${craftRules}
 Output ONLY a JSON array of objects with shape {"host": ${speakerEnum}, "text": "...", "speechText": "..."}.`;
@@ -1305,6 +1358,59 @@ function pickFreshTemplate<T extends Array<{ slot: "A" | "B"; text: string }>>(
 
 type FallbackTemplateLine = { slot: "A" | "B"; text: string; speechText?: string };
 
+function buildPersonalStudyIntroDetails(ctx: PromptContext): {
+  vibeScene: string;
+  studyBeat: string;
+  shelfBeat: string;
+} {
+  const daypart = ctx.clockContext?.daypart;
+  const weather = ctx.clockContext?.weatherSummary;
+  const timeLabel = ctx.clockContext?.timeLabel;
+  let vibeScene = "Desk lamp glow, headphones on, and zero distractions.";
+  if (daypart === "late night") {
+    vibeScene = `${timeLabel ? `${timeLabel} and ` : ""}quiet late-night study hours${
+      weather ? ` with ${weather}` : ""
+    }—the exact golden window when the rest of campus finally logs off.`;
+  } else if (daypart === "early morning") {
+    vibeScene = `${timeLabel ? `${timeLabel} ` : ""}early bird shift${
+      weather ? ` with ${weather}` : ""
+    }—first coffee poured before the lecture halls even wake up.`;
+  } else if (daypart === "morning") {
+    vibeScene = `Morning light${weather ? ` and ${weather}` : ""} hitting the desk—clean slate for knocking out today's readings.`;
+  } else if (daypart === "afternoon") {
+    vibeScene = `Afternoon study sprint${weather ? ` with ${weather}` : ""}—music loud enough to drown out the campus café chatter.`;
+  } else if (daypart === "evening") {
+    vibeScene = `Evening study hours${weather ? ` with ${weather}` : ""}—notebooks open and a fresh stack ready on the platter.`;
+  }
+
+  let studyBeat = "";
+  const sc = ctx.studyContext;
+  if (sc?.courseTitle) {
+    const examTag =
+      sc.daysUntilExam === 0
+        ? " with that deadline landing today"
+        : sc.daysUntilExam === 1
+          ? " ahead of tomorrow's exam"
+          : typeof sc.daysUntilExam === "number" && sc.daysUntilExam <= 7
+            ? ` with ${sc.daysUntilExam} days on the exam clock`
+            : "";
+    studyBeat = ` Keeping ${sc.courseTitle}${examTag} moving cleanly.`;
+  } else if (sc?.timerPhase === "running" && sc?.totalMinutes) {
+    studyBeat = ` Locking into a fresh ${sc.totalMinutes}-minute study timer.`;
+  }
+
+  let shelfBeat = "";
+  if (sc?.isOwnedAlbum) {
+    shelfBeat = sc.vinylPressingLabel
+      ? ` Pulling your own ${sc.vinylPressingLabel} copy straight off the shelf to kick things off.`
+      : ` Spinning a record straight off your own shelf to kick things off.`;
+  } else if (sc?.vinylPressingLabel) {
+    shelfBeat = ` Cueing up the ${sc.vinylPressingLabel} pressing on platter one.`;
+  }
+
+  return { vibeScene, studyBeat, shelfBeat };
+}
+
 function buildFallbackBanterTurns(
   prev: Track | null,
   next: Track,
@@ -1330,21 +1436,20 @@ function buildFallbackBanterTurns(
   const attendanceCallout = buildPublicAttendanceClause(ctx.listenerCount, ctx.isPublicBooth);
   const attendanceSnippet = attendanceCallout ? ` ${attendanceCallout}` : "";
   const trackPos = typeof trackIndex === "number" && trackIndex >= 0 ? trackIndex : prev ? 1 : 0;
+  const personal = buildPersonalStudyIntroDetails(ctx);
 
   if (ctx.hostFormat === "solo") {
     if (!prev) {
       const soloOpeners = [
-        `You're locked into ${station}${freqNote}—I'm ${hostA.name}.${attendanceSnippet} Kicking off this study stack with "${next.title}" by ${next.artist}${yearPhrase}.${requestShoutout}`,
-        `Mics are live at ${station}${freqNote}. ${hostA.name} here.${attendanceSnippet} Starting tonight's focus set with ${next.artist}'s "${next.title}"${yearNote}.${requestShoutout}`,
-        `Welcome to ${station}${freqNote}, I'm ${hostA.name}.${attendanceSnippet} First record on the desk is "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
-        `Red light is on in the ${station} booth—${hostA.name} behind the faders.${attendanceSnippet} Opening bold with "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
-        `Good to have you studying with ${station}${freqNote}.${attendanceSnippet} I'm ${hostA.name}, and "${next.title}" by ${next.artist} felt like the only right opener.${requestShoutout}`,
+        `${personal.vibeScene} Good to have you back at the study desk—I'm ${hostA.name} on ${station}${freqNote}.${attendanceSnippet}${personal.studyBeat}${personal.shelfBeat} Opening with "${next.title}" by ${next.artist}${yearPhrase}.${requestShoutout}`,
+        `Mics are warm at ${station}${freqNote}, ${hostA.name} here behind the faders. ${personal.vibeScene}${attendanceSnippet}${personal.studyBeat} First cut on the desk is ${next.artist}'s "${next.title}"${yearNote}.${requestShoutout}`,
+        `${personal.vibeScene} Welcome back to ${station}${freqNote}—${hostA.name} keeping this booth rolling.${attendanceSnippet}${personal.shelfBeat} Starting this study stack strong with "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
+        `Red light's glowing in the ${station} booth. ${personal.vibeScene}${attendanceSnippet}${personal.studyBeat} Opening bold with "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
       ];
       const soloFollowups = [
-        `That ${genreWord} pocket${albumNote} locks your brain straight into work mode in ten seconds flat.`,
-        `Honestly, those first eight bars clear out forty browser tabs' worth of noise.`,
-        `Headphones on, phone face-down—let's see where this opening groove carries the block.`,
-        `Clean pressing, zero warm-up needed. Let's roll it.`,
+        `That ${genreWord} pocket${albumNote} clears out forty browser tabs' worth of noise in ten seconds flat.`,
+        `Headphones on, notes open—let this opening groove carry you right into the work.`,
+        `Clean pressing, zero warm-up needed. Let's settle in and roll it.`,
       ];
       const opener = pickRandom(soloOpeners);
       if (pacing === "short") {
@@ -1436,134 +1541,95 @@ function buildFallbackBanterTurns(
     ];
   }
 
-  // Duo Intro (Track 1 / index 0) — 6 ALL-DIFFERENT randomized openers (3 A-lead, 3 B-lead)
+  // Duo Intro (Track 1 / index 0) — Rich, student-centered, vibe-first openings
   if (!prev) {
     const duoOpeners: FallbackTemplateLine[][] = [
       [
         {
           slot: "A",
-          text: `Welcome to ${station}${freqNote}! I'm ${hostA.name} with ${hostB.name}.${attendanceSnippet} We just spent five minutes debating track one before your timer started.`,
+          text: `${personal.vibeScene} Good to have you at the study desk—I'm ${hostA.name} with ${hostB.name} on ${station}${freqNote}.${attendanceSnippet}${personal.studyBeat}`,
         },
         {
           slot: "B",
-          text: `Haha, I wasn't debating—I was proving "${next.title}" by ${next.artist}${yearPhrase} locks in a study session every single time.${requestShoutout}`,
-          speechText: `<laugh> I wasn't debating, |yeah| I was proving "${next.title}" by ${next.artist}${yearPhrase} locks in a study session every single time.${requestShoutout}`,
+          text: `We spent five minutes before the red light debating how to open this stack—and "${next.title}" by ${next.artist}${yearPhrase} won easily.${personal.shelfBeat}${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "A" as const,
-                text: triviaLine || `Fair point—that ${genreWord} arrangement${albumNote} clears mental clutter in ten seconds.`,
+                text: triviaLine || `That ${genreWord} arrangement${albumNote} clears mental clutter before your first paragraph even starts.`,
               },
               {
                 slot: "B" as const,
-                text: `Coffee's poured, red light's on—here we go.`,
+                text: `Coffee's poured, headphones on—let's settle into track one.`,
               },
             ]),
       ],
       [
         {
           slot: "B",
-          text: `Mics are live on ${station}${freqNote}! I'm ${hostB.name} alongside ${hostA.name}.${attendanceSnippet} Launching straight into ${next.artist}.`,
+          text: `${personal.vibeScene} Mics are live on ${station}${freqNote} with ${hostB.name} and ${hostA.name}.${attendanceSnippet}`,
         },
         {
           slot: "A",
-          text: `Starting a reading or coding sprint with "${next.title}"${yearNote} feels like snagging the quiet corner booth at the café.${requestShoutout}`,
+          text: `Starting a study session with "${next.title}" by ${next.artist}${yearNote} feels like snagging the best quiet corner table before anyone else gets there.${personal.studyBeat}${personal.shelfBeat}${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "B" as const,
-                text: triviaLine || `Bold metaphor for track one, though that ${genreWord} groove backs you up completely.`,
+                text: triviaLine || `Honestly, that ${genreWord} pulse settles the whole room down in eight bars flat.`,
               },
               {
                 slot: "A" as const,
-                text: `Crate's stacked—let's kick off this block.`,
+                text: `Notebooks open, faders up—rolling "${next.title}" first.`,
               },
             ]),
       ],
       [
         {
           slot: "A",
-          text: `You're tuned into ${station}${freqNote} with ${hostA.name} and ${hostB.name}.${attendanceSnippet} Opening right up with ${next.artist} and "${next.title}"${yearNote}.${requestShoutout}`,
+          text: `Booth lights are low at ${station}${freqNote}—${hostA.name} and ${hostB.name} clocking in with you.${personal.vibeScene}${attendanceSnippet}`,
         },
         {
           slot: "B",
-          text: pacing === "short"
-            ? `Strong opening statement—zero warm-up needed before opening those notes.`
-            : `Remember hearing this walking across campus at 1 AM with dead AirPods and blanking on the title for a week?`,
+          text: `${personal.studyBeat ? `${personal.studyBeat.trim()} ` : ""}First sleeve off the pile is "${next.title}" from ${next.artist}${yearNote}.${personal.shelfBeat}${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "A" as const,
-                text: triviaLine || `Haha, you hummed four bars into a voice memo after lecture before we figured it out.`,
-                speechText: `<laugh> You hummed four bars into a voice memo after lecture before we figured it out.`,
+                text: triviaLine || `Remember humming this on the walk back from lecture and forgetting the title till midnight?`,
               },
               {
                 slot: "B" as const,
-                text: `Got there in the end. Rolling "${next.title}" first.`,
+                text: `Haha, never forgetting it again. Let's roll ${next.artist} right now.`,
+                speechText: `<laugh> Never forgetting it again. Let's roll ${next.artist} right now.`,
               },
             ]),
       ],
       [
         {
           slot: "B",
-          text: `${hostA.name}, tell the truth—did you rearrange track one while I went to grab an iced espresso?`,
+          text: `${hostA.name}, tell the truth—did you reorder track one while I grabbed iced coffee for the booth?`,
         },
         {
           slot: "A",
-          text: `Only because "${next.title}" by ${next.artist}${yearPhrase} deserved the curtain-raiser spot on ${station}${freqNote}.${attendanceSnippet}${requestShoutout}`,
+          text: `Only because tonight's study stack deserved "${next.title}" by ${next.artist}${yearPhrase} right out of the gate on ${station}${freqNote}.${attendanceSnippet}${personal.studyBeat}${personal.shelfBeat}${requestShoutout}`,
         },
         ...(pacing === "short"
           ? []
           : [
               {
                 slot: "B" as const,
-                text: triviaLine || `Honestly, I can't even stay mad when the opening bassline settles the room like that.`,
+                text: triviaLine || `Fair—hard to argue when the opening bassline locks the whole desk in like that.`,
               },
               {
                 slot: "A" as const,
-                text: `Notebooks open, faders up—welcome to the session.`,
-              },
-            ]),
-      ],
-      [
-        {
-          slot: "A",
-          text: `Live from the ${station} desk${freqNote}—${hostA.name} here with ${hostB.name}.${attendanceSnippet} Zero slow fade-ins tonight.`,
-        },
-        {
-          slot: "B",
-          text: `Jumping straight into "${next.title}" by ${next.artist}${albumNote}.${requestShoutout}`,
-        },
-        ...(pacing === "short"
-          ? []
-          : [
-              {
-                slot: "A" as const,
-                text: triviaLine || `That crisp ${genreWord} hook locks headphones in before you even finish opening your docs.`,
-              },
-            ]),
-      ],
-      [
-        {
-          slot: "B",
-          text: `Welcome in, everyone—${hostB.name} and ${hostA.name} checking into ${station}${freqNote}.${attendanceSnippet}`,
-        },
-        {
-          slot: "A",
-          text: `First sleeve off the study stack: "${next.title}" from ${next.artist}${yearNote}.${requestShoutout}`,
-        },
-        ...(pacing === "short"
-          ? []
-          : [
-              {
-                slot: "B" as const,
-                text: triviaLine || `Great call—that first verse keeps you locked in without fighting your focus.`,
+                text: `Settle in, close those extra tabs—here we go.`,
               },
             ]),
       ],
@@ -1829,7 +1895,7 @@ function buildFallbackBanterTurns(
       [
         {
           slot: "B",
-          text: `If "${prev.title}" is chapter one of tonight's focus block, what scene are we walking into right now?`,
+          text: `If "${prev.title}" is chapter one of tonight's study stack, what scene are we walking into right now?`,
         },
         {
           slot: "A",
@@ -2160,9 +2226,12 @@ function buildFallbackOutroTurns(
     trackCount && trackCount > 1 ? ` across ${trackCount} tracks` : "";
   const attendanceCallout = buildPublicAttendanceClause(ctx.listenerCount, ctx.isPublicBooth);
   const attendanceNote = attendanceCallout ? ` ${attendanceCallout}` : "";
+  const courseTag = ctx.studyContext?.courseTitle
+    ? ` on ${ctx.studyContext.courseTitle}`
+    : "";
   const closingLine = prev
-    ? `Letting ${prev.artist}'s "${prev.title}" wrap up this ${station} study run felt weirdly cinematic.`
-    : `That wraps up another focused set in the ${station} booth.`;
+    ? `Letting ${prev.artist}'s "${prev.title}" wrap up this ${station} study run${courseTag} felt weirdly cinematic.`
+    : `That wraps up another focused set${courseTag} in the ${station} booth.`;
 
   if (ctx.hostFormat === "solo") {
     const soloOutros: BanterTurn[][] = [
@@ -2175,14 +2244,14 @@ function buildFallbackOutroTurns(
         {
           host: hostA.name,
           slot: "A",
-          text: `I'm ${hostA.name}—hope you crushed what was on your screen tonight on ${station}${freqNote}. Same desk next session.`,
+          text: `I'm ${hostA.name}—hope you crushed what was on your screen on ${station}${freqNote}. Same study desk next session.`,
         },
       ],
       [
         {
           host: hostA.name,
           slot: "A",
-          text: `That brings tonight's study spin${countNote} to a clean close${prev ? ` after "${prev.title}" by ${prev.artist}` : ""}.${attendanceNote}`,
+          text: `That brings this study spin${countNote} to a clean close${prev ? ` after "${prev.title}" by ${prev.artist}` : ""}.${attendanceNote}`,
         },
         {
           host: hostA.name,
@@ -2199,7 +2268,7 @@ function buildFallbackOutroTurns(
         {
           host: hostA.name,
           slot: "A",
-          text: `Thanks for locking in on ${station}${freqNote}. I'm ${hostA.name}—catch you on the next study block.`,
+          text: `Thanks for locking in on ${station}${freqNote}. I'm ${hostA.name}—catch you on the next spin.`,
         },
       ],
       [
@@ -2211,7 +2280,7 @@ function buildFallbackOutroTurns(
         {
           host: hostA.name,
           slot: "A",
-          text: `Appreciate every minute you studied alongside me${countNote}—get some sleep and see you next spin.`,
+          text: `Appreciate every minute you studied alongside me${countNote}—rest up and see you next spin.`,
         },
       ],
     ];
@@ -2239,7 +2308,7 @@ function buildFallbackOutroTurns(
       {
         host: hostB.name,
         slot: "B",
-        text: `Save your notes, hydrate, and we'll catch you on the next block.`,
+        text: `Save your notes, hydrate, and we'll catch you next session.`,
       },
     ],
     [
@@ -2388,6 +2457,7 @@ export async function generateBanterScript(
     listenerCount,
     isPublicBooth,
     studyContext: options.studyContext ?? null,
+    clockContext: options.clockContext ?? null,
   };
 
   const recentLines = (options.recentBreaks ?? [])
@@ -2439,6 +2509,19 @@ export async function generateBanterScript(
     options.trackIndex,
   );
 
+  const clockLine = options.clockContext?.timeLabel
+    ? `\nLive station clock & local weather context: It is currently ${options.clockContext.timeLabel} (${options.clockContext.daypart})${
+        options.clockContext.weatherSummary
+          ? ` with ${options.clockContext.weatherSummary} outside`
+          : ""
+      }. Use this to anchor the room's real-time study atmosphere smoothly.`
+    : "";
+
+  const isStationId = resolvedKind === "station-id" || Boolean(options.isStationId);
+  const studyCueLine = isStationId
+    ? ""
+    : buildStudyPromptCue(options.studyContext, resolvedKind, options.clockContext);
+
   if (resolvedKind === "outro") {
     const outroDossier = prev
       ? await Promise.race([
@@ -2466,8 +2549,8 @@ export async function generateBanterScript(
         : "";
 
     const outroPrompt = prev
-      ? `Closing song that just finished: ${formatTrackDescription(prev)}.\nStation / show name: ${showLabel} (${countLabel}).${attendancePromptHint}${outroResearchLine}${outroCallback}${continuityBlock}\nCreative direction: ${angleCue}\nWrite the closing Show Outro with ${speakerLabel} landing one sharp final laugh or callback for studying students (ages 18–26), thanking listeners warmly, and signing off.`
-      : `Station / show name: ${showLabel} (${countLabel}).${attendancePromptHint}${continuityBlock}\nCreative direction: Vary your closing wording freshly.\nWrite the closing Show Outro with ${speakerLabel} thanking studying listeners (ages 18–26) and signing off.`;
+      ? `Closing song that just finished: ${formatTrackDescription(prev)}.\nStation / show name: ${showLabel} (${countLabel}).${clockLine}${studyCueLine}${attendancePromptHint}${outroResearchLine}${outroCallback}${continuityBlock}\nCreative direction: ${angleCue}\nWrite the closing Show Outro with ${speakerLabel} giving the student listener a warm, personal send-off after their session, landing one sharp final laugh or callback, and signing off.`
+      : `Station / show name: ${showLabel} (${countLabel}).${clockLine}${studyCueLine}${attendancePromptHint}${continuityBlock}\nCreative direction: Vary your closing wording freshly.\nWrite the closing Show Outro with ${speakerLabel} giving the student listener a warm, personal send-off and signing off.`;
 
     if (!process.env.GEMINI_API_KEY) {
       return {
@@ -2554,22 +2637,6 @@ export async function generateBanterScript(
             : "Listener Bridged with Current Record"
         }): The listener deliberately paired "${options.bridgeContext.fromTitle}" by ${options.bridgeContext.fromArtist} directly into "${options.bridgeContext.toTitle}" by ${options.bridgeContext.toArtist}. Make this intentional two-track bridge the centerpiece of the break—highlight what connects them musically (shared era, sample DNA, tempo curve, production palette, or emotional plot twist) and land the handoff smoothly!`
       : "";
-
-  const clockLine = options.clockContext?.timeLabel
-    ? `\nLive station clock & local weather context: It is currently ${options.clockContext.timeLabel} (${options.clockContext.daypart})${
-        options.clockContext.weatherSummary
-          ? ` with ${options.clockContext.weatherSummary} outside`
-          : ""
-      }. Weave a quick, natural time-of-day${
-        options.clockContext.weatherSummary ? " or weather" : ""
-      } nod if it fits smoothly.`
-    : "";
-
-  const isStationId = resolvedKind === "station-id" || Boolean(options.isStationId);
-
-  const studyCueLine = isStationId
-    ? ""
-    : buildStudyPromptCue(options.studyContext, resolvedKind);
 
   const callInDirective = options.callInNote
     ? `\nLIVE LISTENER CALL-IN VOICE MEMO JUST AIRED: A listener named "${options.callInNote.callerName || "a caller"}" just left this voice memo on air right before you speak: "${
@@ -2700,12 +2767,12 @@ export async function generateBanterScript(
 
   const basePrompt =
     resolvedKind === "intro" || !prev
-      ? `Opening the "${showLabel}" broadcast (${countLabel}) for 18–26 studying students.${
+      ? `Opening the "${showLabel}" study broadcast (${countLabel}) for a student listener.${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a vivid, smart, ultra-human opening Show Intro & Liner Notes with ${speakerLabel} welcoming listeners and launching straight into this opening record.`
-      : `Station: "${showLabel}"${positionCue} (audience: 18–26 studying students).${
+        }\nFirst track up next: ${formatTrackDescription(next)}.${requestLine}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nThis Opening is the tone-setter for their entire study block: set the study atmosphere immediately, make it genuinely personal to them, and glide into "${next.title}" by ${next.artist}. Remember to put clean official typography in "text" and phonetic TTS-friendly spelling in "speechText".`
+      : `Station: "${showLabel}"${positionCue} (explicitly for a studying college/grad student).${
           options.broadcastSeed ? ` [Session Variety Key: ${options.broadcastSeed}]` : ""
-        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, character-rich radio break & Liner Notes between these two tracks with ${speakerLabel}—make sure its length and rhythm match the pacing directive and avoid repeating anything from earlier breaks.`;
+        }\nJust played: ${formatTrackDescription(prev)}.\nUp next: ${formatTrackDescription(next)}.${requestLine}${bridgeDirective}${clockLine}${studyCueLine}${attendancePromptLine}${callInDirective}${stationIdDirective}${dossierBlock}${pairBlock}${earlierCallback}${upcomingHint}${continuityBlock}\nCreative direction: ${angleCue}${surpriseLine}\nWrite a sharp, personal, student-relatable radio break & Liner Notes between these two tracks with ${speakerLabel}—keep official spellings in "text" and phonetic TTS-friendly spellings in "speechText", matching the pacing directive and avoiding repeating earlier breaks.`;
 
   if (!process.env.GEMINI_API_KEY) {
     if (options.callInNote) {
