@@ -86,6 +86,13 @@ import {
   buildWinterGiftAlbum,
   isWinterGiftAlbum,
 } from "./winterGift";
+import {
+  BETA_BEA_ORIGINAL_ALBUM_ID,
+  type BetaVinylPromoMode,
+  buildBetaCustomAlbum,
+  findExistingBeaAlbum,
+  mergeBetaCustomPressingIntoAlbum,
+} from "./betaCustomVinyl";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -2666,6 +2673,157 @@ export async function claimCloudWinterGift(
       return gift;
     });
   } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, albumPath);
+  }
+}
+
+export async function mintCloudBetaCustomVinyl(params: {
+  mode: BetaVinylPromoMode;
+  offer: RecordStoreOffer;
+  pressing: AlbumPressingSpec;
+  currentShelfCount: number;
+  existingAlbumId?: string | null;
+}): Promise<{ album: CollectedAlbum; profile: StudentProfile }> {
+  if (shouldUseGuestStorage()) {
+    const profile = loadGuestProfile();
+    const existingAlbums = loadGuestAlbums();
+    if (params.mode === "single" && profile.betaTesterUsed) {
+      throw new Error(
+        "Your account has already created its one-time BE(T)A_TESTER exclusive vinyl.",
+      );
+    }
+
+    const matchedById = params.existingAlbumId
+      ? existingAlbums.find((a) => a.id === params.existingAlbumId)
+      : undefined;
+    const matchedExisting = matchedById ?? findExistingBeaAlbum(existingAlbums);
+
+    const album = matchedExisting
+      ? mergeBetaCustomPressingIntoAlbum({
+          existingAlbum: matchedExisting,
+          offer: params.offer,
+          pressing: params.pressing,
+        })
+      : buildBetaCustomAlbum({
+          uid: GUEST_UID,
+          mode: params.mode,
+          offer: params.offer,
+          pressing: params.pressing,
+          shelfOrder: Math.max(0, existingAlbums.length, params.currentShelfCount),
+          albumId: BETA_BEA_ORIGINAL_ALBUM_ID,
+        });
+
+    const nextAlbums = matchedExisting
+      ? existingAlbums.map((a) => (a.id === matchedExisting.id ? album : a))
+      : [...existingAlbums, album];
+    saveGuestAlbums(nextAlbums);
+    const updatedProfile =
+      params.mode === "single"
+        ? saveGuestProfile({ ...profile, betaTesterUsed: true })
+        : profile;
+    return { album, profile: updatedProfile };
+  }
+
+  const uid = getActiveCloudUid()!;
+  const userRef = doc(db, "users", uid);
+  const safeAlbumId = sanitizeDocId(
+    params.existingAlbumId || BETA_BEA_ORIGINAL_ALBUM_ID,
+    "album",
+  );
+  const albumRef = doc(db, "users", uid, "collectedAlbums", safeAlbumId);
+  const albumPath = `users/${uid}/collectedAlbums/${safeAlbumId}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [userSnap, existingAlbumSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(albumRef),
+      ]);
+      if (!userSnap.exists()) {
+        throw new Error("Student profile not found.");
+      }
+      const existingProfile = sanitizeProfileRecord(
+        userSnap.data() as Record<string, unknown>,
+        uid,
+      );
+
+      if (params.mode === "single" && existingProfile.betaTesterUsed) {
+        throw new Error(
+          "Your account has already created its one-time BE(T)A_TESTER exclusive vinyl.",
+        );
+      }
+
+      const hydratedExisting = existingAlbumSnap.exists()
+        ? hydrateCollectedAlbumFromDoc(
+            existingAlbumSnap.data() as Record<string, unknown>,
+            safeAlbumId,
+            uid,
+          )
+        : null;
+
+      const resultAlbum = hydratedExisting
+        ? mergeBetaCustomPressingIntoAlbum({
+            existingAlbum: hydratedExisting,
+            offer: params.offer,
+            pressing: params.pressing,
+          })
+        : buildBetaCustomAlbum({
+            uid,
+            mode: params.mode,
+            offer: params.offer,
+            pressing: params.pressing,
+            shelfOrder: Math.max(0, params.currentShelfCount),
+            albumId: safeAlbumId,
+          });
+
+      const fields = buildFirestoreAlbumFields(resultAlbum);
+      if (hydratedExisting) {
+        tx.update(albumRef, {
+          collectionId: fields.collectionId,
+          title: fields.title,
+          artist: fields.artist,
+          art: fields.art,
+          year: fields.year,
+          genre: fields.genre,
+          trackCount: fields.trackCount,
+          totalAlbumTracks: fields.totalAlbumTracks,
+          tracks: fields.tracks,
+          pressing: fields.pressing,
+          customPressings: fields.customPressings,
+          unlockedPressingTiers: fields.unlockedPressingTiers,
+          isFullAlbum: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(albumRef, {
+          ...fields,
+          purchasedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (params.mode === "single") {
+        tx.update(userRef, {
+          betaTesterUsed: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return {
+        album: resultAlbum,
+        profile:
+          params.mode === "single"
+            ? { ...existingProfile, betaTesterUsed: true }
+            : existingProfile,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes("already created its one-time BE(T)A_TESTER")
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, albumPath);
   }
 }

@@ -96,6 +96,24 @@ test("buildFirestoreAlbumFields converts null art to empty string and enforces b
   assert.equal(fields.totalAlbumTracks, 14);
   assert.equal(typeof fields.pressing, "object");
   assert.ok(Object.keys(fields.pressing as Record<string, unknown>).length <= 12);
+
+  const pictureDiscUrl = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4";
+  const albumWithCustom = {
+    ...album,
+    customPressings: [
+      {
+        ...CLASSIC_BLACK_PRESSING,
+        patternType: "picture-disc" as const,
+        editionLabel: "Custom Photo",
+        pictureDiscUrl,
+      },
+    ],
+  };
+  const customFields = buildFirestoreAlbumFields(albumWithCustom);
+  assert.equal(Array.isArray(customFields.customPressings), true);
+  const rehydrated = hydrateCollectedAlbumFromDoc(customFields, album.id, "user123");
+  assert.equal(rehydrated?.customPressings?.length, 1);
+  assert.equal(rehydrated?.customPressings?.[0]?.pictureDiscUrl, pictureDiscUrl);
 });
 
 test("buildFirestoreStationFields produces 2 hosts and valid station bounds", () => {

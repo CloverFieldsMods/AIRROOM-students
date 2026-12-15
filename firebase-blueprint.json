@@ -60,6 +60,10 @@
           "type": "object",
           "description": "Student account security question and salted SHA-256 answer hash."
         },
+        "betaTesterUsed": {
+          "type": "boolean",
+          "description": "Whether the student has redeemed the one-time BE(T)A_TESTER exclusive vinyl promo code."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -285,7 +289,11 @@
         },
         "pressing": {
           "type": "object",
-          "description": "Currently equipped vinyl pressing visual finish metadata."
+          "description": "Currently equipped vinyl pressing visual finish metadata (including optional bounded pictureDiscUrl data URL)."
+        },
+        "customPressings": {
+          "type": "array",
+          "description": "Bounded list (up to 16) of user-crafted exclusive pressing variants attached to the original album edition."
         },
         "unlockedPressingTiers": {
           "type": "array",
@@ -301,7 +309,7 @@
         },
         "source": {
           "type": "string",
-          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks", "streak-milestone", "winter-gift"],
+          "enum": ["daily-pick", "wildcard", "starter-playlist", "single-tracks", "streak-milestone", "winter-gift", "promo-custom"],
           "maxLength": 24,
           "description": "How this edition was first added to the shelf."
         },

@@ -113,6 +113,7 @@ export type VinylPatternType =
   | "color-in-color"
   | "splatter"
   | "snowflake"
+  | "picture-disc"
   | "liquid";
 
 export type VinylFinishType =
@@ -141,12 +142,14 @@ export interface PressingVariant {
   vaultTag: string | null;
   artUrl: string | null;
   pressingPhotoUrl?: string | null;
+  pictureDiscUrl?: string | null;
   source: string;
 }
 
 export interface DiscArtMetadata {
   discArtUrl: string | null;
   pressingPhotoUrl?: string | null;
+  pictureDiscUrl?: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
   colors?: string[] | null;
@@ -398,6 +401,7 @@ export interface MiniBroadcastState {
   vinylColorMode: VinylColorMode;
   themePreset?: StudioThemePreset;
   discArtUrl: string | null;
+  pictureDiscUrl?: string | null;
   vinylColorHex: string | null;
   vinylSecondaryHex?: string | null;
   colors?: string[] | null;
@@ -561,6 +565,7 @@ export interface AlbumPressingSpec {
   splatterStyle: VinylSplatterStyle | null;
   isTranslucent: boolean;
   editionLabel: string;
+  pictureDiscUrl?: string | null;
 }
 
 export interface RecordStoreArtistResult {
@@ -598,7 +603,8 @@ export type CollectedAlbumSource =
   | "starter-playlist"
   | "single-tracks"
   | "streak-milestone"
-  | "winter-gift";
+  | "winter-gift"
+  | "promo-custom";
 
 export interface DailyStorePurchaseSignal {
   collectionId?: string;
@@ -631,6 +637,7 @@ export interface CollectedAlbum {
   totalAlbumTracks: number;
   tracks: Track[];
   pressing: AlbumPressingSpec;
+  customPressings?: AlbumPressingSpec[];
   unlockedPressingTiers: VinylPressingTier[];
   isFullAlbum: boolean;
   pricePaid: number;
@@ -699,6 +706,7 @@ export interface StudentProfile {
   hasPickedStarterPlaylist: boolean;
   courses: StudentCourse[];
   securityChallenge?: StudentSecurityChallenge | null;
+  betaTesterUsed?: boolean;
 }
 
 export type AmbientChannelId =

@@ -48,6 +48,7 @@ import {
   mergeStreakWithSessionHistory,
 } from "../lib/studyStreaks";
 import { vinylSfx } from "../lib/sfx";
+import { parseBetaVinylPromoCode } from "../lib/betaCustomVinyl";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -292,7 +293,9 @@ export default function RecordStoreView({
     setPromoBanner(null);
     setWildcardError(null);
     if (
-      (q === "DBti-3530" || q.toUpperCase() === "DBTI-2009") &&
+      (q === "DBti-3530" ||
+        q.toUpperCase() === "DBTI-2009" ||
+        parseBetaVinylPromoCode(q) !== null) &&
       onRedeemPromoCode
     ) {
       setWildcardQuery("");
@@ -365,7 +368,9 @@ export default function RecordStoreView({
       return;
     }
     if (
-      (q === "DBti-3530" || q.toUpperCase() === "DBTI-2009") &&
+      (q === "DBti-3530" ||
+        q.toUpperCase() === "DBTI-2009" ||
+        parseBetaVinylPromoCode(q) !== null) &&
       onRedeemPromoCode
     ) {
       setLockedCodeDraft("");

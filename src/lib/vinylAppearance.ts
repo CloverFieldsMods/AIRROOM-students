@@ -28,6 +28,7 @@ export interface ResolvedVinylAppearance {
   isTranslucent: boolean;
   translucentAlpha: number;
   pressingPhotoUrl?: string | null;
+  pictureDiscUrl?: string | null;
   seedKey: number;
 }
 
@@ -497,11 +498,14 @@ export function resolveVinylAppearance(
     };
   }
 
-  if (discInfo?.vinylColorHex) {
-    const hex = discInfo.vinylColorHex.toUpperCase();
-    const label = discInfo.vinylColorLabel || "Colored Pressing";
+  if (discInfo?.vinylColorHex || discInfo?.pictureDiscUrl) {
+    const hex = (discInfo.vinylColorHex || "#16121F").toUpperCase();
+    const label =
+      discInfo.vinylColorLabel ||
+      (discInfo.pictureDiscUrl ? "Picture Disc" : "Colored Pressing");
     if (
       !discInfo.pressingType &&
+      !discInfo.pictureDiscUrl &&
       (!discInfo.patternType || discInfo.patternType === "solid") &&
       (hex === "#16121F" ||
         hex === "#181422" ||
@@ -521,6 +525,7 @@ export function resolveVinylAppearance(
         isTranslucent: false,
         translucentAlpha: 1,
         pressingPhotoUrl: discInfo.pressingPhotoUrl ?? null,
+        pictureDiscUrl: null,
         seedKey: 101,
       };
     }
@@ -530,11 +535,9 @@ export function resolveVinylAppearance(
       discInfo.isTranslucent,
     );
     const finish = resolveFinish(discInfo.finish, label, hex, isTranslucent);
-    const patternType = resolvePattern(
-      discInfo.patternType,
-      discInfo.pressingType,
-      label,
-    );
+    const patternType = discInfo.pictureDiscUrl
+      ? "picture-disc"
+      : resolvePattern(discInfo.patternType, discInfo.pressingType, label);
     const colors = resolveColorList(
       hex,
       discInfo.vinylSecondaryHex,
@@ -557,6 +560,7 @@ export function resolveVinylAppearance(
       isTranslucent,
       translucentAlpha: resolveTranslucentAlpha(finish, hex, isTranslucent),
       pressingPhotoUrl: discInfo.pressingPhotoUrl ?? null,
+      pictureDiscUrl: discInfo.pictureDiscUrl ?? null,
       seedKey: makeSeed(label, hex, discInfo.vinylSecondaryHex ?? null),
     };
   }

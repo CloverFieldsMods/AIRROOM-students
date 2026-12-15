@@ -135,6 +135,7 @@ export default function MiniBroadcastPlayer({
         splatterStyle: state.splatterStyle,
         isTranslucent: state.isTranslucent,
         pressingType: state.pressingType,
+        pictureDiscUrl: state.pictureDiscUrl ?? null,
       },
       {
         eqMid: state.palette.progressFrom,
@@ -350,37 +351,43 @@ export default function MiniBroadcastPlayer({
                   compact
                   className="!w-[96px] !h-[96px]"
                 >
-                  <div
-                    className={`relative z-10 w-10 h-10 rounded-full overflow-hidden flex items-center justify-center ${
-                      resolvedMiniVinyl.patternType === "snowflake"
-                        ? "border border-white/25"
-                        : "border-2 border-white/85 bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)]"
-                    }`}
-                    style={
-                      resolvedMiniVinyl.patternType === "snowflake"
-                        ? { backgroundColor: "#30467E" }
-                        : undefined
-                    }
-                  >
-                    {cleanCoverArt && resolvedMiniVinyl.patternType !== "snowflake" ? (
-                      <img
-                        src={cleanCoverArt}
-                        alt={`${state.trackTitle} vinyl label`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setArtFailed(true)}
-                        className="w-full h-full object-cover blur-[1.5px] scale-110 saturate-110"
-                      />
-                    ) : resolvedMiniVinyl.patternType === "snowflake" ? null : (
-                      <Disc3 className="w-4 h-4 text-white/80" aria-hidden="true" />
-                    )}
-                    <span
-                      className={`absolute w-2 h-2 rounded-full shadow-inner ${
+                  {resolvedMiniVinyl.patternType === "picture-disc" ? (
+                    <div className="relative z-10 w-4 h-4 rounded-full bg-white/30 border border-white/75 flex items-center justify-center shadow-sm">
+                      <span className="w-2 h-2 rounded-full bg-[#15121B] border border-white/85" />
+                    </div>
+                  ) : (
+                    <div
+                      className={`relative z-10 w-10 h-10 rounded-full overflow-hidden flex items-center justify-center ${
                         resolvedMiniVinyl.patternType === "snowflake"
-                          ? "bg-[#F3F4F6] border border-[#1E3A8A]/45"
-                          : "bg-[#15121B] border border-white/85"
+                          ? "border border-white/25"
+                          : "border-2 border-white/85 bg-gradient-to-br from-[var(--ps-accent)] to-[var(--ps-progress-to)]"
                       }`}
-                    />
-                  </div>
+                      style={
+                        resolvedMiniVinyl.patternType === "snowflake"
+                          ? { backgroundColor: "#30467E" }
+                          : undefined
+                      }
+                    >
+                      {cleanCoverArt && resolvedMiniVinyl.patternType !== "snowflake" ? (
+                        <img
+                          src={cleanCoverArt}
+                          alt={`${state.trackTitle} vinyl label`}
+                          referrerPolicy="no-referrer"
+                          onError={() => setArtFailed(true)}
+                          className="w-full h-full object-cover blur-[1.5px] scale-110 saturate-110"
+                        />
+                      ) : resolvedMiniVinyl.patternType === "snowflake" ? null : (
+                        <Disc3 className="w-4 h-4 text-white/80" aria-hidden="true" />
+                      )}
+                      <span
+                        className={`absolute w-2 h-2 rounded-full shadow-inner ${
+                          resolvedMiniVinyl.patternType === "snowflake"
+                            ? "bg-[#F3F4F6] border border-[#1E3A8A]/45"
+                            : "bg-[#15121B] border border-white/85"
+                        }`}
+                      />
+                    </div>
+                  )}
                 </VinylDiscSurface>
               )}
               <div className="pointer-events-none absolute inset-1 rounded-full vinyl-specular-overlay opacity-80" />

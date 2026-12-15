@@ -1,8 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 import { motion } from "motion/react";
 import {
+  AlertCircle,
   BookOpen,
   Bookmark,
+  Check,
   CloudRain,
   Coffee,
   Disc3,
@@ -13,6 +15,7 @@ import {
   LogOut,
   SlidersHorizontal,
   Sparkles,
+  Ticket,
   UserCheck,
   Users,
   Volume2,
@@ -58,6 +61,9 @@ interface SettingsViewProps {
   onOpenShop: () => void;
   onOpenBooth: () => void;
   onTestSafetyPause?: () => void;
+  onRedeemPromoCode?: (
+    code: string,
+  ) => Promise<{ ok: boolean; coinsAdded?: number; message: string }>;
 }
 
 const CHANNEL_ICONS: Record<
@@ -93,7 +99,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenShop,
   onOpenBooth,
   onTestSafetyPause,
+  onRedeemPromoCode,
 }) => {
+  const [promoCodeDraft, setPromoCodeDraft] = useState("");
+  const [isRedeemingPromo, setIsRedeemingPromo] = useState(false);
+  const [promoFeedback, setPromoFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const handlePromoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = promoCodeDraft.trim();
+    if (!cleaned || !onRedeemPromoCode || isRedeemingPromo) return;
+    vinylSfx.playSoftSwitch();
+    setIsRedeemingPromo(true);
+    setPromoFeedback(null);
+    try {
+      const result = await onRedeemPromoCode(cleaned);
+      setPromoFeedback({ ok: result.ok, message: result.message });
+      if (result.ok) {
+        setPromoCodeDraft("");
+      }
+    } catch (err) {
+      setPromoFeedback({
+        ok: false,
+        message:
+          err instanceof Error ? err.message : "Could not redeem promo code.",
+      });
+    } finally {
+      setIsRedeemingPromo(false);
+    }
+  };
+
   const isMixerAudible = hasAudibleAmbientChannel(ambientConfig);
   const activeChannelCount = AMBIENT_CHANNELS.filter(
     (ch) =>
@@ -519,6 +557,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           </section>
+
+          {/* Promo Codes */}
+          {onRedeemPromoCode && (
+            <section
+              aria-labelledby="promo-codes-heading"
+              className="liquid-glass-surface rounded-[28px] p-5 sm:p-6 space-y-3.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="promo-codes-heading"
+                    className="font-display text-lg font-semibold text-[var(--ps-ink)]"
+                  >
+                    Promo Codes
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--ps-muted)]">
+                    Redeem coin, custom crate, or exclusive vinyl codes.
+                  </p>
+                </div>
+                <Ticket
+                  className="w-4 h-4 text-[var(--ps-muted)] shrink-0 mt-1"
+                  aria-hidden="true"
+                />
+              </div>
+
+              <form onSubmit={handlePromoSubmit} className="flex items-center gap-2">
+                <label htmlFor="settings-promo-code-input" className="sr-only">
+                  Promo code
+                </label>
+                <input
+                  id="settings-promo-code-input"
+                  type="text"
+                  value={promoCodeDraft}
+                  onChange={(e) => setPromoCodeDraft(e.target.value)}
+                  disabled={isFocusLocked || isRedeemingPromo}
+                  placeholder="Enter promo code…"
+                  autoComplete="off"
+                  className="flex-1 min-w-0 rounded-full liquid-glass-subtle border border-[var(--ps-border)] px-4 py-2 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/70 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    isFocusLocked || isRedeemingPromo || !promoCodeDraft.trim()
+                  }
+                  className="px-4 py-2 rounded-full bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-[var(--ps-accent-ink)] text-xs font-semibold shadow-sm disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                >
+                  {isRedeemingPromo ? "Checking…" : "Apply"}
+                </button>
+              </form>
+
+              {promoFeedback && (
+                <div
+                  role="status"
+                  className={
+                    promoFeedback.ok
+                      ? "rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+                      : "rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-[var(--ps-ink)] flex items-center gap-2"
+                  }
+                >
+                  {promoFeedback.ok ? (
+                    <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle
+                      className="w-3.5 h-3.5 text-red-500 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{promoFeedback.message}</span>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* More Studio & Booth Settings */}
           <section

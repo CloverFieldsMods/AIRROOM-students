@@ -118,6 +118,7 @@ export default function PressingPickerModal({
           vaultTag: null,
           artUrl: discInfo.discArtUrl ?? null,
           pressingPhotoUrl: discInfo.pressingPhotoUrl ?? null,
+          pictureDiscUrl: discInfo.pictureDiscUrl ?? null,
           source: discInfo.source || "auto",
         },
       ];
@@ -313,10 +314,14 @@ export default function PressingPickerModal({
                     const isSelected = selectedVariant
                       ? selectedVariant.id === variant.id ||
                         (selectedVariant.label.toLowerCase() === variant.label.toLowerCase() &&
-                          selectedVariant.primaryHex.toLowerCase() === variant.primaryHex.toLowerCase())
+                          selectedVariant.primaryHex.toLowerCase() === variant.primaryHex.toLowerCase() &&
+                          (selectedVariant.patternType ?? null) === (variant.patternType ?? null) &&
+                          (selectedVariant.pictureDiscUrl ?? null) === (variant.pictureDiscUrl ?? null))
                       : discInfo?.vinylColorLabel
                         ? discInfo.vinylColorLabel.toLowerCase() === variant.label.toLowerCase() &&
-                          (discInfo.pressingType ?? null) === (variant.pressingType ?? null)
+                          (discInfo.pressingType ?? null) === (variant.pressingType ?? null) &&
+                          (discInfo.patternType ?? null) === (variant.patternType ?? null) &&
+                          (discInfo.pictureDiscUrl ?? null) === (variant.pictureDiscUrl ?? null)
                         : idx === 0;
                     const swatchAppearance = resolveVinylAppearance(
                       "auto",
@@ -333,6 +338,7 @@ export default function PressingPickerModal({
                         pressingType: variant.pressingType,
                         pressingFormat: variant.format,
                         pressingPhotoUrl: variant.pressingPhotoUrl ?? null,
+                        pictureDiscUrl: variant.pictureDiscUrl ?? null,
                       },
                       {
                         eqMid: variant.primaryHex,
@@ -344,7 +350,10 @@ export default function PressingPickerModal({
                       swatchAppearance.isTranslucent ||
                       swatchAppearance.finish === "smoke" ||
                       swatchAppearance.finish === "clear";
-                    const previewPhoto = variant.pressingPhotoUrl || variant.artUrl;
+                    const previewPhoto =
+                      variant.source === "promo-custom"
+                        ? variant.pressingPhotoUrl ?? null
+                        : variant.pressingPhotoUrl || variant.artUrl;
 
                     const metaParts = [
                       rarityShort,

@@ -39,6 +39,7 @@ function variantToAppearance(variant: PressingVariant, fallbackHex: string) {
       pressingType: variant.pressingType,
       pressingFormat: variant.format,
       pressingPhotoUrl: variant.pressingPhotoUrl ?? null,
+      pictureDiscUrl: variant.pictureDiscUrl ?? null,
     },
     {
       eqMid: variant.primaryHex || fallbackHex,
@@ -58,13 +59,17 @@ function isSameVariant(
     return (
       candidate.id === selected.id ||
       (candidate.label.toLowerCase() === selected.label.toLowerCase() &&
-        candidate.primaryHex.toLowerCase() === selected.primaryHex.toLowerCase())
+        candidate.primaryHex.toLowerCase() === selected.primaryHex.toLowerCase() &&
+        (candidate.patternType ?? null) === (selected.patternType ?? null) &&
+        (candidate.pictureDiscUrl ?? null) === (selected.pictureDiscUrl ?? null))
     );
   }
   if (discInfo?.vinylColorLabel) {
     return (
       candidate.label.toLowerCase() === discInfo.vinylColorLabel.toLowerCase() &&
-      (candidate.pressingType ?? null) === (discInfo.pressingType ?? null)
+      (candidate.pressingType ?? null) === (discInfo.pressingType ?? null) &&
+      (candidate.patternType ?? null) === (discInfo.patternType ?? null) &&
+      (candidate.pictureDiscUrl ?? null) === (discInfo.pictureDiscUrl ?? null)
     );
   }
   return index === 0;

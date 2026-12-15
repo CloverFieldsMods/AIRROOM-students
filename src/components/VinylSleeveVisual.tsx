@@ -69,6 +69,7 @@ export default function VinylSleeveVisual({
           isTranslucent: pressing.isTranslucent,
           vinylColorLabel: pressing.editionLabel,
           pressingType: pressing.pressingType,
+          pictureDiscUrl: pressing.pictureDiscUrl ?? null,
         },
         {
           eqMid: pressing.primaryHex,
@@ -160,50 +161,58 @@ export default function VinylSleeveVisual({
             <div className="absolute inset-[1px] rounded-full border border-white/15 pointer-events-none" />
 
             {/* Inner Dead-Wax Lead-Out Band */}
-            <div className="absolute inset-[27%] rounded-full border border-white/10 bg-black/15 pointer-events-none" />
+            {pressing.patternType !== "picture-disc" && (
+              <div className="absolute inset-[27%] rounded-full border border-white/10 bg-black/15 pointer-events-none" />
+            )}
 
-            {/* Printed Center Paper Label */}
-            <div
-              className="relative z-10 w-[32%] h-[32%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
-              style={{
-                background:
-                  pressing.patternType === "snowflake"
-                    ? "#30467E"
-                    : pressing.pressingType === "liquid"
-                      ? "linear-gradient(145deg, #F8F4EA 0%, #E7E0D0 100%)"
-                      : "#F5F0E3",
-              }}
-            >
+            {pressing.patternType === "picture-disc" && pressing.pictureDiscUrl ? (
+              <div className="relative z-10 w-[18%] h-[18%] rounded-full bg-white/35 border border-white/75 shadow-inner flex items-center justify-center">
+                <div className="w-2 h-2 rounded-full bg-[#1B1E1B] ring-1 ring-white/40 shadow-inner shrink-0" />
+              </div>
+            ) : (
+              /* Printed Center Paper Label */
               <div
-                className="absolute inset-[3px] rounded-full border border-black/15 pointer-events-none"
+                className="relative z-10 w-[32%] h-[32%] rounded-full border border-black/25 shadow-inner flex flex-col items-center justify-center p-1 text-center overflow-hidden"
                 style={{
-                  borderColor:
+                  background:
                     pressing.patternType === "snowflake"
-                      ? "rgba(255,255,255,0.22)"
-                      : pressing.primaryHex
-                        ? `${pressing.primaryHex}55`
-                        : "rgba(27,30,27,0.16)",
+                      ? "#30467E"
+                      : pressing.pressingType === "liquid"
+                        ? "linear-gradient(145deg, #F8F4EA 0%, #E7E0D0 100%)"
+                        : "#F5F0E3",
                 }}
-              />
-              {size !== "sm" && pressing.patternType !== "snowflake" && (
-                <span className="text-[6px] font-mono tracking-[0.14em] uppercase text-[#1B1E1B]/70 leading-none mb-0.5 truncate max-w-[90%]">
-                  33⅓ RPM
-                </span>
-              )}
-              {/* Spindle Hole */}
-              <div
-                className={`w-2 h-2 rounded-full ring-1 shadow-inner shrink-0 ${
-                  pressing.patternType === "snowflake"
-                    ? "bg-[#F8FAFC] ring-white/40"
-                    : "bg-[#1B1E1B] ring-black/25"
-                }`}
-              />
-              {size === "lg" && pressing.patternType !== "snowflake" && (
-                <span className="text-[6px] font-medium text-[#1B1E1B]/75 leading-none mt-0.5 truncate max-w-[85%]">
-                  {stamp}
-                </span>
-              )}
-            </div>
+              >
+                <div
+                  className="absolute inset-[3px] rounded-full border border-black/15 pointer-events-none"
+                  style={{
+                    borderColor:
+                      pressing.patternType === "snowflake"
+                        ? "rgba(255,255,255,0.22)"
+                        : pressing.primaryHex
+                          ? `${pressing.primaryHex}55`
+                          : "rgba(27,30,27,0.16)",
+                  }}
+                />
+                {size !== "sm" && pressing.patternType !== "snowflake" && (
+                  <span className="text-[6px] font-mono tracking-[0.14em] uppercase text-[#1B1E1B]/70 leading-none mb-0.5 truncate max-w-[90%]">
+                    33⅓ RPM
+                  </span>
+                )}
+                {/* Spindle Hole */}
+                <div
+                  className={`w-2 h-2 rounded-full ring-1 shadow-inner shrink-0 ${
+                    pressing.patternType === "snowflake"
+                      ? "bg-[#F8FAFC] ring-white/40"
+                      : "bg-[#1B1E1B] ring-black/25"
+                  }`}
+                />
+                {size === "lg" && pressing.patternType !== "snowflake" && (
+                  <span className="text-[6px] font-medium text-[#1B1E1B]/75 leading-none mt-0.5 truncate max-w-[85%]">
+                    {stamp}
+                  </span>
+                )}
+              </div>
+            )}
           </VinylDiscSurface>
 
           {/* Stationary Anisotropic Studio Light Bow-Tie Sheen */}

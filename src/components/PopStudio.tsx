@@ -97,6 +97,7 @@ import {
   getNextLockedPressingTier,
   groupTracksIntoStarterAlbums,
   isSameAlbumIdentity,
+  isSamePressingSpec,
   isTrackOwnedInAlbum,
   isTrackOwnedInLibrary,
   loadCachedDailyStore,
@@ -115,6 +116,12 @@ import {
   sortUnlockedPressingTiers,
 } from "../lib/recordStore";
 import {
+  BETA_BEA_SINGLE_ALBUM_ID,
+  findExistingBeaAlbum,
+  parseBetaVinylPromoCode,
+  type BetaVinylPromoMode,
+} from "../lib/betaCustomVinyl";
+import {
   PRESET_SECURITY_QUESTIONS,
   batchReorderCloudCollectedAlbums,
   claimCloudStreakMilestone,
@@ -131,6 +138,7 @@ import {
   isGuestUid,
   isSecurityQuestionVerifiedOnDevice,
   markCloudStarterPlaylistPicked,
+  mintCloudBetaCustomVinyl,
   purchaseCloudAlbum,
   purchaseCloudSingleTrack,
   recordCloudDailyStoreRefresh,
@@ -262,6 +270,7 @@ import StudioCustomizerModal from "./StudioCustomizerModal";
 import VinylVariantStrip from "./VinylVariantStrip";
 import WeeklyWrappedModal from "./WeeklyWrappedModal";
 import WinterGiftModal from "./WinterGiftModal";
+import BetaVinylCreatorModal from "./BetaVinylCreatorModal";
 import BoothNoteLoadingScreen from "./BoothNoteLoadingScreen";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
@@ -733,6 +742,15 @@ export default function PopStudio() {
   const [winterGiftModalAlbum, setWinterGiftModalAlbum] =
     useState<CollectedAlbum | null>(null);
   const winterGiftAttemptedUidsRef = useRef<Set<string>>(new Set());
+  const [betaCreatorMode, setBetaCreatorMode] =
+    useState<BetaVinylPromoMode | null>(null);
+  const [isMintingBetaVinyl, setIsMintingBetaVinyl] = useState(false);
+  const [betaMintError, setBetaMintError] = useState<string | null>(null);
+  const [betaMintedAlbum, setBetaMintedAlbum] =
+    useState<CollectedAlbum | null>(null);
+  const [activeShelfAlbumId, setActiveShelfAlbumId] = useState<string | null>(
+    null,
+  );
   const [safetyPausePrompt, setSafetyPausePrompt] = useState<{
     reason: "headphones-disconnected" | "test";
     resumeBoothAudio: boolean;
@@ -1556,6 +1574,7 @@ export default function PopStudio() {
           resolvedAlbums.find((a) => a.isPinned) ?? resolvedAlbums[0];
         if (starterStation && starterStation.tracks.length > 0) {
           originalTracksRef.current = starterStation.tracks;
+          setActiveShelfAlbumId(null);
           setTracks(starterStation.tracks);
           tracksRef.current = starterStation.tracks;
           setShowName(starterStation.showName);
@@ -1569,6 +1588,7 @@ export default function PopStudio() {
         } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
           const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
           originalTracksRef.current = albumTracks;
+          setActiveShelfAlbumId(fallbackAlbum.id);
           setTracks(albumTracks);
           tracksRef.current = albumTracks;
           setShowName(fallbackAlbum.title.slice(0, 64));
@@ -5639,6 +5659,7 @@ export default function PopStudio() {
         sessionIdRef.current += 1;
 
         originalTracksRef.current = data.tracks;
+        setActiveShelfAlbumId(null);
         setShowName(data.name || "AIRROOM");
         setCrateNote(data.sourceNote ?? null);
         setTracks(data.tracks);
@@ -5707,6 +5728,7 @@ export default function PopStudio() {
         .join("\n");
 
       originalTracksRef.current = orbTracks;
+      setActiveShelfAlbumId(null);
       setSongText(rundownLines);
       setShowName(meta.stationTitle || "Orb Crate");
       setCrateNote(meta.note || null);
@@ -7253,6 +7275,37 @@ export default function PopStudio() {
       rawCode: string,
     ): Promise<{ ok: boolean; coinsAdded?: number; message: string }> => {
       const code = rawCode.trim();
+      const betaMode = parseBetaVinylPromoCode(code);
+      if (betaMode) {
+        setShopError(null);
+        if (
+          betaMode === "single" &&
+          (studentProfile.betaTesterUsed ||
+            collectedAlbumsRef.current.some(
+              (album) => album.id === BETA_BEA_SINGLE_ALBUM_ID,
+            ))
+        ) {
+          return {
+            ok: false,
+            message:
+              "Code BE(T)A_TESTER has already been redeemed on this account.",
+          };
+        }
+
+        setBetaMintError(null);
+        setBetaMintedAlbum(null);
+        setBetaCreatorMode(betaMode);
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        const message =
+          betaMode === "single"
+            ? "Code BE(T)A_TESTER accepted · Design your exclusive Bea and her Business (2023-2025) pressing!"
+            : "Code BE(T)A_TESTER_DEV accepted · Pressing Lab unlocked for unlimited custom variants!";
+        setNotice(message);
+        return { ok: true, message };
+      }
+
       if (code.toUpperCase() === "DBTI-2009") {
         setShopError(null);
         try {
@@ -7310,6 +7363,76 @@ export default function PopStudio() {
       }
     },
     [studentProfile],
+  );
+
+  const handleMintBetaCustomVinyl = useCallback(
+    async ({
+      mode,
+      offer,
+      pressing,
+    }: {
+      mode: BetaVinylPromoMode;
+      offer: RecordStoreOffer;
+      pressing: AlbumPressingSpec;
+    }) => {
+      if (isMintingBetaVinyl) return;
+      setBetaMintError(null);
+      setIsMintingBetaVinyl(true);
+      try {
+        const existingBea = findExistingBeaAlbum(collectedAlbumsRef.current);
+        const res = await mintCloudBetaCustomVinyl({
+          mode,
+          offer,
+          pressing,
+          currentShelfCount: collectedAlbumsRef.current.length,
+          existingAlbumId: existingBea?.id ?? null,
+        });
+        setStudentProfile(res.profile);
+        setCollectedAlbums((prev) =>
+          prev.some((a) => a.id === res.album.id)
+            ? prev.map((a) => (a.id === res.album.id ? res.album : a))
+            : [res.album, ...prev],
+        );
+        const albumKey = normalizeAlbumLookupKey(res.album.artist, res.album.title);
+        const matchingIds = tracksRef.current
+          .filter(
+            (t) =>
+              normalizeAlbumLookupKey(t.artist, t.album || t.title) === albumKey ||
+              isTrackOwnedInAlbum(res.album, t),
+          )
+          .map((t) => t.id);
+        if (matchingIds.length > 0) {
+          setSelectedPressings((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const tid of matchingIds) {
+              if (next[tid]) {
+                delete next[tid];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+        setBetaMintedAlbum(res.album);
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setNotice(
+          `Added "${res.album.pressing.editionLabel}" variant to ${res.album.title}.`,
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Could not press custom vinyl. Please try again.";
+        setBetaMintError(msg);
+        setShopError(msg);
+      } finally {
+        setIsMintingBetaVinyl(false);
+      }
+    },
+    [isMintingBetaVinyl],
   );
 
   const handleOpenShelf = useCallback(() => {
@@ -7633,6 +7756,12 @@ export default function PopStudio() {
         )
         .map((t) => t.id);
       if (matchingTrackIds.length > 0) {
+        const isCustomVariant =
+          Boolean(
+            album.customPressings?.some((cp) =>
+              isSamePressingSpec(cp, pressingSpec),
+            ),
+          ) || Boolean(pressingSpec.pictureDiscUrl);
         const variant: PressingVariant = {
           id: `shelf-${targetTier}`,
           label: pressingSpec.editionLabel,
@@ -7646,10 +7775,11 @@ export default function PopStudio() {
           splatterColors: pressingSpec.splatterColors,
           splatterStyle: pressingSpec.splatterStyle,
           isTranslucent: pressingSpec.isTranslucent,
-          format: "Vinyl LP",
-          vaultTag: null,
+          format: isCustomVariant ? 'Custom 12" Exclusive LP' : "Vinyl LP",
+          vaultTag: isCustomVariant ? "Exclusive Custom" : null,
           artUrl: album.art,
-          source: "discogs",
+          pictureDiscUrl: pressingSpec.pictureDiscUrl ?? null,
+          source: isCustomVariant ? "promo-custom" : "discogs",
         };
         setSelectedPressings((prev) => {
           const next = { ...prev };
@@ -7947,6 +8077,19 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = playableTracks;
+      setActiveShelfAlbumId(album.id);
+      setSelectedPressings((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        const next = { ...prev };
+        let changed = false;
+        for (const tr of playableTracks) {
+          if (tr.id in next) {
+            delete next[tr.id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       setTracks(playableTracks);
       tracksRef.current = playableTracks;
       setShowName(album.title.slice(0, 64));
@@ -8016,6 +8159,7 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = playableTracks;
+      setActiveShelfAlbumId(null);
       setTracks(playableTracks);
       tracksRef.current = playableTracks;
       setShowName(label.slice(0, 64));
@@ -8216,6 +8360,7 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = station.tracks;
+      setActiveShelfAlbumId(null);
       setTracks(station.tracks);
       tracksRef.current = station.tracks;
       setShowName(station.showName);
@@ -9438,6 +9583,7 @@ export default function PopStudio() {
         track,
         collectedAlbums,
         raw as DiscArtMetadata | undefined,
+        activeShelfAlbumId,
       );
       const baseEffective = access.effectiveDiscInfo;
       const unlockedSet = new Set<VinylPressingTier>(access.unlockedTiers);
@@ -9448,7 +9594,10 @@ export default function PopStudio() {
             (v) =>
               unlockedSet.has(classifyPressingTier(v)) &&
               (v.id === selected.id ||
-                v.label.toLowerCase() === selected.label.toLowerCase()),
+                (v.label.toLowerCase() === selected.label.toLowerCase() &&
+                  v.primaryHex.toLowerCase() === selected.primaryHex.toLowerCase() &&
+                  (v.patternType ?? null) === (selected.patternType ?? null) &&
+                  (v.pictureDiscUrl ?? null) === (selected.pictureDiscUrl ?? null))),
           )
         : undefined;
 
@@ -9460,6 +9609,7 @@ export default function PopStudio() {
             matchingTierVariant.pressingPhotoUrl ??
             baseEffective?.pressingPhotoUrl ??
             null,
+          pictureDiscUrl: matchingTierVariant.pictureDiscUrl ?? null,
           vinylColorHex: matchingTierVariant.primaryHex,
           vinylSecondaryHex: matchingTierVariant.secondaryHex,
           colors: matchingTierVariant.colors ?? null,
@@ -9482,7 +9632,13 @@ export default function PopStudio() {
       }
     }
     return out;
-  }, [tracks, discInfoByTrackId, collectedAlbums, selectedPressings]);
+  }, [
+    tracks,
+    discInfoByTrackId,
+    collectedAlbums,
+    selectedPressings,
+    activeShelfAlbumId,
+  ]);
 
   const currentTrackPressingAccess = useMemo(
     () =>
@@ -9492,8 +9648,9 @@ export default function PopStudio() {
         currentTrack
           ? ((discInfoByTrackId[currentTrack.id] as DiscArtMetadata | undefined) ?? null)
           : null,
+        activeShelfAlbumId,
       ),
-    [currentTrack, collectedAlbums, discInfoByTrackId],
+    [currentTrack, collectedAlbums, discInfoByTrackId, activeShelfAlbumId],
   );
 
   // Strictly play the track's actual best available unlocked Discogs pressing in priority order
@@ -9564,6 +9721,7 @@ export default function PopStudio() {
       vinylColorMode: effectiveVinylColorMode,
       themePreset: studioSettings.themePreset,
       discArtUrl: currentDiscInfo?.discArtUrl ?? null,
+      pictureDiscUrl: currentDiscInfo?.pictureDiscUrl ?? null,
       vinylColorHex: currentDiscInfo?.vinylColorHex ?? null,
       vinylSecondaryHex: currentDiscInfo?.vinylSecondaryHex ?? null,
       colors: currentDiscInfo?.colors ?? null,
@@ -9910,6 +10068,9 @@ export default function PopStudio() {
       miniPlayerState.palette.accent,
       miniPlayerState.vinylColorHex ?? "",
       miniPlayerState.vinylSecondaryHex ?? "",
+      miniPlayerState.patternType ?? "",
+      miniPlayerState.finish ?? "",
+      miniPlayerState.pictureDiscUrl ?? "",
       miniPlayerState.pressingType ?? "",
       (miniPlayerState.splatterColors ?? []).join(","),
       miniPlayerState.splatterStyle ?? "",
@@ -11347,6 +11508,7 @@ export default function PopStudio() {
               onOpenHosts={() => setIsHostModalOpen(true)}
               onOpenStations={() => setIsStationsModalOpen(true)}
               onOpenShop={handleOpenShop}
+              onRedeemPromoCode={handleRedeemStoreCode}
               onOpenBooth={() => {
                 if (tracks.length > 0) {
                   void handleLaunchRadioFromCrate();
@@ -13731,6 +13893,37 @@ export default function PopStudio() {
           handleOpenShelf();
         }}
         onClose={() => setWinterGiftModalAlbum(null)}
+      />
+
+      <BetaVinylCreatorModal
+        open={Boolean(betaCreatorMode)}
+        mode={betaCreatorMode}
+        isSubmitting={isMintingBetaVinyl}
+        errorMessage={betaMintError}
+        mintedAlbum={betaMintedAlbum}
+        onMintCustomVinyl={(payload) => void handleMintBetaCustomVinyl(payload)}
+        onCreateAnotherDev={() => {
+          setBetaMintError(null);
+          setBetaMintedAlbum(null);
+        }}
+        onSpinInBooth={(customAlbum) => {
+          setBetaCreatorMode(null);
+          setBetaMintedAlbum(null);
+          setBetaMintError(null);
+          void handleLoadAlbumInBooth(customAlbum);
+        }}
+        onViewShelf={() => {
+          setBetaCreatorMode(null);
+          setBetaMintedAlbum(null);
+          setBetaMintError(null);
+          handleOpenShelf();
+        }}
+        onClose={() => {
+          if (isMintingBetaVinyl) return;
+          setBetaCreatorMode(null);
+          setBetaMintedAlbum(null);
+          setBetaMintError(null);
+        }}
       />
 
       <BoothNoteLoadingScreen

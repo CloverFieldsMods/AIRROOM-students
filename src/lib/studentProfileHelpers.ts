@@ -7,6 +7,7 @@ import {
   createDefaultDailyStoreState,
   sanitizeAlbumPressing,
   sanitizeCollectedAlbum,
+  sanitizeCustomPressingsList,
   sanitizeDailyStoreState,
   sanitizeTasteProfile,
   sortUnlockedPressingTiers,
@@ -116,6 +117,7 @@ export function createDefaultStudentProfile(
     streakState: createDefaultStreakState(),
     hasPickedStarterPlaylist: false,
     courses: [],
+    betaTesterUsed: false,
   };
 }
 
@@ -159,6 +161,7 @@ export function sanitizeProfileRecord(
     streakState: sanitizeStreakState(rec.streakState),
     hasPickedStarterPlaylist: Boolean(rec.hasPickedStarterPlaylist),
     courses: sanitizeStudentCourses(rec.courses),
+    betaTesterUsed: Boolean(rec.betaTesterUsed),
     ...(securityChallenge ? { securityChallenge } : {}),
   };
 }
@@ -323,6 +326,10 @@ export function buildFirestoreAlbumFields(
     shelfOrder: Math.max(0, Math.min(100_000, Math.floor(album.shelfOrder || 0))),
     personalNote: (album.personalNote || "").slice(0, 500),
   };
+
+  if (Array.isArray(album.customPressings) && album.customPressings.length > 0) {
+    fields.customPressings = sanitizeCustomPressingsList(album.customPressings);
+  }
 
   if (Array.isArray(album.milestoneStamps) && album.milestoneStamps.length > 0) {
     fields.milestoneStamps = album.milestoneStamps.slice(0, 30);

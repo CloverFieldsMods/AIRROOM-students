@@ -173,6 +173,7 @@ service cloud.firestore {
           'courses',
           'hasPickedStarterPlaylist',
           'securityChallenge',
+          'betaTesterUsed',
           'createdAt',
           'updatedAt'
         ])
@@ -206,6 +207,7 @@ service cloud.firestore {
         ))
         && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
         && (!('securityChallenge' in data) || isValidSecurityChallenge(data.securityChallenge))
+        && (!('betaTesterUsed' in data) || data.betaTesterUsed is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -357,6 +359,7 @@ service cloud.firestore {
           'totalAlbumTracks',
           'tracks',
           'pressing',
+          'customPressings',
           'unlockedPressingTiers',
           'isFullAlbum',
           'pricePaid',
@@ -401,7 +404,21 @@ service cloud.firestore {
         && data.tracks.size() <= 50
         && data.tracks[0] is map
         && data.pressing is map
-        && data.pressing.size() <= 12
+        && data.pressing.size() <= 16
+        && (!('pictureDiscUrl' in data.pressing) || data.pressing.pictureDiscUrl == null || (
+          data.pressing.pictureDiscUrl is string && data.pressing.pictureDiscUrl.size() <= 45000
+        ))
+        && (!('customPressings' in data) || (
+          data.customPressings is list
+          && data.customPressings.size() <= 16
+          && (data.customPressings.size() == 0 || (
+            data.customPressings[0] is map
+            && data.customPressings[0].size() <= 16
+            && (!('pictureDiscUrl' in data.customPressings[0]) || data.customPressings[0].pictureDiscUrl == null || (
+              data.customPressings[0].pictureDiscUrl is string && data.customPressings[0].pictureDiscUrl.size() <= 45000
+            ))
+          ))
+        ))
         && (!('unlockedPressingTiers' in data) || (
           data.unlockedPressingTiers is list
           && data.unlockedPressingTiers.size() >= 1
@@ -412,7 +429,7 @@ service cloud.firestore {
         && data.pricePaid >= 0
         && data.pricePaid <= 500
         && data.source is string
-        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks', 'streak-milestone', 'winter-gift']
+        && data.source in ['daily-pick', 'wildcard', 'starter-playlist', 'single-tracks', 'streak-milestone', 'winter-gift', 'promo-custom']
         && data.isPinned is bool
         && data.shelfOrder is int
         && data.shelfOrder >= 0
@@ -448,6 +465,7 @@ service cloud.firestore {
           && incoming().streakState.studiedDateKeys.size() == 0
         ))
         && (!('hasPickedStarterPlaylist' in incoming()) || incoming().hasPickedStarterPlaylist == false)
+        && (!('betaTesterUsed' in incoming()) || incoming().betaTesterUsed == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -542,6 +560,12 @@ service cloud.firestore {
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['securityChallenge', 'updatedAt'])
             && 'securityChallenge' in incoming()
+          )
+          // Action 12: Mark one-time BE(T)A_TESTER custom vinyl promo code as redeemed (cannot revert to false)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['betaTesterUsed', 'updatedAt'])
+            && incoming().betaTesterUsed == true
+            && (!('betaTesterUsed' in existing()) || existing().betaTesterUsed == false)
           )
         );
 
@@ -642,6 +666,43 @@ service cloud.firestore {
               && incoming().trackCount == 1
               && incoming().tracks.size() == 1
             )
+            || (
+              incoming().source == 'promo-custom'
+              && incoming().collectionId == 'dz-917889481'
+              && incoming().title == 'Bea and her Business (2023-2025)'
+              && incoming().pricePaid == 0
+              && incoming().isFullAlbum == true
+              && (
+                (
+                  albumId == 'album-dz-917889481'
+                  && (
+                    (
+                      'betaTesterUsed' in getAfter(/databases/$(database)/documents/users/$(userId)).data
+                      && getAfter(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed == true
+                      && (!('betaTesterUsed' in get(/databases/$(database)/documents/users/$(userId)).data)
+                        || get(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed == false)
+                    )
+                    || (
+                      !('betaTesterUsed' in getAfter(/databases/$(database)/documents/users/$(userId)).data)
+                      && !('betaTesterUsed' in get(/databases/$(database)/documents/users/$(userId)).data)
+                    )
+                    || (
+                      'betaTesterUsed' in get(/databases/$(database)/documents/users/$(userId)).data
+                      && 'betaTesterUsed' in getAfter(/databases/$(database)/documents/users/$(userId)).data
+                      && getAfter(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed
+                         == get(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed
+                    )
+                  )
+                )
+                || (
+                  albumId == 'beta-bea-2023-2025'
+                  && getAfter(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed == true
+                  && (!('betaTesterUsed' in get(/databases/$(database)/documents/users/$(userId)).data)
+                    || get(/databases/$(database)/documents/users/$(userId)).data.betaTesterUsed == false)
+                )
+                || albumId.matches('^beta-dev-bea-2023-2025-[a-zA-Z0-9_-]+$')
+              )
+            )
           );
 
         allow update: if isValidId(userId)
@@ -726,6 +787,33 @@ service cloud.firestore {
                 'pressing',
                 'unlockedPressingTiers',
                 'isFullAlbum',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().collectionId == 'dz-917889481'
+              && incoming().title == 'Bea and her Business (2023-2025)'
+              && incoming().pricePaid == existing().pricePaid
+              && incoming().isFullAlbum == true
+              && incoming().tracks.size() >= existing().tracks.size()
+              && 'customPressings' in incoming()
+              && incoming().customPressings is list
+              && incoming().customPressings.size() >= 1
+              && incoming().customPressings.size() <= 16
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'collectionId',
+                'title',
+                'artist',
+                'pressing',
+                'customPressings',
+                'unlockedPressingTiers',
+                'isFullAlbum',
+                'tracks',
+                'trackCount',
+                'totalAlbumTracks',
+                'art',
+                'year',
+                'genre',
                 'updatedAt'
               ])
             )

@@ -23,17 +23,22 @@ import {
   MAX_PINNED_SHELF_ALBUMS,
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
+  buildCustomPressingVariantsForAlbum,
   buildFiveTierPressingVariants,
   classifyPressingTier,
   getLocalDateKey,
+  getPressingRarityShortLabel,
+  isSamePressingSpec,
   isTrackOwnedInAlbum,
   pressingVariantToSpec,
 } from "../lib/recordStore";
 import { vinylSfx } from "../lib/sfx";
+import { resolveVinylAppearance } from "../lib/vinylAppearance";
 import {
   buildWinterGiftFiveTierData,
   isWinterGiftAlbum,
 } from "../lib/winterGift";
+import { isBetaCustomAlbum } from "../lib/betaCustomVinyl";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -41,6 +46,7 @@ import type {
   RecordStoreOffer,
   VinylPressingTier,
 } from "../types";
+import VinylDiscSurface from "./VinylDiscSurface";
 import VinylSleeveVisual from "./VinylSleeveVisual";
 
 interface RecordShelfViewProps {
@@ -286,6 +292,26 @@ export default function RecordShelfView({
   const canPinMore = pinnedAlbums.length < MAX_PINNED_SHELF_ALBUMS;
 
   const isActiveWinterGift = isWinterGiftAlbum(activeAlbum);
+  const isActiveBetaCustom = isBetaCustomAlbum(activeAlbum);
+
+  const activeCustomVariants = useMemo(
+    () =>
+      activeAlbum
+        ? buildCustomPressingVariantsForAlbum(activeAlbum, activeAlbum.art)
+        : [],
+    [activeAlbum],
+  );
+
+  const isCustomVariantEquipped = useMemo(
+    () =>
+      Boolean(
+        activeAlbum &&
+          activeCustomVariants.some((cv) =>
+            isSamePressingSpec(activeAlbum.pressing, pressingVariantToSpec(cv)),
+          ),
+      ),
+    [activeAlbum, activeCustomVariants],
+  );
 
   const activeFiveTier = useMemo(() => {
     if (!activeAlbum) return null;
@@ -871,9 +897,13 @@ export default function RecordShelfView({
                               {activeAlbum.pressing.editionLabel}
                             </p>
                             <p className="opacity-70 text-[11px]">
-                              {activeAlbum.isFullAlbum
-                                ? "Full album owned"
-                                : "Partial album"}
+                              {isCustomVariantEquipped
+                                ? "Exclusive User Variant · Locked Cover"
+                                : isActiveBetaCustom
+                                  ? "Original Release + Custom Variant"
+                                  : activeAlbum.isFullAlbum
+                                    ? "Full album owned"
+                                    : "Partial album"}
                             </p>
                           </div>
 
@@ -929,7 +959,10 @@ export default function RecordShelfView({
                               const hasRealVariant = Boolean(variant);
                               const isUnlocked = hasRealVariant && activeUnlockedTiers.includes(tier);
                               const activeTier = classifyPressingTier(activeAlbum.pressing);
-                              const isEquipped = hasRealVariant && activeTier === tier;
+                              const isEquipped =
+                                hasRealVariant &&
+                                activeTier === tier &&
+                                !isCustomVariantEquipped;
                               const spec = variant
                                 ? pressingVariantToSpec(variant)
                                 : activeAlbum.pressing;
@@ -1019,6 +1052,7 @@ export default function RecordShelfView({
                                   const vTier = classifyPressingTier(v);
                                   const vUnlocked = activeUnlockedTiers.includes(vTier);
                                   const vSelected =
+                                    !isCustomVariantEquipped &&
                                     activeAlbum.pressing.editionLabel.toLowerCase() ===
                                       v.label.toLowerCase() &&
                                     activeAlbum.pressing.pressingType === v.pressingType &&
@@ -1064,6 +1098,123 @@ export default function RecordShelfView({
                               </div>
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {activeCustomVariants.length > 0 && (
+                        <div className="rounded-2xl liquid-glass-subtle p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-xs font-semibold text-[var(--ps-ink)]">
+                              Your Custom Variants ({activeCustomVariants.length})
+                            </h3>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ps-muted)]">
+                              <Lock className="w-3 h-3" aria-hidden="true" />
+                              <span>Exclusive · Original Release</span>
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {activeCustomVariants.map((variant) => {
+                              const spec = pressingVariantToSpec(variant);
+                              const isEquipped = isSamePressingSpec(
+                                activeAlbum.pressing,
+                                spec,
+                              );
+                              const appearance = resolveVinylAppearance(
+                                "auto",
+                                {
+                                  vinylColorHex: variant.primaryHex,
+                                  vinylSecondaryHex: variant.secondaryHex,
+                                  colors: variant.colors ?? null,
+                                  patternType: variant.patternType ?? null,
+                                  finish: variant.finish ?? null,
+                                  splatterColors: variant.splatterColors ?? null,
+                                  splatterStyle: variant.splatterStyle ?? null,
+                                  isTranslucent: variant.isTranslucent,
+                                  vinylColorLabel: variant.label,
+                                  pressingType: variant.pressingType,
+                                  pictureDiscUrl: variant.pictureDiscUrl ?? null,
+                                },
+                                {
+                                  eqMid: variant.primaryHex,
+                                  progressFrom: variant.primaryHex,
+                                  accent: variant.primaryHex,
+                                },
+                              );
+                              const showSwatchSlipmat =
+                                appearance.isTranslucent ||
+                                appearance.finish === "smoke" ||
+                                appearance.finish === "clear";
+                              const detailText = [
+                                getPressingRarityShortLabel(variant),
+                                variant.finish && variant.finish !== "opaque"
+                                  ? variant.finish
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ");
+
+                              return (
+                                <div
+                                  key={variant.id}
+                                  className={`rounded-xl p-2.5 flex items-center justify-between gap-2.5 border transition-colors ${
+                                    isEquipped
+                                      ? "border-[var(--ps-accent)] bg-[var(--ps-accent)]/10"
+                                      : "border-[var(--ps-border)] bg-white/40 dark:bg-white/5"
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="relative w-9 h-9 rounded-full shrink-0 border border-white/70 shadow-xs overflow-hidden flex items-center justify-center">
+                                      {showSwatchSlipmat && (
+                                        <div
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute inset-0 rounded-full"
+                                          style={{
+                                            background:
+                                              "radial-gradient(circle at 38% 34%, #FCF7EC 0%, #F5ECDC 54%, #EAE0CC 90%)",
+                                          }}
+                                        />
+                                      )}
+                                      <VinylDiscSurface
+                                        appearance={appearance}
+                                        compact
+                                        className="relative w-full h-full"
+                                      >
+                                        <span
+                                          aria-hidden="true"
+                                          className="relative z-10 w-2 h-2 rounded-full bg-white/90 border border-black/25"
+                                        />
+                                      </VinylDiscSurface>
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                        {variant.label}
+                                      </p>
+                                      <p className="text-[10px] text-[var(--ps-muted)] truncate">
+                                        {detailText || "Custom Pressing"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={isEquipped}
+                                    onClick={() => {
+                                      vinylSfx.playSoftSwitch();
+                                      onSelectAlbumPressing(activeAlbum, spec);
+                                    }}
+                                    className={`px-3 py-1 rounded-full text-[11px] font-semibold shrink-0 transition-colors ${
+                                      isEquipped
+                                        ? "bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]"
+                                        : "liquid-glass-control text-[var(--ps-ink)]"
+                                    }`}
+                                  >
+                                    {isEquipped ? "Playing" : "Equip"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
                     </div>

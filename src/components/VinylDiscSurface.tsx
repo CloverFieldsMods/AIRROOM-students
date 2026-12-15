@@ -158,6 +158,7 @@ export default function VinylDiscSurface({
     isLight,
     isTranslucent,
     translucentAlpha,
+    pictureDiscUrl,
     seedKey,
   } = appearance;
 
@@ -614,6 +615,22 @@ export default function VinylDiscSurface({
             />
           ))}
         </svg>
+      )}
+
+      {/* Picture Disc Artwork Layer */}
+      {patternType === "picture-disc" && pictureDiscUrl && (
+        <div className="pointer-events-none absolute inset-[3.5%] rounded-full overflow-hidden shadow-inner">
+          <img
+            src={pictureDiscUrl}
+            alt=""
+            className="w-full h-full object-cover"
+            style={{
+              opacity: effectiveTranslucent
+                ? Math.min(0.95, translucentAlpha + 0.35)
+                : 1,
+            }}
+          />
+        </div>
       )}
 
       {/* Metallic / Glitter Shimmer Layer */}

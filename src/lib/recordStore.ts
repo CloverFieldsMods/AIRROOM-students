@@ -388,6 +388,7 @@ const VALID_PATTERN_TYPES = new Set<VinylPatternType>([
   "color-in-color",
   "splatter",
   "snowflake",
+  "picture-disc",
   "liquid",
 ]);
 
@@ -407,6 +408,19 @@ function sanitizeHexList(raw: unknown, max = 6): string[] | null {
     .filter((c): c is string => typeof c === "string" && /^#[0-9a-fA-F]{3,8}$/.test(c))
     .slice(0, max);
   return cleaned.length > 0 ? cleaned : null;
+}
+
+export function sanitizePictureDiscUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 45_000) return null;
+  if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https:\/\/[^\s]+$/.test(trimmed) && trimmed.length <= 512) {
+    return trimmed;
+  }
+  return null;
 }
 
 export function sanitizeAlbumPressing(raw: unknown): AlbumPressingSpec {
@@ -436,6 +450,7 @@ export function sanitizeAlbumPressing(raw: unknown): AlbumPressingSpec {
     VALID_FINISH_TYPES.has(rec.finish as VinylFinishType)
       ? (rec.finish as VinylFinishType)
       : null;
+  const pictureDiscUrl = sanitizePictureDiscUrl(rec.pictureDiscUrl);
 
   return {
     pressingType,
@@ -457,7 +472,16 @@ export function sanitizeAlbumPressing(raw: unknown): AlbumPressingSpec {
       typeof rec.editionLabel === "string" && rec.editionLabel.trim()
         ? rec.editionLabel.trim().slice(0, 80)
         : fallback.editionLabel,
+    ...(pictureDiscUrl ? { pictureDiscUrl } : {}),
   };
+}
+
+export function sanitizeCustomPressingsList(raw: unknown): AlbumPressingSpec[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry) => entry && typeof entry === "object")
+    .slice(0, 16)
+    .map((entry) => sanitizeAlbumPressing(entry));
 }
 
 export function sortUnlockedPressingTiers(raw: unknown): VinylPressingTier[] {
@@ -542,6 +566,11 @@ export function getPressingRarityScore(item: {
   let base = 100; // Classic Black fallback
   if (item.pressingType === "liquid" || pattern === "liquid" || item.tier === "liquid") {
     base = 500;
+  } else if (
+    pattern === "picture-disc" ||
+    Boolean((item as { pictureDiscUrl?: string | null }).pictureDiscUrl)
+  ) {
+    base = 490;
   } else if (pattern === "snowflake") {
     base = 485;
   } else if (item.pressingType === "splatter" || pattern === "splatter" || item.tier === "splatter") {
@@ -623,9 +652,13 @@ export function getPressingRarityShortLabel(item: {
   label?: string | null;
   vinylColorLabel?: string | null;
   editionLabel?: string | null;
+  pictureDiscUrl?: string | null;
 }): string {
   const score = getPressingRarityScore(item);
   if (score >= 500) return "Liquid";
+  if (inferPressingPattern(item) === "picture-disc" || Boolean(item.pictureDiscUrl)) {
+    return "Picture Disc";
+  }
   if (inferPressingPattern(item) === "snowflake") return "Snowflake";
   if (score >= 460) return "Splatter";
   if (score >= 400) {
@@ -972,6 +1005,7 @@ export function groupTracksIntoStarterAlbums(
 }
 
 export function pressingVariantToSpec(variant: PressingVariant): AlbumPressingSpec {
+  const cleanPic = sanitizePictureDiscUrl(variant.pictureDiscUrl);
   return {
     pressingType: variant.pressingType,
     primaryHex: variant.primaryHex,
@@ -983,7 +1017,60 @@ export function pressingVariantToSpec(variant: PressingVariant): AlbumPressingSp
     splatterStyle: variant.splatterStyle ?? null,
     isTranslucent: Boolean(variant.isTranslucent),
     editionLabel: variant.label,
+    ...(cleanPic ? { pictureDiscUrl: cleanPic } : {}),
   };
+}
+
+export function isSamePressingSpec(
+  a: AlbumPressingSpec,
+  b: AlbumPressingSpec,
+): boolean {
+  return (
+    a.editionLabel.trim().toLowerCase() === b.editionLabel.trim().toLowerCase() &&
+    (a.pressingType ?? null) === (b.pressingType ?? null) &&
+    (a.patternType ?? null) === (b.patternType ?? null) &&
+    (a.finish ?? null) === (b.finish ?? null) &&
+    a.primaryHex.toUpperCase() === b.primaryHex.toUpperCase() &&
+    (a.secondaryHex?.toUpperCase() ?? null) === (b.secondaryHex?.toUpperCase() ?? null) &&
+    (a.pictureDiscUrl ?? null) === (b.pictureDiscUrl ?? null)
+  );
+}
+
+export function buildCustomPressingVariantsForAlbum(
+  album: CollectedAlbum,
+  fallbackArtUrl?: string | null,
+): PressingVariant[] {
+  const specs: AlbumPressingSpec[] =
+    Array.isArray(album.customPressings) && album.customPressings.length > 0
+      ? album.customPressings
+      : album.source === "promo-custom"
+        ? [album.pressing]
+        : [];
+  if (specs.length === 0) return [];
+
+  return specs.map((p, idx) => {
+    const cleanPic = sanitizePictureDiscUrl(p.pictureDiscUrl);
+    return {
+      id: `custom-${album.id}-${idx}`,
+      label: p.editionLabel,
+      pressingType: p.pressingType,
+      tier: classifyPressingTier(p),
+      primaryHex: p.primaryHex,
+      secondaryHex: p.secondaryHex,
+      colors: p.colors ?? null,
+      patternType: p.patternType ?? null,
+      finish: p.finish ?? null,
+      splatterColors: p.splatterColors ?? null,
+      splatterStyle: p.splatterStyle ?? null,
+      isTranslucent: Boolean(p.isTranslucent),
+      format: cleanPic ? 'Custom 12" Picture Disc' : 'Custom 12" Exclusive LP',
+      vaultTag: "Exclusive Custom",
+      artUrl: album.art ?? fallbackArtUrl ?? null,
+      pressingPhotoUrl: null,
+      pictureDiscUrl: cleanPic,
+      source: "promo-custom",
+    };
+  });
 }
 
 export function buildFiveTierPressingVariants(
@@ -1054,7 +1141,11 @@ export function buildFiveTierPressingVariants(
 
   for (const raw of candidates) {
     if (!raw || !raw.label) continue;
-    if (PICTURE_DISC_EXCLUDE_RE.test(`${raw.label} ${raw.format ?? ""}`)) {
+    if (
+      !raw.pictureDiscUrl &&
+      raw.source !== "promo-custom" &&
+      PICTURE_DISC_EXCLUDE_RE.test(`${raw.label} ${raw.format ?? ""}`)
+    ) {
       continue;
     }
     const tier = classifyPressingTier(raw);
@@ -1140,6 +1231,7 @@ export function resolveTrackPressingAccess(
   track: Track | null,
   collectedAlbums: readonly CollectedAlbum[],
   rawDiscInfo: DiscArtMetadata | null | undefined,
+  preferredAlbumId?: string | null,
 ): {
   matchedAlbum: CollectedAlbum | null;
   isFullAlbum: boolean;
@@ -1159,7 +1251,17 @@ export function resolveTrackPressingAccess(
     };
   }
 
+  const preferredAlbum = preferredAlbumId
+    ? collectedAlbums.find((album) => album.id === preferredAlbumId) ?? null
+    : null;
+  const preferredMatchesTrack =
+    preferredAlbum &&
+    (isTrackOwnedInAlbum(preferredAlbum, track) ||
+      normalizeAlbumLookupKey(preferredAlbum.artist, preferredAlbum.title) ===
+        normalizeAlbumLookupKey(track.artist, track.album || track.title));
+
   const matchedAlbum =
+    (preferredMatchesTrack ? preferredAlbum : null) ??
     findMatchingCollectedAlbum(collectedAlbums, {
       artist: track.artist,
       title: track.album || track.title,
@@ -1212,12 +1314,55 @@ export function resolveTrackPressingAccess(
   const unlockedTiers: VinylPressingTier[] = [...PRESSING_TIER_ORDER];
   const unlockedSet = new Set<VinylPressingTier>(unlockedTiers);
 
-  const fiveTierData = buildFiveTierPressingVariants(
+  const baseFiveTierData = buildFiveTierPressingVariants(
     rawDiscInfo,
     track.artist,
     track.album || track.title,
     track.art,
   );
+
+  // Include user-owned exclusive custom variants attached to this release (and any legacy promo-custom docs)
+  const matchingAlbumsForCustom = collectedAlbums.filter(
+    (album) =>
+      album.id === matchedAlbum?.id ||
+      (album.source === "promo-custom" &&
+        (isTrackOwnedInAlbum(album, track) ||
+          normalizeAlbumLookupKey(album.artist, album.title) ===
+            normalizeAlbumLookupKey(track.artist, track.album || track.title))),
+  );
+  const customPromoVariants: PressingVariant[] = [];
+  const seenCustomKeys = new Set<string>();
+  for (const album of matchingAlbumsForCustom) {
+    for (const variant of buildCustomPressingVariantsForAlbum(album, track.art)) {
+      const dedupeKey = `${variant.label.toLowerCase()}|${variant.patternType ?? ""}|${variant.primaryHex.toLowerCase()}|${variant.pictureDiscUrl ?? ""}`;
+      if (seenCustomKeys.has(dedupeKey)) continue;
+      seenCustomKeys.add(dedupeKey);
+      customPromoVariants.push(variant);
+    }
+  }
+
+  const fiveTierData: ReturnType<typeof buildFiveTierPressingVariants> =
+    customPromoVariants.length > 0
+      ? {
+          byTier: {
+            black: [...customPromoVariants.filter((v) => v.tier === "black"), ...baseFiveTierData.byTier.black],
+            color: [...customPromoVariants.filter((v) => v.tier === "color"), ...baseFiveTierData.byTier.color],
+            translucent: [
+              ...customPromoVariants.filter((v) => v.tier === "translucent"),
+              ...baseFiveTierData.byTier.translucent,
+            ],
+            splatter: [
+              ...customPromoVariants.filter((v) => v.tier === "splatter"),
+              ...baseFiveTierData.byTier.splatter,
+            ],
+            liquid: [
+              ...customPromoVariants.filter((v) => v.tier === "liquid"),
+              ...baseFiveTierData.byTier.liquid,
+            ],
+          },
+          all: [...customPromoVariants, ...baseFiveTierData.all],
+        }
+      : baseFiveTierData;
   const nextLockedTier = null;
 
   const unlockedVariantsRaw = fiveTierData.all.filter((v) =>
@@ -1225,11 +1370,18 @@ export function resolveTrackPressingAccess(
   );
   const unlockedVariants = unlockedVariantsRaw;
 
-  // Pick the highest-rarity unlocked variant:
-  // liquid > snowflake > splatter & specialty patterns > translucent > color > black
+  const matchedEquippedCustomVariant = matchedAlbum
+    ? customPromoVariants.find((v) =>
+        isSamePressingSpec(pressingVariantToSpec(v), matchedAlbum.pressing),
+      )
+    : undefined;
+
+  // Pick the equipped custom variant on the original album first, else highest-rarity unlocked variant
   const rarestUnlocked = unlockedVariants[0] ?? fiveTierData.byTier.black[0];
-  let activeDefault: PressingVariant | undefined = rarestUnlocked;
+  let activeDefault: PressingVariant | undefined =
+    matchedEquippedCustomVariant ?? rarestUnlocked;
   if (
+    !matchedEquippedCustomVariant &&
     matchedAlbum &&
     rarestUnlocked &&
     getPressingRarityScore(matchedAlbum.pressing) >=
@@ -1251,6 +1403,7 @@ export function resolveTrackPressingAccess(
         discArtUrl: activeDefault.artUrl ?? rawDiscInfo?.discArtUrl ?? null,
         pressingPhotoUrl:
           activeDefault.pressingPhotoUrl ?? rawDiscInfo?.pressingPhotoUrl ?? null,
+        pictureDiscUrl: activeDefault.pictureDiscUrl ?? null,
         vinylColorHex: activeDefault.primaryHex,
         vinylSecondaryHex: activeDefault.secondaryHex,
         colors: activeDefault.colors ?? null,
@@ -1273,6 +1426,7 @@ export function resolveTrackPressingAccess(
     : {
         discArtUrl: rawDiscInfo?.discArtUrl ?? null,
         pressingPhotoUrl: rawDiscInfo?.pressingPhotoUrl ?? null,
+        pictureDiscUrl: null,
         vinylColorHex: CLASSIC_BLACK_PRESSING.primaryHex,
         vinylSecondaryHex: null,
         colors: CLASSIC_BLACK_PRESSING.colors ?? ["#16121F"],
@@ -1319,7 +1473,8 @@ export function sanitizeCollectedAlbum(
     raw.source === "starter-playlist" ||
     raw.source === "single-tracks" ||
     raw.source === "streak-milestone" ||
-    raw.source === "winter-gift"
+    raw.source === "winter-gift" ||
+    raw.source === "promo-custom"
       ? raw.source
       : "daily-pick";
 
@@ -1329,7 +1484,8 @@ export function sanitizeCollectedAlbum(
       : source === "daily-pick" ||
         source === "wildcard" ||
         source === "streak-milestone" ||
-        source === "winter-gift";
+        source === "winter-gift" ||
+        source === "promo-custom";
 
   const rawTotal = Number(raw.totalAlbumTracks ?? tracks.length);
   const totalAlbumTracks = Number.isFinite(rawTotal)
@@ -1339,7 +1495,8 @@ export function sanitizeCollectedAlbum(
   const isFreeSource =
     source === "starter-playlist" ||
     source === "streak-milestone" ||
-    source === "winter-gift";
+    source === "winter-gift" ||
+    source === "promo-custom";
 
   const rawPrice = Number(raw.pricePaid ?? (isFreeSource ? 0 : 40));
   const pricePaid = Number.isFinite(rawPrice)
@@ -1351,6 +1508,8 @@ export function sanitizeCollectedAlbum(
   const unlockedPressingTiers = isFullAlbum
     ? [...PRESSING_TIER_ORDER]
     : sortUnlockedPressingTiers(raw.unlockedPressingTiers);
+
+  const customPressings = sanitizeCustomPressingsList(raw.customPressings);
 
   return {
     id: fallbackId,
@@ -1370,6 +1529,7 @@ export function sanitizeCollectedAlbum(
     totalAlbumTracks,
     tracks,
     pressing: sanitizeAlbumPressing(raw.pressing),
+    ...(customPressings.length > 0 ? { customPressings } : {}),
     unlockedPressingTiers,
     isFullAlbum,
     pricePaid,
