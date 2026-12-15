@@ -600,6 +600,24 @@ export type CollectedAlbumSource =
   | "streak-milestone"
   | "winter-gift";
 
+export interface DailyStorePurchaseSignal {
+  collectionId?: string;
+  title: string;
+  artist: string;
+  genre?: string;
+  year?: string;
+  source?: CollectedAlbumSource;
+  isFullAlbum?: boolean;
+  purchasedAtMs?: number;
+}
+
+export interface DailyStoreLibrarySignal {
+  artists: string[];
+  genres: string[];
+  albums: Array<{ title: string; artist: string; genre?: string; year?: string }>;
+  recentTracks: string[];
+}
+
 export interface CollectedAlbum {
   id: string;
   uid: string;

@@ -1,6 +1,8 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type {
   AlbumPressingSpec,
+  DailyStoreLibrarySignal,
+  DailyStorePurchaseSignal,
   PressingVariant,
   RecordStoreArtistResult,
   RecordStoreOffer,
@@ -225,6 +227,237 @@ const CURATED_ROTATION_POOL: CuratedSeedAlbum[] = [
     genres: ["Funk", "Electronic", "Indie Pop", "Disco"],
     decade: "2020s",
     rationale: "Tight studio-recorded funk grooves with crisp vocal harmonies",
+  },
+  {
+    artist: "SZA",
+    title: "SOS",
+    genres: ["R&B", "Soul", "Pop", "Alternative"],
+    decade: "2020s",
+    rationale: "Genre-fluid R&B vocals over lush nocturnal chords",
+  },
+  {
+    artist: "Daniel Caesar",
+    title: "Freudian",
+    genres: ["R&B", "Soul", "Neo-Soul"],
+    decade: "2010s",
+    rationale: "Gospel-tinged neo-soul harmonies for calm study flow",
+  },
+  {
+    artist: "Tyler, The Creator",
+    title: "IGOR",
+    genres: ["Hip-Hop", "R&B", "Neo-Soul", "Alternative"],
+    decade: "2010s",
+    rationale: "Warm analog synths and inventive neo-soul songcraft",
+  },
+  {
+    artist: "Kendrick Lamar",
+    title: "DAMN.",
+    genres: ["Hip-Hop", "Rap", "R&B"],
+    decade: "2010s",
+    rationale: "Focused rhythmic storytelling and deep bass production",
+  },
+  {
+    artist: "Mac Miller",
+    title: "Circles",
+    genres: ["Hip-Hop", "Lo-Fi", "R&B", "Alternative"],
+    decade: "2020s",
+    rationale: "Mellow guitar-and-synth contemplation made for quiet hours",
+  },
+  {
+    artist: "Lorde",
+    title: "Melodrama",
+    genres: ["Alt-Pop", "Pop", "Synth-Pop", "Indie Pop"],
+    decade: "2010s",
+    rationale: "Dynamic nocturnal synth-pop with vivid piano textures",
+  },
+  {
+    artist: "Charli xcx",
+    title: "BRAT",
+    genres: ["Pop", "Electronic", "Synth-Pop", "Dance"],
+    decade: "2020s",
+    rationale: "High-voltage club-pop momentum for late-night deadlines",
+  },
+  {
+    artist: "Dua Lipa",
+    title: "Future Nostalgia",
+    genres: ["Pop", "Disco", "Synth-Pop", "Dance"],
+    decade: "2020s",
+    rationale: "Crisp nu-disco basslines that keep energy upbeat",
+  },
+  {
+    artist: "Chappell Roan",
+    title: "The Rise and Fall of a Midwest Princess",
+    genres: ["Pop", "Synth-Pop", "Alt-Pop"],
+    decade: "2020s",
+    rationale: "Theatrical synth hooks and bright 80s pop energy",
+  },
+  {
+    artist: "Taylor Swift",
+    title: "folklore",
+    genres: ["Indie Folk", "Pop", "Singer-Songwriter", "Alternative"],
+    decade: "2020s",
+    rationale: "Quiet piano, strings, and autumn storytelling for focus",
+  },
+  {
+    artist: "Sabrina Carpenter",
+    title: "Short n' Sweet",
+    genres: ["Pop", "Alt-Pop", "Synth-Pop"],
+    decade: "2020s",
+    rationale: "Breezy studio pop melodies with crisp groove",
+  },
+  {
+    artist: "Caroline Polachek",
+    title: "Desire, I Want To Turn Into You",
+    genres: ["Art Pop", "Electronic", "Alt-Pop", "Indie Pop"],
+    decade: "2020s",
+    rationale: "Sculpted electronic art-pop with shimmering production",
+  },
+  {
+    artist: "Magdalena Bay",
+    title: "Imaginal Disk",
+    genres: ["Synth-Pop", "Dream Pop", "Electronic", "Alt-Pop"],
+    decade: "2020s",
+    rationale: "Kaleidoscopic dream-synth textures built for immersive focus",
+  },
+  {
+    artist: "Cigarettes After Sex",
+    title: "Cigarettes After Sex",
+    genres: ["Dream Pop", "Ambient", "Indie Rock", "Shoegaze"],
+    decade: "2010s",
+    rationale: "Reverb-drenched slow-burn dream pop for deep reading",
+  },
+  {
+    artist: "Vampire Weekend",
+    title: "Father of the Bride",
+    genres: ["Indie Rock", "Indie Pop", "Alternative", "Folk"],
+    decade: "2010s",
+    rationale: "Sunny acoustic-electric grooves with playful guitar lines",
+  },
+  {
+    artist: "Arctic Monkeys",
+    title: "AM",
+    genres: ["Indie Rock", "Rock", "Alternative"],
+    decade: "2010s",
+    rationale: "Sleek mid-tempo desert-rock grooves and steady pulse",
+  },
+  {
+    artist: "The xx",
+    title: "xx",
+    genres: ["Indie Pop", "Electronic", "Dream Pop", "Minimal"],
+    decade: "2000s",
+    rationale: "Sparse midnight guitar chimes and subtle sub-bass calm",
+  },
+  {
+    artist: "Radiohead",
+    title: "In Rainbows",
+    genres: ["Alternative", "Indie Rock", "Art Rock", "Electronic"],
+    decade: "2000s",
+    rationale: "Warm analog electronics and intricate studio rhythm",
+  },
+  {
+    artist: "Fleetwood Mac",
+    title: "Rumours",
+    genres: ["Classic Rock", "Rock", "Folk", "Pop"],
+    decade: "1970s",
+    rationale: "Timeless studio harmonies and effortless warm vinyl tone",
+  },
+  {
+    artist: "Marvin Gaye",
+    title: "What's Going On",
+    genres: ["Soul", "R&B", "Jazz", "Classic"],
+    decade: "1970s",
+    rationale: "Lush Motown strings, percussion, and warm analog soul",
+  },
+  {
+    artist: "Stevie Wonder",
+    title: "Songs in the Key of Life",
+    genres: ["Soul", "Funk", "R&B", "Jazz"],
+    decade: "1970s",
+    rationale: "Masterclass keyboards, brass, and uplifting study warmth",
+  },
+  {
+    artist: "Sade",
+    title: "Diamond Life",
+    genres: ["Soul", "Jazz", "R&B", "Smooth"],
+    decade: "1980s",
+    rationale: "Velvet saxophone and understated midnight sophistication",
+  },
+  {
+    artist: "Erykah Badu",
+    title: "Mama's Gun",
+    genres: ["Neo-Soul", "R&B", "Soul", "Jazz"],
+    decade: "2000s",
+    rationale: "Unquantized pocket grooves and analog neo-soul warmth",
+  },
+  {
+    artist: "Steve Lacy",
+    title: "Gemini Rights",
+    genres: ["R&B", "Indie Pop", "Funk", "Soul"],
+    decade: "2020s",
+    rationale: "Breezy bedroom funk guitars and crisp modern soul",
+  },
+  {
+    artist: "Kaytranada",
+    title: "99.9%",
+    genres: ["Electronic", "Hip-Hop", "Funk", "R&B"],
+    decade: "2010s",
+    rationale: "Bouncy house-hop bounce that keeps momentum steady",
+  },
+  {
+    artist: "Jamie xx",
+    title: "In Colour",
+    genres: ["Electronic", "Ambient", "Dance", "Indie"],
+    decade: "2010s",
+    rationale: "Steel-pan warmth and atmospheric UK electronic clarity",
+  },
+  {
+    artist: "ODESZA",
+    title: "A Moment Apart",
+    genres: ["Electronic", "Ambient", "Indie Electronic"],
+    decade: "2010s",
+    rationale: "Cinematic electronic swells tailored for long study blocks",
+  },
+  {
+    artist: "BadBadNotGood",
+    title: "IV",
+    genres: ["Jazz", "Instrumental", "Hip-Hop", "Electronic"],
+    decade: "2010s",
+    rationale: "Live-tracked modern jazz grooves with crisp saxophone",
+  },
+  {
+    artist: "J Dilla",
+    title: "Donuts",
+    genres: ["Hip-Hop", "Instrumental", "Lo-Fi", "Soul"],
+    decade: "2000s",
+    rationale: "Iconic instrumental beat tape loops built for deep focus",
+  },
+  {
+    artist: "Hermanos Gutiérrez",
+    title: "El Bueno Y El Malo",
+    genres: ["Instrumental", "Acoustic", "Ambient", "Folk"],
+    decade: "2020s",
+    rationale: "Sun-baked instrumental twin guitars with zero vocal distraction",
+  },
+  {
+    artist: "Robert Glasper",
+    title: "Black Radio",
+    genres: ["Jazz", "R&B", "Neo-Soul", "Hip-Hop"],
+    decade: "2010s",
+    rationale: "Acoustic Rhodes keys fusing modern jazz and warm R&B",
+  },
+  {
+    artist: "Solange",
+    title: "A Seat at the Table",
+    genres: ["R&B", "Soul", "Neo-Soul"],
+    decade: "2010s",
+    rationale: "Minimalist analog synths and serene brass arrangements",
+  },
+  {
+    artist: "Pink Floyd",
+    title: "Wish You Were Here",
+    genres: ["Classic Rock", "Rock", "Progressive", "Ambient"],
+    decade: "1970s",
+    rationale: "Widescreen analog synthesizers and unhurried guitar tone",
   },
 ];
 
@@ -1597,21 +1830,97 @@ export async function fetchAlbumEditionDetails(params: {
   }
 }
 
+function normalizeAlbumIdentityKey(artist: string, title: string): string {
+  const leadArtist = (artist || "").split(/\b(?:feat\.?|ft\.?|featuring|,|&)\b/i)[0] || artist || "";
+  const cleanTitle = normalizeKey(
+    (title || "").replace(/\((?:deluxe|expanded|bonus|explicit|clean|remaster(?:ed)?|anniversary|edition|version|single|ep|lp)[^)]*\)/gi, " "),
+  );
+  return `${normalizeKey(leadArtist)}::${cleanTitle}`;
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const parts = dateKey.split("-").map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return dateKey;
+  }
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return d.toISOString().slice(0, 10);
+}
+
+interface DailyCandidateProposal {
+  artist: string;
+  title: string;
+  rationale: string;
+  collectionId?: string;
+  sourceKind?: "gemini" | "buy-followup" | "library-artist" | "genre-discovery" | "curated";
+}
+
 async function proposePersonalizedAlbumsWithGemini(params: {
   dateKey: string;
   refreshCount: number;
   tasteProfile: StudentTasteProfile;
+  previousBuys: DailyStorePurchaseSignal[];
+  librarySignals?: DailyStoreLibrarySignal;
   excludeKeys: Set<string>;
-}): Promise<Array<{ artist: string; title: string; rationale: string }>> {
+}): Promise<DailyCandidateProposal[]> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return [];
 
+  const libArtists = params.librarySignals?.artists ?? [];
+  const libGenres = params.librarySignals?.genres ?? [];
+  const libAlbums = params.librarySignals?.albums ?? [];
+  const libTracks = params.librarySignals?.recentTracks ?? [];
+
   const hasSignals =
+    params.previousBuys.length > 0 ||
+    libArtists.length > 0 ||
+    libGenres.length > 0 ||
+    libAlbums.length > 0 ||
     params.tasteProfile.topGenres.length > 0 ||
     params.tasteProfile.topArtists.length > 0 ||
     params.tasteProfile.recentSeeds.length > 0;
 
   if (!hasSignals) return [];
+
+  const dailyAngles = [
+    "Follow-up studio albums by artists from their previous buys or library, plus close collaborators.",
+    "Sonic sister albums that match the production warmth and mood of their bought vinyls.",
+    "Cross-era classics alongside modern records bridging their favorite genres.",
+    "Atmospheric deep-cut studio albums ideal for long study sessions.",
+    "Fresh genre-adjacent discoveries expanding beyond artists they already collect.",
+    "Warm instrumental, soul, or indie counterparts tailored to their saved crates.",
+  ];
+  const angleIndex =
+    hashString(`${params.dateKey}:angle:${params.refreshCount}`) % dailyAngles.length;
+
+  const buyLines =
+    params.previousBuys.length > 0
+      ? params.previousBuys
+          .slice(0, 10)
+          .map(
+            (b) =>
+              `"${b.title}" by ${b.artist}${b.genre ? ` (${b.genre})` : ""}${b.isFullAlbum ? "" : " [single tracks]"}`,
+          )
+          .join("; ")
+      : "None yet";
+
+  const libraryAlbumLines =
+    libAlbums.length > 0
+      ? libAlbums
+          .slice(0, 12)
+          .map((a) => `"${a.title}" by ${a.artist}`)
+          .join("; ")
+      : "None yet";
+
+  const combinedGenres = Array.from(
+    new Set([...libGenres, ...params.tasteProfile.topGenres]),
+  ).slice(0, 8);
+  const combinedArtists = Array.from(
+    new Set([...libArtists, ...params.tasteProfile.topArtists]),
+  ).slice(0, 10);
+  const combinedSeeds = Array.from(
+    new Set([...libTracks, ...params.tasteProfile.recentSeeds]),
+  ).slice(0, 10);
 
   try {
     const ai = new GoogleGenAI({
@@ -1620,14 +1929,17 @@ async function proposePersonalizedAlbumsWithGemini(params: {
     });
 
     const prompt = [
-      `You are curating 5 daily vinyl album recommendations for the AIRROOM Student Record Store on date ${params.dateKey} (crate wave #${params.refreshCount + 1}).`,
-      `Student listening taste:`,
-      `- Top genres: ${params.tasteProfile.topGenres.join(", ") || "Diverse study music"}`,
-      `- Favorite / played artists: ${params.tasteProfile.topArtists.join(", ") || "None yet"}`,
+      `You are curating today's 5-bin vinyl selection for the AIRROOM Student Record Store on ${params.dateKey} (wave #${params.refreshCount + 1}).`,
+      `Today's curation lens: ${dailyAngles[angleIndex]}`,
+      `Student's previous Record Store buys (recommend follow-up albums or closely matched sonic cousins — DO NOT repeat these titles): ${buyLines}`,
+      `Music in student's library & shelf (DO NOT repeat already-owned full titles): ${libraryAlbumLines}`,
+      `- Top library & listening artists: ${combinedArtists.join(", ") || "Diverse study music"}`,
+      `- Top genres: ${combinedGenres.join(", ") || "Diverse study music"}`,
       `- Preferred eras: ${params.tasteProfile.preferredDecades.join(", ") || "Any"}`,
-      `- Recent listening seeds: ${params.tasteProfile.recentSeeds.join(" | ") || "None yet"}`,
-      `Suggest 7 distinct well-known studio albums (real official releases, no live/karaoke/greatest hits) that feel cohesive with the student's listening profile while inviting subtle discovery.`,
-      `Keep each rationale under 12 words explaining why it fits their taste.`,
+      `- Recent library / crate songs: ${combinedSeeds.join(" | ") || "None yet"}`,
+      `Propose 8 distinct real studio albums (NO live albums, NO greatest hits, NO karaoke/tribute, NO duplicates of owned/bought albums above, max 1 album per artist).`,
+      `Make today's picks genuinely feel tailored to their previous buys and library while rotating fresh discoveries for ${params.dateKey}.`,
+      `Keep each rationale under 12 words referencing why it fits a specific previous buy, library artist, or genre.`,
     ].join("\n");
 
     const response = await Promise.race([
@@ -1652,7 +1964,7 @@ async function proposePersonalizedAlbumsWithGemini(params: {
         },
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Curation timed out")), 4200),
+        setTimeout(() => reject(new Error("Curation timed out")), 7500),
       ),
     ]);
 
@@ -1661,7 +1973,7 @@ async function proposePersonalizedAlbumsWithGemini(params: {
     const parsed = JSON.parse(rawText) as unknown;
     if (!Array.isArray(parsed)) return [];
 
-    const out: Array<{ artist: string; title: string; rationale: string }> = [];
+    const out: DailyCandidateProposal[] = [];
     for (const row of parsed) {
       if (!row || typeof row !== "object") continue;
       const rec = row as { artist?: unknown; title?: unknown; rationale?: unknown };
@@ -1669,13 +1981,14 @@ async function proposePersonalizedAlbumsWithGemini(params: {
       const title = typeof rec.title === "string" ? rec.title.trim() : "";
       const rationale = typeof rec.rationale === "string" ? rec.rationale.trim() : "";
       if (!artist || !title) continue;
-      const key = `${normalizeKey(artist)}::${normalizeKey(title)}`;
+      const key = normalizeAlbumIdentityKey(artist, title);
       if (params.excludeKeys.has(key)) continue;
       out.push({
         artist: artist.slice(0, 120),
         title: title.slice(0, 120),
         rationale:
-          rationale.slice(0, 140) || "Tailored to your recent AIRROOM listening",
+          rationale.slice(0, 140) || "Tailored to your library & recent buys",
+        sourceKind: "gemini",
       });
     }
     return out;
@@ -1684,41 +1997,266 @@ async function proposePersonalizedAlbumsWithGemini(params: {
   }
 }
 
+function getDayRotationIndex(dateKey: string, refreshCount: number): number {
+  const parsed = Date.parse(`${dateKey}T00:00:00Z`);
+  const epochDays = Number.isFinite(parsed)
+    ? Math.floor(parsed / 86_400_000)
+    : hashString(dateKey);
+  return Math.abs(epochDays + refreshCount * 3);
+}
+
+const NON_STUDIO_ALBUM_RE =
+  /\b(?:itunes session|spotify singles|apple music live|in concert|mtv unplugged|live at|live from|remixes|karaoke|instrumental version)\b|\s-\s*(?:ep|single)\b/i;
+
+function filterStudioLpsFirst(
+  albums: readonly RecordStoreOffer[],
+  ownedIds: Set<string>,
+  excludeKeys: Set<string>,
+): RecordStoreOffer[] {
+  const base = albums.filter((alb) => {
+    if (ownedIds.has(alb.collectionId)) return false;
+    const key = normalizeAlbumIdentityKey(alb.artist, alb.title);
+    return Boolean(key && key !== "::" && !excludeKeys.has(key));
+  });
+  const studioLps = base.filter(
+    (alb) => alb.trackCount >= 7 && !NON_STUDIO_ALBUM_RE.test(alb.title),
+  );
+  if (studioLps.length > 0) return studioLps;
+  const cleanReleases = base.filter((alb) => !NON_STUDIO_ALBUM_RE.test(alb.title));
+  return cleanReleases.length > 0 ? cleanReleases : base;
+}
+
+async function proposeLiveLibraryAndBuyCandidates(params: {
+  dateKey: string;
+  refreshCount: number;
+  tasteProfile: StudentTasteProfile;
+  previousBuys: DailyStorePurchaseSignal[];
+  librarySignals?: DailyStoreLibrarySignal;
+  ownedIds: Set<string>;
+  excludeKeys: Set<string>;
+}): Promise<DailyCandidateProposal[]> {
+  const dayStep = getDayRotationIndex(params.dateKey, params.refreshCount);
+  const seedArtists: Array<{ artist: string; buyTitle?: string }> = [];
+  const seenArtists = new Set<string>();
+
+  for (const buy of params.previousBuys) {
+    const clean = buy.artist.trim();
+    const norm = normalizeKey(clean);
+    if (!norm || seenArtists.has(norm)) continue;
+    seenArtists.add(norm);
+    seedArtists.push({ artist: clean, buyTitle: buy.title });
+  }
+
+  for (const artist of [
+    ...(params.librarySignals?.artists ?? []),
+    ...params.tasteProfile.topArtists,
+  ]) {
+    const clean = artist.trim();
+    const norm = normalizeKey(clean);
+    if (!norm || seenArtists.has(norm)) continue;
+    seenArtists.add(norm);
+    seedArtists.push({ artist: clean });
+  }
+
+  const pickedArtists: Array<{ artist: string; buyTitle?: string }> = [];
+  if (seedArtists.length > 0) {
+    const buySeeds = seedArtists.filter((s) => Boolean(s.buyTitle));
+    const libSeeds = seedArtists.filter((s) => !s.buyTitle);
+
+    if (buySeeds.length > 0) {
+      const bIdx = dayStep % buySeeds.length;
+      pickedArtists.push(buySeeds[bIdx]);
+    }
+    const remainingPool = seedArtists.filter(
+      (s) => !pickedArtists.some((p) => normalizeKey(p.artist) === normalizeKey(s.artist)),
+    );
+    const targetPool = libSeeds.length > 0 ? libSeeds : remainingPool;
+    if (targetPool.length > 0) {
+      const start = dayStep % targetPool.length;
+      for (let offset = 0; offset < targetPool.length && pickedArtists.length < 3; offset++) {
+        const candidate = targetPool[(start + offset) % targetPool.length];
+        if (!pickedArtists.some((p) => normalizeKey(p.artist) === normalizeKey(candidate.artist))) {
+          pickedArtists.push(candidate);
+        }
+      }
+    }
+  }
+
+  const buyGenres = params.previousBuys
+    .map((b) => (b.genre || "").trim())
+    .filter((g) => g && g.toLowerCase() !== "music");
+  const allGenres = Array.from(
+    new Set([
+      ...buyGenres,
+      ...(params.librarySignals?.genres ?? []),
+      ...params.tasteProfile.topGenres,
+    ]),
+  ).filter((g) => g && g.toLowerCase() !== "music");
+
+  let genreQuery: { genre: string; term: string } | null = null;
+  if (allGenres.length > 0) {
+    const gIdx = dayStep % allGenres.length;
+    const chosenGenre = allGenres[gIdx];
+    const era =
+      params.tasteProfile.preferredDecades.length > 0
+        ? params.tasteProfile.preferredDecades[
+            dayStep % params.tasteProfile.preferredDecades.length
+          ]
+        : "";
+    const modifiers = ["essential", "classic", "vinyl", "acoustic", "late night", "chill"];
+    const mod = modifiers[dayStep % modifiers.length];
+    genreQuery = {
+      genre: chosenGenre,
+      term: era ? `${chosenGenre} ${era}` : `${chosenGenre} ${mod}`,
+    };
+  }
+
+  const [artistResults, genreResults] = await Promise.all([
+    Promise.all(
+      pickedArtists.map(async (seed) => {
+        try {
+          const albums = await Promise.race([
+            fetchRecordStoreArtistAlbums({ artistName: seed.artist, limit: 12 }),
+            new Promise<RecordStoreOffer[]>((resolve) =>
+              setTimeout(() => resolve([]), 4500),
+            ),
+          ]);
+          return { seed, albums };
+        } catch {
+          return { seed, albums: [] as RecordStoreOffer[] };
+        }
+      }),
+    ),
+    genreQuery
+      ? Promise.race([
+          searchRecordStoreAlbums(genreQuery.term, 8),
+          new Promise<RecordStoreOffer[]>((resolve) =>
+            setTimeout(() => resolve([]), 4500),
+          ),
+        ]).catch(() => [] as RecordStoreOffer[])
+      : Promise.resolve([] as RecordStoreOffer[]),
+  ]);
+
+  const proposals: DailyCandidateProposal[] = [];
+
+  for (const { seed, albums } of artistResults) {
+    const freshAlbums = filterStudioLpsFirst(
+      albums,
+      params.ownedIds,
+      params.excludeKeys,
+    );
+    if (freshAlbums.length === 0) continue;
+    const rotStart = dayStep % freshAlbums.length;
+    const picked = freshAlbums[rotStart];
+    proposals.push({
+      collectionId: picked.collectionId,
+      artist: picked.artist,
+      title: picked.title,
+      rationale: seed.buyTitle
+        ? `Because you bought "${seed.buyTitle}" · More from ${picked.artist}`
+        : `From ${picked.artist} in your library`,
+      sourceKind: seed.buyTitle ? "buy-followup" : "library-artist",
+    });
+  }
+
+  const freshGenreAlbums = filterStudioLpsFirst(
+    genreResults,
+    params.ownedIds,
+    params.excludeKeys,
+  );
+  if (freshGenreAlbums.length > 0 && genreQuery) {
+    const start = dayStep % freshGenreAlbums.length;
+    for (let i = 0; i < Math.min(3, freshGenreAlbums.length); i++) {
+      const alb = freshGenreAlbums[(start + i) % freshGenreAlbums.length];
+      proposals.push({
+        collectionId: alb.collectionId,
+        artist: alb.artist,
+        title: alb.title,
+        rationale: `Tuned to your ${genreQuery.genre} library · Daily discovery`,
+        sourceKind: "genre-discovery",
+      });
+    }
+  }
+
+  return proposals;
+}
+
 function rankFallbackPool(params: {
   dateKey: string;
   refreshCount: number;
   tasteProfile: StudentTasteProfile;
+  previousBuys: DailyStorePurchaseSignal[];
+  librarySignals?: DailyStoreLibrarySignal;
   excludeKeys: Set<string>;
-}): Array<{ artist: string; title: string; rationale: string }> {
-  const genresLower = params.tasteProfile.topGenres.map((g) => g.toLowerCase());
-  const artistsLower = params.tasteProfile.topArtists.map((a) => a.toLowerCase());
+}): DailyCandidateProposal[] {
+  const genresLower = Array.from(
+    new Set([
+      ...(params.librarySignals?.genres ?? []),
+      ...params.tasteProfile.topGenres,
+      ...params.previousBuys.map((b) => b.genre || "").filter(Boolean),
+    ].map((g) => g.toLowerCase())),
+  );
+  const artistsLower = Array.from(
+    new Set([
+      ...(params.librarySignals?.artists ?? []),
+      ...params.tasteProfile.topArtists,
+      ...params.previousBuys.map((b) => b.artist),
+    ].map((a) => a.toLowerCase())),
+  );
   const decadesSet = new Set(params.tasteProfile.preferredDecades);
 
-  const scored = CURATED_ROTATION_POOL.filter((item) => {
-    const key = `${normalizeKey(item.artist)}::${normalizeKey(item.title)}`;
+  const eligible = CURATED_ROTATION_POOL.filter((item) => {
+    const key = normalizeAlbumIdentityKey(item.artist, item.title);
     return !params.excludeKeys.has(key);
-  }).map((item) => {
-    let tasteScore = 0;
+  });
+
+  const computeBaseScore = (item: CuratedSeedAlbum) => {
+    let genreHits = 0;
     for (const g of item.genres) {
       const gl = g.toLowerCase();
       if (genresLower.some((tg) => tg.includes(gl) || gl.includes(tg))) {
-        tasteScore += 18;
+        genreHits += 1;
       }
     }
-    if (artistsLower.some((ta) => ta.includes(item.artist.toLowerCase()))) {
-      tasteScore += 22;
+    // Cap taste affinity so daily rotation jitter always meaningfully rotates fresh picks
+    let tasteScore = Math.min(20, genreHits * 10);
+    if (artistsLower.some((ta) => ta.includes(item.artist.toLowerCase()) || item.artist.toLowerCase().includes(ta))) {
+      tasteScore += 12;
     }
     if (decadesSet.has(item.decade)) {
-      tasteScore += 8;
+      tasteScore += 5;
     }
+    return Math.min(34, tasteScore);
+  };
 
-    // Deterministic daily & refresh-wave rotation jitter so manual refreshes yield fresh albums
+  // Identify top candidates from the previous 2 calendar days so consecutive days rotate cleanly
+  const recentWinnerKeys = new Set<string>();
+  for (const delta of [-1, -2]) {
+    const pastDate = shiftDateKey(params.dateKey, delta);
+    const pastTop = eligible
+      .map((item) => {
+        const jitter =
+          hashString(`${pastDate}:w0:${item.artist}:${item.title}`) % 59;
+        return { item, score: computeBaseScore(item) + jitter };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+    for (const { item } of pastTop) {
+      recentWinnerKeys.add(normalizeAlbumIdentityKey(item.artist, item.title));
+    }
+  }
+
+  const scored = eligible.map((item) => {
+    const baseTaste = computeBaseScore(item);
     const dailyJitter =
-      (hashString(`${params.dateKey}:w${params.refreshCount}:${item.artist}:${item.title}`) % 100) /
-      3.5;
+      hashString(
+        `${params.dateKey}:w${params.refreshCount}:${item.artist}:${item.title}`,
+      ) % 59;
+    const key = normalizeAlbumIdentityKey(item.artist, item.title);
+    const cooldownPenalty = recentWinnerKeys.has(key) ? 45 : 0;
     return {
       item,
-      score: tasteScore + dailyJitter,
+      score: baseTaste + dailyJitter - cooldownPenalty,
     };
   });
 
@@ -1727,13 +2265,19 @@ function rankFallbackPool(params: {
     const matchedGenre = item.genres.find((g) =>
       genresLower.some((tg) => tg.includes(g.toLowerCase()) || g.toLowerCase().includes(tg)),
     );
-    const rationale = matchedGenre
-      ? `Matches your ${matchedGenre} listening · ${item.rationale}`
-      : item.rationale;
+    const matchedBuy = params.previousBuys.find((b) =>
+      b.genre && item.genres.some((g) => g.toLowerCase() === b.genre?.toLowerCase()),
+    );
+    const rationale = matchedBuy
+      ? `Echoes your "${matchedBuy.title}" buy · ${item.rationale}`
+      : matchedGenre
+        ? `Matches your ${matchedGenre} library · ${item.rationale}`
+        : item.rationale;
     return {
       artist: item.artist,
       title: item.title,
       rationale: rationale.slice(0, 140),
+      sourceKind: "curated",
     };
   });
 }
@@ -1742,6 +2286,9 @@ export async function generateDailyRecordStore(params: {
   dateKey: string;
   tasteProfile: StudentTasteProfile;
   ownedCollectionIds: string[];
+  ownedAlbumKeys?: string[];
+  previousBuys?: DailyStorePurchaseSignal[];
+  librarySignals?: DailyStoreLibrarySignal;
   forceRefresh?: boolean;
   refreshCount?: number;
   excludeCollectionIds?: string[];
@@ -1757,16 +2304,39 @@ export async function generateDailyRecordStore(params: {
   const ownedSet = new Set(
     params.ownedCollectionIds.map((id) => String(id).trim()).filter(Boolean),
   );
+  const ownedNormalizedKeys = new Set<string>(
+    (params.ownedAlbumKeys ?? [])
+      .map((k) => {
+        const [a, t] = String(k).split("::");
+        return a !== undefined && t !== undefined ? normalizeAlbumIdentityKey(a, t) : String(k).trim().toLowerCase();
+      })
+      .filter((k) => Boolean(k) && k !== "::"),
+  );
+  const previousBuys = Array.isArray(params.previousBuys) ? params.previousBuys : [];
+  for (const buy of previousBuys) {
+    if (buy.isFullAlbum !== false) {
+      const k = normalizeAlbumIdentityKey(buy.artist, buy.title);
+      if (k && k !== "::") ownedNormalizedKeys.add(k);
+    }
+    if (buy.collectionId && buy.isFullAlbum !== false) {
+      ownedSet.add(buy.collectionId.trim());
+    }
+  }
+
   const excludedIds = new Set(
     (params.excludeCollectionIds ?? []).map((id) => String(id).trim()).filter(Boolean),
   );
   const tasteSig = [
+    ...previousBuys.slice(0, 8).map((b) => `${b.artist}:${b.title}`),
+    ...(params.librarySignals?.artists ?? []).slice(0, 6),
+    ...(params.librarySignals?.genres ?? []).slice(0, 5),
     ...params.tasteProfile.topGenres.slice(0, 4),
     ...params.tasteProfile.topArtists.slice(0, 4),
+    ...Array.from(ownedNormalizedKeys).sort().slice(0, 10),
   ]
     .join("|")
     .toLowerCase();
-  const cacheKey = `${cleanDateKey}::r${refreshCount}::${tasteSig}::${[...ownedSet].sort().join(",")}`;
+  const cacheKey = `${cleanDateKey}::r${refreshCount}::${hashString(tasteSig)}::${[...ownedSet].sort().join(",")}`;
 
   if (!params.forceRefresh) {
     const cached = dailyOfferCache.get(cacheKey);
@@ -1775,39 +2345,88 @@ export async function generateDailyRecordStore(params: {
     }
   }
 
-  const excludeKeys = new Set<string>();
-  const geminiCandidates = await proposePersonalizedAlbumsWithGemini({
-    dateKey: cleanDateKey,
-    refreshCount,
-    tasteProfile: params.tasteProfile,
-    excludeKeys,
-  });
+  const excludeKeys = new Set<string>(ownedNormalizedKeys);
+  const [geminiCandidates, liveCandidates] = await Promise.all([
+    proposePersonalizedAlbumsWithGemini({
+      dateKey: cleanDateKey,
+      refreshCount,
+      tasteProfile: params.tasteProfile,
+      previousBuys,
+      librarySignals: params.librarySignals,
+      excludeKeys,
+    }),
+    proposeLiveLibraryAndBuyCandidates({
+      dateKey: cleanDateKey,
+      refreshCount,
+      tasteProfile: params.tasteProfile,
+      previousBuys,
+      librarySignals: params.librarySignals,
+      ownedIds: ownedSet,
+      excludeKeys,
+    }),
+  ]);
 
   const fallbackCandidates = rankFallbackPool({
     dateKey: cleanDateKey,
     refreshCount,
     tasteProfile: params.tasteProfile,
+    previousBuys,
+    librarySignals: params.librarySignals,
     excludeKeys,
   });
 
-  const combinedCandidates: Array<{
-    artist: string;
-    title: string;
-    rationale: string;
-  }> = [];
+  // Interleave live artist/buy follow-ups, Gemini curations, and rotated curated pool so every daily store feels cohesive and fresh
+  const blendedRaw: DailyCandidateProposal[] = [];
+  const maxLen = Math.max(liveCandidates.length, geminiCandidates.length, fallbackCandidates.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (i < liveCandidates.length) blendedRaw.push(liveCandidates[i]);
+    if (i < geminiCandidates.length) blendedRaw.push(geminiCandidates[i]);
+    if (i < fallbackCandidates.length) blendedRaw.push(fallbackCandidates[i]);
+  }
+
+  const combinedCandidates: DailyCandidateProposal[] = [];
   const seenCandidateKeys = new Set<string>();
-  for (const cand of [...geminiCandidates, ...fallbackCandidates]) {
-    const key = `${normalizeKey(cand.artist)}::${normalizeKey(cand.title)}`;
-    if (seenCandidateKeys.has(key)) continue;
+  const artistCountsInQueue = new Map<string, number>();
+  for (const cand of blendedRaw) {
+    const key = normalizeAlbumIdentityKey(cand.artist, cand.title);
+    if (!key || key === "::" || seenCandidateKeys.has(key) || excludeKeys.has(key)) continue;
+    const artistKey = normalizeKey(cand.artist);
+    const count = artistCountsInQueue.get(artistKey) ?? 0;
+    if (count >= 1 && combinedCandidates.length < 18) continue;
     seenCandidateKeys.add(key);
+    if (artistKey) artistCountsInQueue.set(artistKey, count + 1);
     combinedCandidates.push(cand);
   }
 
   const offers: RecordStoreOffer[] = [];
   const seenCollectionIds = new Set<string>();
+  const seenAlbumKeys = new Set<string>();
+  const seenArtistsInOffer = new Set<string>();
+
+  const tryAddResolvedAlbum = (album: RecordStoreOffer | null, strictArtistCap: boolean) => {
+    if (!album) return false;
+    if (ownedSet.has(album.collectionId)) return false;
+    if (excludedIds.has(album.collectionId)) return false;
+    if (seenCollectionIds.has(album.collectionId)) return false;
+    const albumKey = normalizeAlbumIdentityKey(album.artist, album.title);
+    if (!albumKey || albumKey === "::") return false;
+    if (ownedNormalizedKeys.has(albumKey) || seenAlbumKeys.has(albumKey)) return false;
+    const artistNorm = normalizeKey(album.artist);
+    if (strictArtistCap && artistNorm && seenArtistsInOffer.has(artistNorm)) return false;
+
+    seenCollectionIds.add(album.collectionId);
+    seenAlbumKeys.add(albumKey);
+    if (artistNorm) seenArtistsInOffer.add(artistNorm);
+    offers.push({
+      ...album,
+      offerId: `daily-${cleanDateKey}-r${refreshCount}-${offers.length + 1}-${album.collectionId}`,
+      isWildcardSlot: false,
+    });
+    return true;
+  };
 
   // Resolve up to 7 candidates in parallel using fast pressing discovery so daily curation finishes in seconds
-  const batchSizes = [7, 5, 4];
+  const batchSizes = [7, 5, 5];
   let cursor = 0;
   for (const batchSize of batchSizes) {
     if (offers.length >= 5 || cursor >= combinedCandidates.length) break;
@@ -1816,6 +2435,7 @@ export async function generateDailyRecordStore(params: {
     const resolved = await Promise.all(
       slice.map((cand) =>
         fetchAlbumEditionDetails({
+          collectionId: cand.collectionId,
           artist: cand.artist,
           title: cand.title,
           rationale: cand.rationale,
@@ -1826,27 +2446,19 @@ export async function generateDailyRecordStore(params: {
       ),
     );
     for (const album of resolved) {
-      if (!album) continue;
-      if (ownedSet.has(album.collectionId)) continue;
-      if (excludedIds.has(album.collectionId)) continue;
-      if (seenCollectionIds.has(album.collectionId)) continue;
-      seenCollectionIds.add(album.collectionId);
-      offers.push({
-        ...album,
-        offerId: `daily-${cleanDateKey}-r${refreshCount}-${offers.length + 1}-${album.collectionId}`,
-        isWildcardSlot: false,
-      });
       if (offers.length >= 5) break;
+      tryAddResolvedAlbum(album, true);
     }
   }
 
-  // Last-resort fill if strict excludeCollectionIds filtered too aggressively
-  if (offers.length < 5 && excludedIds.size > 0) {
+  // Last-resort fill if strict artist cap or excludeCollectionIds filtered too aggressively
+  if (offers.length < 5) {
     for (let start = 0; start < combinedCandidates.length && offers.length < 5; start += 4) {
       const slice = combinedCandidates.slice(start, start + 4);
       const resolved = await Promise.all(
         slice.map((cand) =>
           fetchAlbumEditionDetails({
+            collectionId: cand.collectionId,
             artist: cand.artist,
             title: cand.title,
             rationale: cand.rationale,
@@ -1857,10 +2469,18 @@ export async function generateDailyRecordStore(params: {
         ),
       );
       for (const album of resolved) {
-        if (!album || ownedSet.has(album.collectionId) || seenCollectionIds.has(album.collectionId)) {
+        if (!album) continue;
+        const albumKey = normalizeAlbumIdentityKey(album.artist, album.title);
+        if (
+          ownedSet.has(album.collectionId) ||
+          ownedNormalizedKeys.has(albumKey) ||
+          seenCollectionIds.has(album.collectionId) ||
+          seenAlbumKeys.has(albumKey)
+        ) {
           continue;
         }
         seenCollectionIds.add(album.collectionId);
+        seenAlbumKeys.add(albumKey);
         offers.push({
           ...album,
           offerId: `daily-${cleanDateKey}-r${refreshCount}-${offers.length + 1}-${album.collectionId}`,

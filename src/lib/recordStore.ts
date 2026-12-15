@@ -3,11 +3,14 @@ import { sanitizePortableTracks } from "./savedStations";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
+  DailyStoreLibrarySignal,
+  DailyStorePurchaseSignal,
   DailyStoreState,
   DiscArtMetadata,
   LockedWildcardAlbum,
   PressingVariant,
   RecordStoreOffer,
+  SavedStation,
   StudentTasteProfile,
   Track,
   VinylFinishType,
@@ -23,7 +26,7 @@ import {
   normalizeWinterGiftArt,
 } from "./winterGift.ts";
 
-const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v2";
+const DAILY_STORE_CACHE_KEY = "airroom-daily-store-v3";
 
 export const MAX_PINNED_SHELF_ALBUMS = 4;
 export const SINGLE_TRACK_PRICE = 5;
@@ -1388,13 +1391,19 @@ export function sanitizeCollectedAlbum(
   };
 }
 
-export function loadCachedDailyStore(dateKey: string): RecordStoreOffer[] | null {
+export function loadCachedDailyStore(
+  dateKey: string,
+  options?: { uid?: string; hasSignals?: boolean; tasteSignature?: string },
+): RecordStoreOffer[] | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(DAILY_STORE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as {
       dateKey?: string;
+      uid?: string;
+      hasSignals?: boolean;
+      tasteSignature?: string;
       offers?: RecordStoreOffer[];
       savedAt?: number;
     };
@@ -1405,22 +1414,298 @@ export function loadCachedDailyStore(dateKey: string): RecordStoreOffer[] | null
     ) {
       return null;
     }
+    if (options?.uid && parsed.uid && parsed.uid !== options.uid) {
+      return null;
+    }
+    if (options?.hasSignals && parsed.hasSignals === false) {
+      return null;
+    }
+    if (
+      options?.tasteSignature &&
+      parsed.tasteSignature &&
+      parsed.tasteSignature !== options.tasteSignature
+    ) {
+      return null;
+    }
     return parsed.offers;
   } catch {
     return null;
   }
 }
 
-export function saveCachedDailyStore(dateKey: string, offers: RecordStoreOffer[]): void {
+export function saveCachedDailyStore(
+  dateKey: string,
+  offers: RecordStoreOffer[],
+  options?: { uid?: string; tasteSignature?: string; hasSignals?: boolean },
+): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(
       DAILY_STORE_CACHE_KEY,
-      JSON.stringify({ dateKey, offers, savedAt: Date.now() }),
+      JSON.stringify({
+        dateKey,
+        uid: options?.uid || "guest",
+        tasteSignature: options?.tasteSignature || "",
+        hasSignals: Boolean(options?.hasSignals),
+        offers,
+        savedAt: Date.now(),
+      }),
     );
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function clearCachedDailyStore(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DAILY_STORE_CACHE_KEY);
+    window.localStorage.removeItem("airroom-daily-store-v2");
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+function addWeightedEntry(
+  map: Map<string, { label: string; score: number }>,
+  rawLabel: string | undefined | null,
+  weight: number,
+  maxLen: number,
+): void {
+  const cleaned = (rawLabel || "").trim().slice(0, maxLen);
+  if (!cleaned) return;
+  const lower = cleaned.toLowerCase();
+  if (
+    lower === "unknown artist" ||
+    lower === "independent artist" ||
+    lower === "various artists" ||
+    lower === "music" ||
+    lower === "studio"
+  ) {
+    return;
+  }
+  const existing = map.get(lower);
+  if (existing) {
+    existing.score += weight;
+  } else {
+    map.set(lower, { label: cleaned, score: weight });
+  }
+}
+
+export function buildDailyStorePersonalizationSignals(params: {
+  collectedAlbums: readonly CollectedAlbum[];
+  savedStations: readonly Pick<SavedStation, "tracks">[];
+  boothTracks: readonly Track[];
+  tasteProfile: StudentTasteProfile;
+}): {
+  ownedCollectionIds: string[];
+  ownedAlbumKeys: string[];
+  previousBuys: DailyStorePurchaseSignal[];
+  librarySignals: DailyStoreLibrarySignal;
+  effectiveTasteProfile: StudentTasteProfile;
+  tasteSignature: string;
+  hasSignals: boolean;
+} {
+  const ownedCollectionIdSet = new Set<string>();
+  const ownedAlbumKeySet = new Set<string>();
+
+  for (const album of params.collectedAlbums) {
+    const excludeFromDaily =
+      album.isFullAlbum ||
+      album.source === "starter-playlist" ||
+      album.source === "streak-milestone" ||
+      album.source === "winter-gift";
+    if (!excludeFromDaily) continue;
+    if (album.collectionId?.trim()) {
+      ownedCollectionIdSet.add(album.collectionId.trim());
+    }
+    const key = normalizeAlbumLookupKey(album.artist, album.title);
+    if (key && key !== "::") {
+      ownedAlbumKeySet.add(key);
+    }
+  }
+
+  const buyAlbums = params.collectedAlbums
+    .filter(
+      (a) =>
+        a.source === "daily-pick" ||
+        a.source === "wildcard" ||
+        a.source === "single-tracks" ||
+        (a.pricePaid ?? 0) > 0,
+    )
+    .sort((a, b) => (b.purchasedAtMs || 0) - (a.purchasedAtMs || 0));
+
+  const previousBuys: DailyStorePurchaseSignal[] = buyAlbums.slice(0, 24).map((a) => ({
+    collectionId: a.collectionId,
+    title: a.title.slice(0, 140),
+    artist: a.artist.slice(0, 140),
+    genre: a.genre?.slice(0, 64),
+    year: a.year?.slice(0, 16),
+    source: a.source,
+    isFullAlbum: a.isFullAlbum,
+    purchasedAtMs: a.purchasedAtMs,
+  }));
+
+  const artistScores = new Map<string, { label: string; score: number }>();
+  const genreScores = new Map<string, { label: string; score: number }>();
+  const decadeScores = new Map<string, { label: string; score: number }>();
+  const libraryAlbums: Array<{ title: string; artist: string; genre?: string; year?: string }> = [];
+  const seenLibAlbums = new Set<string>();
+  const recentTracks: string[] = [];
+  const seenRecentTracks = new Set<string>();
+
+  const pushRecentSeed = (artist: string, title: string) => {
+    const cleanArtist = artist.trim();
+    const cleanTitle = title.trim();
+    if (!cleanArtist || !cleanTitle) return;
+    const seed = `${cleanArtist} - ${cleanTitle}`.slice(0, 120);
+    const key = seed.toLowerCase();
+    if (seenRecentTracks.has(key) || recentTracks.length >= 16) return;
+    seenRecentTracks.add(key);
+    recentTracks.push(seed);
+  };
+
+  for (const buy of buyAlbums) {
+    const weight = buy.isFullAlbum ? 4 : 2.5;
+    addWeightedEntry(artistScores, buy.artist, weight, 80);
+    addWeightedEntry(genreScores, buy.genre, weight, 48);
+    const y = Number.parseInt(buy.year || "", 10);
+    if (Number.isFinite(y) && y >= 1950 && y <= 2030) {
+      addWeightedEntry(decadeScores, `${Math.floor(y / 10) * 10}s`, weight, 16);
+    }
+  }
+
+  for (const album of params.collectedAlbums) {
+    const isBuy =
+      album.source === "daily-pick" ||
+      album.source === "wildcard" ||
+      album.source === "single-tracks";
+    if (!isBuy) {
+      addWeightedEntry(artistScores, album.artist, 2.2, 80);
+      addWeightedEntry(genreScores, album.genre, 2, 48);
+      const y = Number.parseInt(album.year || "", 10);
+      if (Number.isFinite(y) && y >= 1950 && y <= 2030) {
+        addWeightedEntry(decadeScores, `${Math.floor(y / 10) * 10}s`, 1.5, 16);
+      }
+    }
+    const albumKey = normalizeAlbumLookupKey(album.artist, album.title);
+    if (albumKey && albumKey !== "::" && !seenLibAlbums.has(albumKey) && libraryAlbums.length < 24) {
+      seenLibAlbums.add(albumKey);
+      libraryAlbums.push({
+        title: album.title.slice(0, 140),
+        artist: album.artist.slice(0, 140),
+        genre: album.genre?.slice(0, 48),
+        year: album.year?.slice(0, 16),
+      });
+    }
+    for (const tr of album.tracks.slice(0, 2)) {
+      pushRecentSeed(tr.artist || album.artist, tr.title);
+    }
+  }
+
+  for (const station of params.savedStations) {
+    for (const tr of station.tracks) {
+      addWeightedEntry(artistScores, tr.artist, 1.5, 80);
+      addWeightedEntry(genreScores, tr.genre, 1.5, 48);
+      const y = Number.parseInt(tr.year || "", 10);
+      if (Number.isFinite(y) && y >= 1950 && y <= 2030) {
+        addWeightedEntry(decadeScores, `${Math.floor(y / 10) * 10}s`, 1, 16);
+      }
+      if (tr.album?.trim() && !/^(single|unknown album)$/i.test(tr.album.trim())) {
+        const key = normalizeAlbumLookupKey(tr.artist, tr.album);
+        if (key && key !== "::" && !seenLibAlbums.has(key) && libraryAlbums.length < 24) {
+          seenLibAlbums.add(key);
+          libraryAlbums.push({
+            title: tr.album.trim().slice(0, 140),
+            artist: tr.artist.trim().slice(0, 140),
+            genre: tr.genre?.slice(0, 48),
+            year: tr.year?.slice(0, 16),
+          });
+        }
+      }
+      pushRecentSeed(tr.artist, tr.title);
+    }
+  }
+
+  for (const tr of params.boothTracks) {
+    addWeightedEntry(artistScores, tr.artist, 1.2, 80);
+    addWeightedEntry(genreScores, tr.genre, 1.2, 48);
+    const y = Number.parseInt(tr.year || "", 10);
+    if (Number.isFinite(y) && y >= 1950 && y <= 2030) {
+      addWeightedEntry(decadeScores, `${Math.floor(y / 10) * 10}s`, 1, 16);
+    }
+    pushRecentSeed(tr.artist, tr.title);
+  }
+
+  params.tasteProfile.topArtists.forEach((a, idx) =>
+    addWeightedEntry(artistScores, a, Math.max(0.5, 1.4 - idx * 0.1), 80),
+  );
+  params.tasteProfile.topGenres.forEach((g, idx) =>
+    addWeightedEntry(genreScores, g, Math.max(0.5, 1.4 - idx * 0.1), 48),
+  );
+  params.tasteProfile.preferredDecades.forEach((d, idx) =>
+    addWeightedEntry(decadeScores, d, Math.max(0.4, 1 - idx * 0.1), 16),
+  );
+  for (const seed of params.tasteProfile.recentSeeds) {
+    const cleaned = seed.trim().slice(0, 120);
+    if (cleaned && !seenRecentTracks.has(cleaned.toLowerCase()) && recentTracks.length < 16) {
+      seenRecentTracks.add(cleaned.toLowerCase());
+      recentTracks.push(cleaned);
+    }
+  }
+
+  const sortRanked = (map: Map<string, { label: string; score: number }>, max: number) =>
+    Array.from(map.values())
+      .sort((a, b) => b.score - a.score)
+      .slice(0, max)
+      .map((entry) => entry.label);
+
+  const rankedArtists = sortRanked(artistScores, 16);
+  const rankedGenres = sortRanked(genreScores, 10);
+  const rankedDecades = sortRanked(decadeScores, 5);
+
+  const effectiveTasteProfile: StudentTasteProfile = {
+    topGenres: rankedGenres.slice(0, 8),
+    topArtists: rankedArtists.slice(0, 10),
+    preferredDecades: rankedDecades.slice(0, 5),
+    recentSeeds: recentTracks.slice(0, 10),
+  };
+
+  const librarySignals: DailyStoreLibrarySignal = {
+    artists: rankedArtists,
+    genres: rankedGenres,
+    albums: libraryAlbums,
+    recentTracks,
+  };
+
+  const hasSignals =
+    previousBuys.length > 0 ||
+    librarySignals.artists.length > 0 ||
+    librarySignals.genres.length > 0 ||
+    librarySignals.albums.length > 0 ||
+    librarySignals.recentTracks.length > 0;
+
+  const ownedAlbumKeys = Array.from(ownedAlbumKeySet);
+  const ownedCollectionIds = Array.from(ownedCollectionIdSet);
+
+  const sigRaw = [
+    ...previousBuys.slice(0, 8).map((b) => `${b.artist}:${b.title}`),
+    ...rankedArtists.slice(0, 8),
+    ...rankedGenres.slice(0, 6),
+    ...ownedAlbumKeys.slice(0, 12),
+  ]
+    .join("|")
+    .toLowerCase();
+
+  return {
+    ownedCollectionIds,
+    ownedAlbumKeys,
+    previousBuys,
+    librarySignals,
+    effectiveTasteProfile,
+    tasteSignature: hashSlug(sigRaw),
+    hasSignals,
+  };
 }
 
 export function reorderShelfAlbums(

@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  session,
   shell,
   type MenuItemConstructorOptions,
 } from "electron";
@@ -998,6 +999,40 @@ if (!gotSingleInstanceLock) {
     }
 
     const userDataDir = loadDesktopEnv();
+
+    if (!process.env.AIRROOM_EDGE_PROXY) {
+      try {
+        const resolved = await session.defaultSession.resolveProxy(
+          "https://api.msedgeservices.com",
+        );
+        const firstProxy = resolved
+          .split(";")
+          .map((s) => s.trim())
+          .find((part) => /^(PROXY|HTTPS|SOCKS5?|HTTP)\s+/i.test(part));
+        if (firstProxy) {
+          const match = firstProxy.match(/^(PROXY|HTTPS|SOCKS5?|HTTP)\s+(.+)$/i);
+          if (match) {
+            const schemeToken = match[1].toUpperCase();
+            const hostPort = match[2].trim();
+            const proto =
+              schemeToken === "HTTPS"
+                ? "https://"
+                : schemeToken.startsWith("SOCKS5")
+                  ? "socks5://"
+                  : schemeToken.startsWith("SOCKS")
+                    ? "socks://"
+                    : "http://";
+            if (hostPort && !hostPort.includes("://")) {
+              process.env.AIRROOM_EDGE_PROXY = `${proto}${hostPort}`;
+            } else if (hostPort) {
+              process.env.AIRROOM_EDGE_PROXY = hostPort;
+            }
+          }
+        }
+      } catch {
+        // Ignore proxy detection failures
+      }
+    }
 
     ipcMain.handle("airroom:open-config-folder", async () => {
       return shell.openPath(userDataDir);

@@ -43,6 +43,8 @@ import type {
   BreakResponse,
   ClockWeatherContext,
   CollectedAlbum,
+  DailyStoreLibrarySignal,
+  DailyStorePurchaseSignal,
   HostDuo,
   HostFormat,
   HostPersona,
@@ -157,11 +159,13 @@ async function proxyJsonPost(
   remoteOrigin: string,
   routePath: string,
   body: unknown,
+  timeoutMs = 8500,
 ): Promise<{ status: number; data: unknown }> {
   const res = await fetch(`${remoteOrigin}${routePath}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await res.json();
   return { status: res.status, data };
@@ -765,35 +769,72 @@ export async function createAirroomServer(
 
       const remoteOrigin = getSafeRemoteApiBase();
       if (remoteOrigin && !process.env.GEMINI_API_KEY) {
-        const proxied = await proxyJsonPost(remoteOrigin, "/api/break", {
-          prev,
-          next,
-          upcomingTrack,
-          recentBreaks,
-          earlierTracks,
-          deepDive,
-          kind,
-          showName,
-          trackCount,
-          trackIndex,
-          hosts,
-          hostFormat,
-          banterLength,
-          customVibe,
-          stationFrequency,
-          stationTagline,
-          nonce,
-          broadcastSeed,
-          bridgeContext,
-          callInNote,
-          clockContext,
-          isStationId,
-          listenerCount,
-          isPublicBooth,
-          studyContext,
-        });
-        res.status(proxied.status).json(proxied.data);
-        return;
+        try {
+          const proxied = await proxyJsonPost(
+            remoteOrigin,
+            "/api/break",
+            {
+              prev,
+              next,
+              upcomingTrack,
+              recentBreaks,
+              earlierTracks,
+              deepDive,
+              kind,
+              showName,
+              trackCount,
+              trackIndex,
+              hosts,
+              hostFormat,
+              banterLength,
+              customVibe,
+              stationFrequency,
+              stationTagline,
+              nonce,
+              broadcastSeed,
+              bridgeContext,
+              callInNote,
+              clockContext,
+              isStationId,
+              listenerCount,
+              isPublicBooth,
+              studyContext,
+            },
+            6800,
+          );
+          const proxiedPayload = proxied.data as BreakResponse | undefined;
+          if (
+            proxied.status >= 200 &&
+            proxied.status < 300 &&
+            Array.isArray(proxiedPayload?.turns) &&
+            proxiedPayload.turns.length > 0
+          ) {
+            // If remote script arrived without audio, try synthesizing locally with Edge Neural TTS
+            if (!proxiedPayload.audio) {
+              try {
+                const localAudio = await synthesizeBanterAudio(
+                  proxiedPayload.turns,
+                  hosts,
+                  hostFormat === "solo",
+                );
+                if (localAudio.audio && localAudio.mimeType) {
+                  res.json({
+                    ...proxiedPayload,
+                    audio: localAudio.audio,
+                    mimeType: localAudio.mimeType,
+                  });
+                  return;
+                }
+              } catch {
+                // Keep remote response cleanly
+              }
+            }
+            res.status(proxied.status).json(proxiedPayload);
+            return;
+          }
+        } catch {
+          // Fall back cleanly to local script + neural TTS synthesis on desktop
+        }
       }
 
       const hostSig = `${hosts[0].name}:${hosts[0].voice}:${hosts[0].speed ?? 1}:${hosts[0].pitch ?? 1}:${hosts[0].persona}+${hosts[1].name}:${hosts[1].voice}:${hosts[1].speed ?? 1}:${hosts[1].pitch ?? 1}:${hosts[1].persona}|${hostFormat}|${banterLength}|${customVibe ?? ""}|${stationFrequency ?? ""}|${stationTagline ?? ""}`;
@@ -911,7 +952,7 @@ export async function createAirroomServer(
           matched: true,
         });
       }
-      if (validTracks.length > 0 && process.env.GEMINI_API_KEY) {
+      if (validTracks.length > 0) {
         void prewarmTrackDossiers(validTracks, 3);
       }
       res.json({ ok: true, queued: validTracks.length });
@@ -934,12 +975,24 @@ export async function createAirroomServer(
 
       const remoteOrigin = getSafeRemoteApiBase();
       if (remoteOrigin && !process.env.GEMINI_API_KEY) {
-        const proxied = await proxyJsonPost(remoteOrigin, "/api/voice-preview", {
-          host,
-          stationName: station,
-        });
-        res.status(proxied.status).json(proxied.data);
-        return;
+        try {
+          const proxied = await proxyJsonPost(
+            remoteOrigin,
+            "/api/voice-preview",
+            {
+              host,
+              stationName: station,
+            },
+            5000,
+          );
+          const proxiedData = proxied.data as { audio?: string | null } | undefined;
+          if (proxied.status >= 200 && proxied.status < 300 && proxiedData?.audio) {
+            res.status(proxied.status).json(proxied.data);
+            return;
+          }
+        } catch {
+          // Fall back to local neural TTS preview
+        }
       }
 
       const sampleLine = `Hey, it's ${host.name} on ${station}. Drop a record and let's settle into a clean study flow.`;
@@ -997,13 +1050,25 @@ export async function createAirroomServer(
 
       const remoteOrigin = getSafeRemoteApiBase();
       if (remoteOrigin && !process.env.GEMINI_API_KEY) {
-        const proxied = await proxyJsonPost(remoteOrigin, "/api/tts", {
-          turns,
-          hosts,
-          hostFormat,
-        });
-        res.status(proxied.status).json(proxied.data);
-        return;
+        try {
+          const proxied = await proxyJsonPost(
+            remoteOrigin,
+            "/api/tts",
+            {
+              turns,
+              hosts,
+              hostFormat,
+            },
+            5200,
+          );
+          const proxiedData = proxied.data as { audio?: string | null } | undefined;
+          if (proxied.status >= 200 && proxied.status < 300 && proxiedData?.audio) {
+            res.status(proxied.status).json(proxied.data);
+            return;
+          }
+        } catch {
+          // Fall back to local Edge Neural TTS
+        }
       }
 
       const result = await synthesizeBanterAudio(
@@ -1228,6 +1293,9 @@ export async function createAirroomServer(
         dateKey?: unknown;
         tasteProfile?: Partial<StudentTasteProfile>;
         ownedCollectionIds?: unknown;
+        ownedAlbumKeys?: unknown;
+        previousBuys?: unknown;
+        librarySignals?: unknown;
         forceRefresh?: unknown;
         refreshCount?: unknown;
         excludeCollectionIds?: unknown;
@@ -1254,7 +1322,60 @@ export async function createAirroomServer(
       };
 
       const ownedCollectionIds = cleanStrings(body.ownedCollectionIds, 200);
+      const ownedAlbumKeys = cleanStrings(body.ownedAlbumKeys, 200);
       const excludeCollectionIds = cleanStrings(body.excludeCollectionIds, 30);
+
+      const previousBuys: DailyStorePurchaseSignal[] = Array.isArray(body.previousBuys)
+        ? body.previousBuys
+            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+            .map((item) => ({
+              ...(typeof item.collectionId === "string" && item.collectionId.trim()
+                ? { collectionId: item.collectionId.trim().slice(0, 80) }
+                : {}),
+              title: typeof item.title === "string" ? item.title.trim().slice(0, 140) : "",
+              artist: typeof item.artist === "string" ? item.artist.trim().slice(0, 140) : "",
+              ...(typeof item.genre === "string" && item.genre.trim()
+                ? { genre: item.genre.trim().slice(0, 64) }
+                : {}),
+              ...(typeof item.year === "string" && item.year.trim()
+                ? { year: item.year.trim().slice(0, 16) }
+                : {}),
+              ...(typeof item.isFullAlbum === "boolean"
+                ? { isFullAlbum: item.isFullAlbum }
+                : {}),
+            }))
+            .filter((b) => Boolean(b.title && b.artist))
+            .slice(0, 24)
+        : [];
+
+      const rawLib =
+        body.librarySignals && typeof body.librarySignals === "object"
+          ? (body.librarySignals as Record<string, unknown>)
+          : null;
+      const librarySignals: DailyStoreLibrarySignal | undefined = rawLib
+        ? {
+            artists: cleanStrings(rawLib.artists, 16),
+            genres: cleanStrings(rawLib.genres, 10),
+            albums: Array.isArray(rawLib.albums)
+              ? rawLib.albums
+                  .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+                  .map((item) => ({
+                    title: typeof item.title === "string" ? item.title.trim().slice(0, 140) : "",
+                    artist: typeof item.artist === "string" ? item.artist.trim().slice(0, 140) : "",
+                    ...(typeof item.genre === "string" && item.genre.trim()
+                      ? { genre: item.genre.trim().slice(0, 48) }
+                      : {}),
+                    ...(typeof item.year === "string" && item.year.trim()
+                      ? { year: item.year.trim().slice(0, 16) }
+                      : {}),
+                  }))
+                  .filter((a) => Boolean(a.title && a.artist))
+                  .slice(0, 24)
+              : [],
+            recentTracks: cleanStrings(rawLib.recentTracks, 16),
+          }
+        : undefined;
+
       const forceRefresh = body.forceRefresh === true;
       const refreshCount =
         typeof body.refreshCount === "number" && Number.isFinite(body.refreshCount)
@@ -1264,6 +1385,9 @@ export async function createAirroomServer(
         dateKey,
         tasteProfile,
         ownedCollectionIds,
+        ownedAlbumKeys,
+        previousBuys,
+        librarySignals,
         forceRefresh,
         refreshCount,
         excludeCollectionIds,

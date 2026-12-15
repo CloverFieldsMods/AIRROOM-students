@@ -6,6 +6,8 @@ import type {
   BreakResponse,
   BreakSource,
   ClockWeatherContext,
+  DailyStoreLibrarySignal,
+  DailyStorePurchaseSignal,
   HostDuo,
   HostFormat,
   HostPersona,
@@ -763,7 +765,7 @@ export async function generateBreakSmart(
   const timeoutMs =
     typeof options?.timeoutMs === "number" && options.timeoutMs > 0
       ? options.timeoutMs
-      : 2800;
+      : 7200;
   const fallbackOnFail = options?.fallbackOnFail ?? true;
 
   if (hasBackendApi()) {
@@ -827,38 +829,57 @@ export async function synthesizeBreakAudioSmart(
   turns: BanterTurn[],
   hosts: HostDuo,
   hostFormat: HostFormat,
-  timeoutMs = 2600,
+  timeoutMs = 4800,
 ): Promise<{ audio: string | null; mimeType: string | null; ttsError?: string }> {
   if (!hasBackendApi() || turns.length === 0) {
     return { audio: null, mimeType: null };
   }
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(apiUrl("/api/tts"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ turns, hosts, hostFormat }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return { audio: null, mimeType: null };
+  const startedAt = Date.now();
+  const attemptOnce = async (budgetMs: number) => {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), budgetMs);
+    try {
+      const response = await fetch(apiUrl("/api/tts"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turns, hosts, hostFormat }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const data = (await response.json()) as {
+        audio?: string | null;
+        mimeType?: string | null;
+        ttsError?: string;
+      };
+      return {
+        audio: typeof data.audio === "string" && data.audio ? data.audio : null,
+        mimeType: typeof data.mimeType === "string" ? data.mimeType : null,
+        ...(data.ttsError ? { ttsError: data.ttsError } : {}),
+      };
+    } catch {
+      return null;
+    } finally {
+      globalThis.clearTimeout(timer);
     }
-    const data = (await response.json()) as {
-      audio?: string | null;
-      mimeType?: string | null;
-      ttsError?: string;
-    };
-    return {
-      audio: typeof data.audio === "string" && data.audio ? data.audio : null,
-      mimeType: typeof data.mimeType === "string" ? data.mimeType : null,
-      ...(data.ttsError ? { ttsError: data.ttsError } : {}),
-    };
-  } catch {
-    return { audio: null, mimeType: null };
-  } finally {
-    globalThis.clearTimeout(timer);
+  };
+
+  const first = await attemptOnce(timeoutMs);
+  if (first?.audio) {
+    return first;
   }
+
+  const remainingMs = timeoutMs - (Date.now() - startedAt);
+  if (remainingMs >= 1600) {
+    await new Promise((r) => globalThis.setTimeout(r, 150));
+    const retry = await attemptOnce(Math.max(1200, remainingMs - 150));
+    if (retry) {
+      return retry;
+    }
+  }
+
+  return first ?? { audio: null, mimeType: null };
 }
 
 export async function transcribeCallInSmart(
@@ -1228,6 +1249,9 @@ export async function fetchDailyRecordStoreSmart(payload: {
   dateKey: string;
   tasteProfile: StudentTasteProfile;
   ownedCollectionIds: string[];
+  ownedAlbumKeys?: string[];
+  previousBuys?: DailyStorePurchaseSignal[];
+  librarySignals?: DailyStoreLibrarySignal;
   forceRefresh?: boolean;
   refreshCount?: number;
   excludeCollectionIds?: string[];

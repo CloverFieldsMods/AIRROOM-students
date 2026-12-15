@@ -710,8 +710,17 @@ export function detectBrowserVoiceGender(
   return "unknown";
 }
 
+function isDesktopElectronRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    (window as unknown as { airroomDesktop?: unknown }).airroomDesktop ||
+      /\bElectron\b/i.test(window.navigator?.userAgent || ""),
+  );
+}
+
 export function scoreBrowserVoiceNaturalness(
   voice: Pick<SpeechSynthesisVoice, "name" | "lang" | "localService">,
+  preferLocal = isDesktopElectronRuntime(),
 ): number {
   const name = voice.name.toLowerCase();
   const lang = voice.lang.toLowerCase();
@@ -753,7 +762,20 @@ export function scoreBrowserVoiceNaturalness(
     if (name.includes(kw)) score -= 140;
   }
 
-  if (!voice.localService) score += 14;
+  if (preferLocal) {
+    // On standalone Electron/Windows, non-local Edge "Online" voices often accept
+    // speak() and stall silently without firing onstart; prefer reliable SAPI5 local voices.
+    if (voice.localService) {
+      score += 48;
+      if (/(?:david|zira|mark|hazel|george|susan|james|linda|richard)/i.test(name)) {
+        score += 18;
+      }
+    } else if (name.includes("online") || name.includes("natural")) {
+      score -= 42;
+    }
+  } else if (!voice.localService) {
+    score += 14;
+  }
   return score;
 }
 
@@ -790,6 +812,26 @@ export function pickBrowserSpeechVoice(
   if (english.length === 0) return null;
 
   const sorted = [...english].sort(
+    (a, b) => scoreBrowserVoiceForHost(b, host) - scoreBrowserVoiceForHost(a, host),
+  );
+  if (avoidVoiceURI) {
+    const distinct = sorted.find((v) => v.voiceURI !== avoidVoiceURI);
+    if (distinct) return distinct;
+  }
+  return sorted[0] ?? null;
+}
+
+export function pickLocalBrowserSpeechVoice(
+  voices: SpeechSynthesisVoice[],
+  host: HostPersona,
+  avoidVoiceURI?: string,
+): SpeechSynthesisVoice | null {
+  const localEnglish = voices.filter(
+    (v) => v.localService && v.lang.toLowerCase().startsWith("en"),
+  );
+  if (localEnglish.length === 0) return null;
+
+  const sorted = [...localEnglish].sort(
     (a, b) => scoreBrowserVoiceForHost(b, host) - scoreBrowserVoiceForHost(a, host),
   );
   if (avoidVoiceURI) {

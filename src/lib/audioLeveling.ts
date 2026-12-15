@@ -384,7 +384,7 @@ export interface BroadcastAudioBus {
   analyser: AnalyserNode;
   setMode: (mode: "music" | "voice", trackGain?: number) => void;
   duckFor: (durationSec: number, duckLevel?: number) => void;
-  resume: () => void;
+  resume: () => Promise<boolean>;
 }
 
 const audioBusRegistry = new WeakMap<HTMLAudioElement, BroadcastAudioBus>();
@@ -400,8 +400,8 @@ export function ensureBroadcastAudioBus(
 
   const existing = audioBusRegistry.get(audio);
   if (existing) {
-    if (existing.context.state === "suspended") {
-      void existing.context.resume().catch(() => {});
+    if (existing.context.state !== "running") {
+      void existing.resume();
     }
     return existing;
   }
@@ -492,16 +492,30 @@ export function ensureBroadcastAudioBus(
         sfxDuckGain.gain.setValueAtTime(targetDuck, holdEnd);
         sfxDuckGain.gain.linearRampToValueAtTime(1.0, releaseEnd);
       },
-      resume: () => {
-        if (context.state === "suspended") {
-          void context.resume().catch(() => {});
+      resume: async (): Promise<boolean> => {
+        if (context.state === "running") return true;
+        if (context.state === "closed") return false;
+        try {
+          await Promise.race([
+            context.resume(),
+            new Promise<void>((resolve) => globalThis.setTimeout(resolve, 350)),
+          ]);
+        } catch {
+          // Ignore resume errors (e.g. autoplay policy before gesture)
         }
+        return (context.state as AudioContextState) === "running";
       },
     };
 
+    context.addEventListener("statechange", () => {
+      if (context.state !== "running" && context.state !== "closed" && !audio.paused) {
+        void context.resume().catch(() => {});
+      }
+    });
+
     audioBusRegistry.set(audio, bus);
-    if (context.state === "suspended") {
-      void context.resume().catch(() => {});
+    if (context.state !== "running") {
+      void bus.resume();
     }
     return bus;
   } catch {

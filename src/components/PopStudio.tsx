@@ -66,6 +66,7 @@ import {
   getVoiceOption,
   humanizeSpokenCueText,
   pickBrowserSpeechDuo,
+  pickLocalBrowserSpeechVoice,
   sanitizeHostDuo,
 } from "../lib/hosts";
 import {
@@ -86,8 +87,10 @@ import {
   PRESSING_TIER_META,
   PRESSING_TIER_ORDER,
   SINGLE_TRACK_PRICE,
+  buildDailyStorePersonalizationSignals,
   calculateAlbumDiscount,
   classifyPressingTier,
+  clearCachedDailyStore,
   extractOwnedLibraryTracks,
   findMatchingCollectedAlbum,
   getLocalDateKey,
@@ -1462,6 +1465,9 @@ export default function PopStudio() {
     setBreakRitualEnabled(false);
     setBreakRitualPhase("idle");
     setBreakRemainingSec(300);
+    recordStoreLoadedDateRef.current = null;
+    setDailyOffers([]);
+    clearCachedDailyStore();
     setStudioView("input");
   }, []);
 
@@ -1525,6 +1531,18 @@ export default function PopStudio() {
       }
       setCollectedAlbums(resolvedAlbums);
       setIsLoadingCollectedAlbums(false);
+      recordStoreLoadedDateRef.current = null;
+      const hydratedSignals = buildDailyStorePersonalizationSignals({
+        collectedAlbums: resolvedAlbums,
+        savedStations: cloudStations,
+        boothTracks: tracksRef.current,
+        tasteProfile: resolvedProfile.tasteProfile,
+      });
+      const hydratedDailyCached = loadCachedDailyStore(getLocalDateKey(), {
+        uid: user.uid,
+        hasSignals: hydratedSignals.hasSignals,
+      });
+      setDailyOffers(hydratedDailyCached ?? []);
 
       if (preserveView) return;
 
@@ -2907,7 +2925,7 @@ export default function PopStudio() {
               audioUrl = await Promise.race([
                 masterVoiceAudioToBlobUrl(data.audio, data.mimeType),
                 new Promise<null>((resolve) =>
-                  window.setTimeout(() => resolve(null), 1400),
+                  window.setTimeout(() => resolve(null), 2200),
                 ),
               ]);
             } catch {
@@ -3301,7 +3319,7 @@ export default function PopStudio() {
     if (phaseRef.current === "playing-track") {
       schedulePrefetchUpcomingBreak(indexRef.current, sessionIdRef.current);
     }
-  }, [banterMode, schedulePrefetchUpcomingBreak]);
+  }, [banterMode, studyTimerPhase, activeCourse?.title, schedulePrefetchUpcomingBreak]);
 
   const playAudioPreviewOnElement = useCallback(
     async (playableIndex: number, track: Track) => {
@@ -3742,10 +3760,14 @@ export default function PopStudio() {
         await new Promise<void>((resolve) => {
           let settled = false;
           let activeElapsedMs = 0;
+          let noStartWaitMs = 0;
           let quietTicks = 0;
           let spokeStarted = false;
           let speechFailed = false;
+          let retriedLocalVoice = false;
+          let retryPending = false;
           let lastTick = performance.now();
+          let activeUtterance: SpeechSynthesisUtterance | null = null;
 
           const finish = (cancelledSpeech: boolean) => {
             if (settled) return;
@@ -3764,12 +3786,12 @@ export default function PopStudio() {
             resolve();
           };
 
-          if (canSpeak) {
+          const speakTurnWithVoice = (chosenVoice: SpeechSynthesisVoice | null) => {
+            if (!canSpeak || settled) return;
             try {
-              // Prevent Chrome stuck-paused speech queue before starting next turn
               window.speechSynthesis.resume();
               const utterance = new SpeechSynthesisUtterance(cleanSpoken || turn.text);
-              const chosenVoice = slot === "A" ? voiceA : voiceB;
+              activeUtterance = utterance;
               if (chosenVoice) {
                 utterance.voice = chosenVoice;
                 utterance.lang = chosenVoice.lang || "en-US";
@@ -3778,7 +3800,7 @@ export default function PopStudio() {
               }
               const { rate, pitch } = computeBrowserSpeechProsody(
                 hostPersona,
-                chosenVoice ?? null,
+                chosenVoice,
                 singleVoice,
                 slot,
               );
@@ -3786,10 +3808,16 @@ export default function PopStudio() {
               utterance.pitch = pitch;
               utterance.volume = studioSettingsRef.current.voiceVolume;
               utterance.onstart = () => {
+                if (activeUtterance !== utterance) return;
                 spokeStarted = true;
+                retryPending = false;
               };
-              utterance.onend = () => finish(false);
+              utterance.onend = () => {
+                if (activeUtterance !== utterance) return;
+                finish(false);
+              };
               utterance.onerror = () => {
+                if (activeUtterance !== utterance || retryPending) return;
                 if (spokeStarted && activeElapsedMs >= 1200) {
                   finish(false);
                 } else {
@@ -3800,6 +3828,11 @@ export default function PopStudio() {
             } catch {
               speechFailed = true;
             }
+          };
+
+          const primaryVoice = (slot === "A" ? voiceA : voiceB) ?? null;
+          if (canSpeak) {
+            speakTurnWithVoice(primaryVoice);
           }
 
           speechTimerRef.current = window.setInterval(() => {
@@ -3821,6 +3854,9 @@ export default function PopStudio() {
             }
 
             activeElapsedMs += dt;
+            if (!spokeStarted) {
+              noStartWaitMs += dt;
+            }
             setCurrentTime(
               Math.min(
                 totalEstimatedDuration,
@@ -3829,7 +3865,7 @@ export default function PopStudio() {
             );
 
             if (canSpeak && !speechFailed) {
-              if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+              if (window.speechSynthesis.speaking) {
                 spokeStarted = true;
                 quietTicks = 0;
                 // Keep Chrome's ~15s TTS engine alive cleanly without cutting words
@@ -3840,6 +3876,40 @@ export default function PopStudio() {
                     // Ignore
                   }
                 }
+              } else if (
+                !spokeStarted &&
+                !retriedLocalVoice &&
+                !retryPending &&
+                noStartWaitMs >= 1650
+              ) {
+                // Windows SAPI5 / Electron edge-online voices can accept speak() silently without firing onstart;
+                // cancel cleanly and retry once with a verified localService voice.
+                retriedLocalVoice = true;
+                retryPending = true;
+                try {
+                  window.speechSynthesis.cancel();
+                } catch {
+                  // Ignore
+                }
+                const localFallback = pickLocalBrowserSpeechVoice(
+                  voices,
+                  hostPersona,
+                  primaryVoice?.voiceURI,
+                );
+                window.setTimeout(() => {
+                  if (
+                    settled ||
+                    speechRunIdRef.current !== runId ||
+                    sessionIdRef.current !== sessionId ||
+                    phaseRef.current !== "playing-break"
+                  ) {
+                    return;
+                  }
+                  retryPending = false;
+                  activeElapsedMs = 0;
+                  speakTurnWithVoice(localFallback ?? null);
+                }, 140);
+                return;
               } else if (spokeStarted) {
                 quietTicks += 1;
                 // Confirm silence for ~1.5s before advancing so intra-sentence pauses never cut off
@@ -4223,8 +4293,13 @@ export default function PopStudio() {
             setActiveCallIn(matchedCallIn);
             setSpeechTurnIndex(null);
             const bus = ensureBroadcastAudioBus(audioRef.current);
-            bus?.resume();
-            bus?.setMode("voice", 1.0);
+            if (bus) {
+              await bus.resume();
+              if (sessionIdRef.current !== activeSession || phaseRef.current !== "playing-break") {
+                return;
+              }
+              bus.setMode("voice", 1.0);
+            }
             audioRef.current.pause();
             audioRef.current.volume = studioSettingsRef.current.voiceVolume;
             audioRef.current.playbackRate = 1;
@@ -4249,7 +4324,7 @@ export default function PopStudio() {
               breakData.turns,
               hostsRef.current,
               studioSettingsRef.current.hostFormat,
-              2600,
+              4800,
             );
             if (sessionIdRef.current !== activeSession || phaseRef.current !== "playing-break") {
               return;
@@ -4260,7 +4335,7 @@ export default function PopStudio() {
                 fallbackUrl = await Promise.race([
                   masterVoiceAudioToBlobUrl(ttsFallback.audio, ttsFallback.mimeType),
                   new Promise<null>((resolve) =>
-                    window.setTimeout(() => resolve(null), 1100),
+                    window.setTimeout(() => resolve(null), 2000),
                   ),
                 ]);
               } catch {
@@ -4285,8 +4360,13 @@ export default function PopStudio() {
             const isSolo = studioSettingsRef.current.hostFormat === "solo";
             setSpeechTurnIndex(null);
             const bus = ensureBroadcastAudioBus(audioRef.current);
-            bus?.resume();
-            bus?.setMode("voice", 1.0);
+            if (bus) {
+              await bus.resume();
+              if (sessionIdRef.current !== activeSession || phaseRef.current !== "playing-break") {
+                return;
+              }
+              bus.setMode("voice", 1.0);
+            }
             pinActivePlaybackUrl(breakData.audioUrl);
             audioRef.current.pause();
             audioRef.current.volume = studioSettingsRef.current.voiceVolume;
@@ -4508,8 +4588,13 @@ export default function PopStudio() {
           const isSolo = studioSettingsRef.current.hostFormat === "solo";
           setSpeechTurnIndex(null);
           const bus = ensureBroadcastAudioBus(audioRef.current);
-          bus?.resume();
-          bus?.setMode("voice", 1.0);
+          if (bus) {
+            await bus.resume();
+            if (sessionIdRef.current !== sessionId || phaseRef.current !== "playing-break") {
+              return;
+            }
+            bus.setMode("voice", 1.0);
+          }
           pinActivePlaybackUrl(outroData.audioUrl);
           audioRef.current.pause();
           audioRef.current.volume = studioSettingsRef.current.voiceVolume;
@@ -4675,8 +4760,36 @@ export default function PopStudio() {
         }
         if (pending.breakData.audioUrl && audioRef.current) {
           const bus = ensureBroadcastAudioBus(audioRef.current);
-          bus?.resume();
-          bus?.setMode("voice", 1.0);
+          if (bus) {
+            void bus.resume().then(() => {
+              if (!audioRef.current || sessionIdRef.current !== pending.activeSession) return;
+              bus.setMode("voice", 1.0);
+              pinActivePlaybackUrl(pending.breakData.audioUrl);
+              audioRef.current.pause();
+              audioRef.current.volume = studioSettingsRef.current.voiceVolume;
+              audioRef.current.playbackRate = 1;
+              audioRef.current.src = pending.breakData.audioUrl!;
+              audioRef.current.load();
+              void audioRef.current
+                .play()
+                .then(() => {
+                  if (sessionIdRef.current === pending.activeSession) {
+                    setIsPlaying(true);
+                    isPlayingRef.current = true;
+                  }
+                })
+                .catch(() => {
+                  if (sessionIdRef.current === pending.activeSession) {
+                    void playBrowserHostedBreak(
+                      pending.breakData.turns,
+                      pending.playableIndex,
+                      pending.activeSession,
+                    );
+                  }
+                });
+            });
+            return;
+          }
           pinActivePlaybackUrl(pending.breakData.audioUrl);
           audioRef.current.pause();
           audioRef.current.volume = studioSettingsRef.current.voiceVolume;
@@ -6992,24 +7105,41 @@ export default function PopStudio() {
 
   const loadDailyRecordStore = useCallback(async (forceRefresh = false) => {
     const todayKey = getLocalDateKey();
-    const ownedIds = collectedAlbumsRef.current
-      .filter((a) => a.isFullAlbum)
-      .map((a) => a.collectionId);
+    const uid = authUserRef.current?.uid || "guest";
+    const signals = buildDailyStorePersonalizationSignals({
+      collectedAlbums: collectedAlbumsRef.current,
+      savedStations: savedStationsRef.current,
+      boothTracks: tracksRef.current,
+      tasteProfile: tasteProfileRef.current,
+    });
     const currentProfile = studentProfileRef.current;
     const todayState = sanitizeDailyStoreState(
       currentProfile.dailyStoreState,
       todayKey,
     );
     const usedRefreshes = todayState.manualRefreshCount ?? 0;
+    const hasDailyPurchaseToday =
+      todayState.dateKey === todayKey &&
+      todayState.purchasedOfferIds.some((id) => id.startsWith("daily-"));
+    const loadedStamp = hasDailyPurchaseToday
+      ? `${uid}:${todayKey}:locked`
+      : `${uid}:${todayKey}:${signals.tasteSignature}`;
 
     if (!forceRefresh) {
-      if (recordStoreLoadedDateRef.current === todayKey) {
+      if (
+        recordStoreLoadedDateRef.current === loadedStamp &&
+        dailyOffersRef.current.length > 0
+      ) {
         return;
       }
-      const cached = loadCachedDailyStore(todayKey);
+      const cached = loadCachedDailyStore(todayKey, {
+        uid,
+        hasSignals: signals.hasSignals,
+        ...(hasDailyPurchaseToday ? {} : { tasteSignature: signals.tasteSignature }),
+      });
       if (cached && cached.length >= 5) {
         setDailyOffers(cached);
-        recordStoreLoadedDateRef.current = todayKey;
+        recordStoreLoadedDateRef.current = loadedStamp;
         return;
       }
     } else if (usedRefreshes >= MAX_DAILY_STORE_MANUAL_REFRESHES) {
@@ -7031,15 +7161,24 @@ export default function PopStudio() {
     try {
       const res = await fetchDailyRecordStoreSmart({
         dateKey: todayKey,
-        tasteProfile: tasteProfileRef.current,
-        ownedCollectionIds: ownedIds,
+        tasteProfile: signals.effectiveTasteProfile,
+        ownedCollectionIds: signals.ownedCollectionIds,
+        ownedAlbumKeys: signals.ownedAlbumKeys,
+        previousBuys: signals.previousBuys,
+        librarySignals: signals.librarySignals,
         forceRefresh,
         refreshCount: nextRefreshCount,
         excludeCollectionIds,
       });
       setDailyOffers(res.offers);
-      saveCachedDailyStore(res.dateKey, res.offers);
-      recordStoreLoadedDateRef.current = res.dateKey;
+      saveCachedDailyStore(res.dateKey, res.offers, {
+        uid,
+        tasteSignature: signals.tasteSignature,
+        hasSignals: signals.hasSignals,
+      });
+      recordStoreLoadedDateRef.current = hasDailyPurchaseToday
+        ? `${uid}:${res.dateKey}:locked`
+        : `${uid}:${res.dateKey}:${signals.tasteSignature}`;
 
       if (forceRefresh) {
         const nextDailyState: DailyStoreState = {
@@ -11156,6 +11295,7 @@ export default function PopStudio() {
               isLoadingDaily={isLoadingDailyStore}
               dailyError={dailyStoreError}
               collectedAlbums={collectedAlbums}
+              savedStations={savedStations}
               isFocusLocked={isFocusLocked}
               isPurchasingAlbumId={isPurchasingAlbumId}
               isPurchasingTrackId={isPurchasingTrackId}

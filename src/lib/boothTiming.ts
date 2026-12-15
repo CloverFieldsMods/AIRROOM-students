@@ -6,8 +6,8 @@ import type { BanterTurn, BreakKind, BreakSource } from "../types";
 
 export type BoothNoteScene = "coffee" | "vinyl";
 
-export const BOOTH_BANTER_LIVE_BUDGET_MS = 4600;
-export const BOOTH_BANTER_PREFETCH_BUDGET_MS = 10000;
+export const BOOTH_BANTER_LIVE_BUDGET_MS = 7200;
+export const BOOTH_BANTER_PREFETCH_BUDGET_MS = 13000;
 
 export interface ResolvedBoothBreak {
   turns: BanterTurn[];
@@ -40,7 +40,7 @@ export async function awaitBreakWithDeadline(
   fallbackParams: InstantHostBreakParams,
   deadlineMs = BOOTH_BANTER_LIVE_BUDGET_MS,
 ): Promise<ResolvedBoothBreak> {
-  const safeDeadline = Math.max(50, Math.min(5500, deadlineMs));
+  const safeDeadline = Math.max(50, Math.min(9000, deadlineMs));
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   try {

@@ -31,6 +31,7 @@ import {
   MAX_DAILY_STORE_MANUAL_REFRESHES,
   PRESSING_TIER_META,
   SINGLE_TRACK_PRICE,
+  buildDailyStorePersonalizationSignals,
   calculateAlbumDiscount,
   classifyPressingTier,
   findMatchingCollectedAlbum,
@@ -54,6 +55,7 @@ import type {
   RecordStoreArtistResult,
   RecordStoreOffer,
   RecordStoreSingleResult,
+  SavedStation,
   StudentProfile,
   StudySessionRecord,
   Track,
@@ -71,6 +73,7 @@ interface RecordStoreViewProps {
   isLoadingDaily: boolean;
   dailyError: string | null;
   collectedAlbums: CollectedAlbum[];
+  savedStations?: SavedStation[];
   isFocusLocked: boolean;
   isPurchasingAlbumId: string | null;
   isPurchasingTrackId: string | null;
@@ -105,6 +108,7 @@ export default function RecordStoreView({
   isLoadingDaily,
   dailyError,
   collectedAlbums,
+  savedStations = [],
   isFocusLocked,
   isPurchasingAlbumId,
   isPurchasingTrackId,
@@ -502,10 +506,21 @@ export default function RecordStoreView({
     }
   };
 
+  const personalizationSummary = useMemo(
+    () =>
+      buildDailyStorePersonalizationSignals({
+        collectedAlbums,
+        savedStations,
+        boothTracks: [],
+        tasteProfile: profile.tasteProfile,
+      }),
+    [collectedAlbums, savedStations, profile.tasteProfile],
+  );
   const tasteTokens = [
-    ...profile.tasteProfile.topGenres.slice(0, 3),
-    ...profile.tasteProfile.topArtists.slice(0, 2),
+    ...personalizationSummary.effectiveTasteProfile.topGenres.slice(0, 3),
+    ...personalizationSummary.effectiveTasteProfile.topArtists.slice(0, 2),
   ];
+  const previousBuyCount = personalizationSummary.previousBuys.length;
 
   const lockedWildcardOffer = useMemo<RecordStoreOffer | null>(() => {
     if (!lockedWildcard) return null;
@@ -775,8 +790,12 @@ export default function RecordStoreView({
               </h2>
               <p className="text-xs text-[var(--ps-muted)] mt-0.5 truncate">
                 {tasteTokens.length > 0
-                  ? `Tuned to: ${tasteTokens.join(" · ")}`
-                  : "Play tracks to tune picks"}
+                  ? `${
+                      previousBuyCount > 0
+                        ? `Tuned to your library & ${previousBuyCount} ${previousBuyCount === 1 ? "buy" : "buys"}`
+                        : "Tuned to your library"
+                    }: ${tasteTokens.join(" · ")}`
+                  : "Collect or play tracks to tune picks"}
               </p>
             </div>
 
@@ -920,6 +939,11 @@ export default function RecordStoreView({
                                 ? ` · +${offer.variants.length - 1}`
                                 : ""}
                             </p>
+                            {offer.rationale && (
+                              <p className="mt-1 text-[11px] text-[var(--ps-ink)]/75 line-clamp-1">
+                                {offer.rationale}
+                              </p>
+                            )}
                           </div>
 
                           <div className="pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2">

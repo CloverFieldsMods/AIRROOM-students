@@ -79,6 +79,36 @@ test("awaitBreakWithDeadline falls back cleanly to instant break when backend ha
   assert.ok(res.turns.some((t) => t.text.includes("Pink + White")));
 });
 
+test("awaitBreakWithDeadline resolves resolved break data when backend finishes within live budget", async () => {
+  const ready = Promise.resolve({
+    turns: [{ host: "Maya", slot: "A" as const, text: "Custom studio take ready." }],
+    audioUrl: "blob:test-audio",
+    kind: "intro" as const,
+  });
+  const res = await awaitBreakWithDeadline(
+    ready,
+    {
+      prev: null,
+      next: {
+        id: "t3",
+        title: "Nights",
+        artist: "Frank Ocean",
+        album: "Blonde",
+        year: "2016",
+        genre: "R&B",
+        art: null,
+        preview: null,
+        matched: true,
+      },
+      kind: "intro",
+      showName: "AIRROOM",
+    },
+    7200,
+  );
+  assert.equal(res.audioUrl, "blob:test-audio");
+  assert.equal(res.turns[0]?.text, "Custom studio take ready.");
+});
+
 test("splitTextIntoCaptionLines splits multi-sentence turns into clean single lines", () => {
   const lines = splitTextIntoCaptionLines(
     "Welcome back to the late-night study booth. We've got warm coffee on the desk, fresh lo-fi notes ready, and Frank Ocean spinning next.",
