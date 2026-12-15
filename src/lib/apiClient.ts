@@ -252,13 +252,22 @@ async function resolveLineDirect(rawLine: string, idx: number): Promise<Track> {
 
 export async function lookupPlaylistSmart(
   text: string,
+  options?: { maxTracks?: number },
 ): Promise<PlaylistResponse> {
+  const maxTracks =
+    typeof options?.maxTracks === "number" && Number.isFinite(options.maxTracks)
+      ? Math.max(1, Math.min(1000, Math.floor(options.maxTracks)))
+      : 50;
+
   if (hasBackendApi()) {
     try {
       const res = await fetch(apiUrl("/api/playlist"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({
+          text,
+          ...(maxTracks !== 50 ? { maxTracks } : {}),
+        }),
       });
       const data = (await res.json()) as PlaylistResponse & { error?: string };
       if (res.ok && Array.isArray(data.tracks)) {
@@ -276,7 +285,7 @@ export async function lookupPlaylistSmart(
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, 50);
+    .slice(0, maxTracks);
 
   if (lines.length === 0) {
     throw new Error("Please enter at least one song or paste a playlist link.");
@@ -292,9 +301,18 @@ export async function lookupPlaylistSmart(
     );
   }
 
-  const rawTracks = await Promise.all(
-    lines.map((line, idx) => resolveLineDirect(line, idx)),
-  );
+  const rawTracks: Track[] = new Array(lines.length);
+  const concurrency = lines.length > 50 ? 8 : 10;
+  for (let start = 0; start < lines.length; start += concurrency) {
+    const batch = lines.slice(start, start + concurrency);
+    const resolved = await Promise.all(
+      batch.map((line, offset) => resolveLineDirect(line, start + offset)),
+    );
+    for (let i = 0; i < resolved.length; i++) {
+      rawTracks[start + i] = resolved[i];
+    }
+  }
+
   const firstMatched = rawTracks.find((t) => t.matched);
   const name = firstMatched?.genre
     ? `${firstMatched.genre} Broadcast`

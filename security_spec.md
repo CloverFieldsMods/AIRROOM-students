@@ -8,6 +8,7 @@
 5. **Winter Gift Single Integrity**: Only the designated one-track seasonal single (`winter-gift-billie-eilish-come-out-and-play`) may be created free with `source == 'winter-gift'` once per account; all other free albums require starter playlist rules or a verified streak milestone claim.
 6. **No Blanket List or Client Query Delegation**: Every `allow list` verifies `resource.data.uid == request.auth.uid`, and `isValidId` guards document path parameters.
 7. **Exclusive Promo Vinyl Integrity**: Zero-price `promo-custom` editions and `customPressings` (`<= 16` bounded variants, optional `pictureDiscUrl <= 45000` chars) are strictly locked to **Bea and her Business (2023-2025)** (`dz-917889481`), attached directly to the original album (`album-dz-917889481`); the one-time `BE(T)A_TESTER` redemption requires atomically setting `betaTesterUsed: true` (`false -> true` only), preventing replay or reversion.
+8. **PLAYLIST_2026 Custom Playlist Disc Integrity**: Zero-price `playlist-disc-2026` creation requires atomically setting `playlist2026Used: true` (`false -> true` only) on the owner's profile, enforces `<= 45000`-char compressed JPEG/WebP cover art (or `<= 512`-char URL) and `<= 50` inline tracks on the parent document, and stores overflow tracks (`51..1000`) atomically in owner-only immutable `trackChunks` subcollection docs (`1..50` tracks each) guarded by `existsAfter(...)`.
 
 ## 2. The "Dirty Dozen" Payloads (Expected `PERMISSION_DENIED`)
 1. Unauthenticated read or write to `/users/{uid}`.

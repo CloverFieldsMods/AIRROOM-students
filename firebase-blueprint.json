@@ -64,6 +64,10 @@
           "type": "boolean",
           "description": "Whether the student has redeemed the one-time BE(T)A_TESTER exclusive vinyl promo code."
         },
+        "playlist2026Used": {
+          "type": "boolean",
+          "description": "Whether the student has redeemed the one-time PLAYLIST_2026 custom playlist vinyl promo code."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -272,20 +276,20 @@
         },
         "art": {
           "type": "string",
-          "maxLength": 512,
-          "description": "Album cover artwork URL or empty string."
+          "maxLength": 45000,
+          "description": "Album cover artwork URL (<= 512) or bounded compressed JPEG/WebP data URL for playlist-disc-2026."
         },
         "trackCount": {
           "type": "integer",
-          "description": "Number of owned album tracks stored (1-50)."
+          "description": "Number of owned album tracks (1-50 standard, or 1-1000 for playlist-disc-2026 including overflow trackChunks)."
         },
         "totalAlbumTracks": {
           "type": "integer",
-          "description": "Full track count of the canonical album edition (1-50)."
+          "description": "Full track count of the canonical album edition (1-50 standard, or 1-1000 for playlist-disc-2026)."
         },
         "tracks": {
           "type": "array",
-          "description": "Owned album tracklist items (1-50)."
+          "description": "Inline album tracklist items stored on parent doc (1-50; tracks 51..N stored in trackChunks)."
         },
         "pressing": {
           "type": "object",
@@ -359,6 +363,38 @@
         "purchasedAt",
         "updatedAt"
       ]
+    },
+    "CollectedAlbumTrackChunk": {
+      "title": "CollectedAlbumTrackChunk",
+      "description": "Ordered overflow tracklist chunk (up to 100 tracks per chunk) under playlist-disc-2026 for playlists up to 1,000 tracks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based overflow chunk order index (0..19)."
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Bounded chunk of 1-100 portable track records."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was created."
+        }
+      },
+      "required": [
+        "uid",
+        "chunkIndex",
+        "tracks",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -377,6 +413,10 @@
     "/users/{userId}/collectedAlbums/{albumId}": {
       "schema": { "$ref": "#/entities/CollectedAlbum" },
       "description": "Permanent collected album editions on the student's personal Record Shelf."
+    },
+    "/users/{userId}/collectedAlbums/{albumId}/trackChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CollectedAlbumTrackChunk" },
+      "description": "Ordered overflow tracklist chunks (up to 100 tracks per doc) for custom PLAYLIST_2026 playlist discs."
     }
   }
 }

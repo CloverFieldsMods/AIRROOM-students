@@ -23,10 +23,14 @@ function isSafeMediaUrl(value: unknown): value is string {
   }
 }
 
-export function sanitizePortableTracks(rawTracks: unknown): Track[] {
+export function sanitizePortableTracks(
+  rawTracks: unknown,
+  maxTracks = 50,
+): Track[] {
   if (!Array.isArray(rawTracks)) return [];
+  const cap = Math.max(1, Math.min(1000, Math.floor(maxTracks || 50)));
   const cleaned: Track[] = [];
-  for (let i = 0; i < rawTracks.length && cleaned.length < 50; i++) {
+  for (let i = 0; i < rawTracks.length && cleaned.length < cap; i++) {
     const item = rawTracks[i];
     if (!item || typeof item !== "object") continue;
     const rec = item as Partial<Track>;
@@ -48,6 +52,13 @@ export function sanitizePortableTracks(rawTracks: unknown): Track[] {
           )
           .slice(0, 5)
       : [];
+    const durationSec =
+      typeof rec.durationSec === "number" &&
+      Number.isFinite(rec.durationSec) &&
+      rec.durationSec > 0 &&
+      rec.durationSec <= 7200
+        ? Math.round(rec.durationSec)
+        : null;
 
     cleaned.push({
       id:
@@ -63,6 +74,7 @@ export function sanitizePortableTracks(rawTracks: unknown): Track[] {
       preview,
       youtubeId,
       ...(youtubeCandidates.length > 0 ? { youtubeCandidates } : {}),
+      ...(durationSec !== null ? { durationSec } : {}),
       matched: Boolean(preview || youtubeId),
       ...(typeof rec.requestNote === "string" && rec.requestNote.trim()
         ? { requestNote: rec.requestNote.trim().slice(0, 140) }

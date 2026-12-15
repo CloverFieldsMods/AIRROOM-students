@@ -206,8 +206,12 @@ export async function createAirroomServer(
 
   app.post("/api/playlist", async (req: Request, res: Response) => {
     try {
-      const body = req.body as { text?: unknown };
+      const body = req.body as { text?: unknown; maxTracks?: unknown };
       const text = typeof body?.text === "string" ? body.text : "";
+      const maxTracks =
+        typeof body?.maxTracks === "number" && Number.isFinite(body.maxTracks)
+          ? Math.max(1, Math.min(1000, Math.floor(body.maxTracks)))
+          : 50;
 
       if (!text.trim()) {
         res.status(400).json({ error: "Please provide at least one song." });
@@ -216,12 +220,15 @@ export async function createAirroomServer(
 
       const remoteOrigin = getSafeRemoteApiBase();
       if (remoteOrigin && !process.env.GEMINI_API_KEY) {
-        const proxied = await proxyJsonPost(remoteOrigin, "/api/playlist", { text });
+        const proxied = await proxyJsonPost(remoteOrigin, "/api/playlist", {
+          text,
+          maxTracks,
+        });
         res.status(proxied.status).json(proxied.data);
         return;
       }
 
-      const playlist = await lookupPlaylist(text);
+      const playlist = await lookupPlaylist(text, { maxTracks });
       res.json(playlist);
     } catch (error) {
       const message =
@@ -753,11 +760,11 @@ export async function createAirroomServer(
         typeof body?.showName === "string" ? body.showName.slice(0, 120) : undefined;
       const trackCount =
         typeof body?.trackCount === "number" && Number.isFinite(body.trackCount)
-          ? Math.max(0, Math.min(50, Math.floor(body.trackCount)))
+          ? Math.max(0, Math.min(1000, Math.floor(body.trackCount)))
           : undefined;
       const trackIndex =
         typeof body?.trackIndex === "number" && Number.isFinite(body.trackIndex)
-          ? Math.max(0, Math.min(200, Math.floor(body.trackIndex)))
+          ? Math.max(0, Math.min(1000, Math.floor(body.trackIndex)))
           : undefined;
 
       if (kind !== "outro" && (!next || !next.title)) {

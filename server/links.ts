@@ -258,6 +258,7 @@ interface SpotifyEmbedTrack {
   title?: string;
   subtitle?: string;
   uri?: string;
+  duration?: number;
   audioPreview?: {
     url?: string;
   };
@@ -285,11 +286,12 @@ async function enrichTracksWithITunes(
     year?: string;
     art?: string | null;
     fallbackPreview?: string | null;
+    durationSec?: number | null;
   }>,
   baseIndex: number,
 ): Promise<Track[]> {
   const results: Track[] = new Array(seeds.length);
-  const concurrency = 5;
+  const concurrency = seeds.length > 50 ? 8 : 5;
 
   for (let start = 0; start < seeds.length; start += concurrency) {
     const batch = seeds.slice(start, start + concurrency);
@@ -302,6 +304,7 @@ async function enrichTracksWithITunes(
         const safePreview =
           sanitizeHttpsUrl(itunes.preview) ??
           sanitizeHttpsUrl(seed.fallbackPreview);
+        const durationSec = itunes.durationSec ?? seed.durationSec ?? undefined;
 
         return {
           id: seed.id,
@@ -312,6 +315,7 @@ async function enrichTracksWithITunes(
           genre: itunes.genre || "",
           art: sanitizeHttpsUrl(itunes.art) ?? sanitizeHttpsUrl(seed.art),
           preview: safePreview,
+          ...(durationSec && durationSec > 0 ? { durationSec } : {}),
           matched: Boolean(safePreview || itunes.matched),
         } satisfies Track;
       }),
@@ -329,7 +333,7 @@ async function importSpotifyLink(
   link: Extract<ParsedMusicLink, { provider: "spotify" }>,
   baseIndex: number,
   maxTracks: number,
-): Promise<{ name: string; tracks: Track[] }> {
+): Promise<{ name: string; tracks: Track[]; partialNotice?: string }> {
   const embedUrl = `https://open.spotify.com/embed/${link.kind}/${link.id}`;
   const html = await safeFetchAllowlisted(embedUrl, "text/html,application/xhtml+xml");
 
@@ -415,10 +419,28 @@ async function importSpotifyLink(
     year: albumYear,
     art: link.kind === "album" ? coverArt : null,
     fallbackPreview: item.audioPreview?.url ?? null,
+    durationSec:
+      typeof item.duration === "number" &&
+      Number.isFinite(item.duration) &&
+      item.duration > 0
+        ? Math.round(item.duration / 1000)
+        : null,
   }));
 
   const tracks = await enrichTracksWithITunes(seeds, baseIndex);
-  return { name: collectionName, tracks };
+  let partialNotice: string | undefined;
+  if (rawList.length > maxTracks) {
+    partialNotice = `Imported ${sliced.length} of ${rawList.length} Spotify tracks (space limit ${maxTracks} tracks remaining).`;
+  } else if (link.kind === "playlist" && rawList.length >= 100) {
+    partialNotice =
+      "Spotify public link previews expose only the first 100 tracks. Paste any extra songs below or add from Saved Stations to keep building.";
+  }
+
+  return {
+    name: collectionName,
+    tracks,
+    ...(partialNotice ? { partialNotice } : {}),
+  };
 }
 
 interface ITunesLookupResult {
@@ -432,6 +454,7 @@ interface ITunesLookupResult {
   primaryGenreName?: string;
   artworkUrl100?: string;
   previewUrl?: string;
+  trackTimeMillis?: number;
 }
 
 async function lookupITunesByIds(
@@ -439,13 +462,35 @@ async function lookupITunesByIds(
   storefront: string,
 ): Promise<ITunesLookupResult[]> {
   if (ids.length === 0) return [];
-  const safeIds = ids.filter((id) => /^\d{5,20}$/.test(id)).slice(0, 50);
+  const safeIds = Array.from(
+    new Set(ids.filter((id) => /^\d{5,20}$/.test(id))),
+  ).slice(0, 1000);
   if (safeIds.length === 0) return [];
 
-  const lookupUrl = `https://itunes.apple.com/lookup?id=${safeIds.join(",")}&country=${encodeURIComponent(storefront)}`;
-  const body = await safeFetchAllowlisted(lookupUrl, "application/json");
-  const json = JSON.parse(body) as { results?: ITunesLookupResult[] };
-  return Array.isArray(json.results) ? json.results : [];
+  const chunks: string[][] = [];
+  for (let i = 0; i < safeIds.length; i += 50) {
+    chunks.push(safeIds.slice(i, i + 50));
+  }
+
+  const allResults: ITunesLookupResult[] = [];
+  const concurrency = 2;
+  for (let start = 0; start < chunks.length; start += concurrency) {
+    const batch = chunks.slice(start, start + concurrency);
+    const settled = await Promise.allSettled(
+      batch.map(async (chunk) => {
+        const lookupUrl = `https://itunes.apple.com/lookup?id=${chunk.join(",")}&country=${encodeURIComponent(storefront)}`;
+        const body = await safeFetchAllowlisted(lookupUrl, "application/json");
+        const json = JSON.parse(body) as { results?: ITunesLookupResult[] };
+        return Array.isArray(json.results) ? json.results : [];
+      }),
+    );
+    for (const outcome of settled) {
+      if (outcome.status === "fulfilled") {
+        allResults.push(...outcome.value);
+      }
+    }
+  }
+  return allResults;
 }
 
 function formatAppleArtworkTemplate(raw: unknown): string | null {
@@ -481,7 +526,7 @@ async function importAppleMusicLink(
   link: Extract<ParsedMusicLink, { provider: "apple-music" }>,
   baseIndex: number,
   maxTracks: number,
-): Promise<{ name: string; tracks: Track[] }> {
+): Promise<{ name: string; tracks: Track[]; partialNotice?: string }> {
   // Single song link (/song/.../<id> or /album/.../<id>?i=<trackId>)
   if (link.kind === "song" || (link.kind === "album" && link.trackId)) {
     const targetId = link.trackId || link.id;
@@ -492,6 +537,12 @@ async function importAppleMusicLink(
         match.artworkUrl100?.replace("100x100", "800x800"),
       );
       const preview = sanitizeHttpsUrl(match.previewUrl);
+      const durationSec =
+        typeof match.trackTimeMillis === "number" &&
+        Number.isFinite(match.trackTimeMillis) &&
+        match.trackTimeMillis > 0
+          ? Math.round(match.trackTimeMillis / 1000)
+          : undefined;
       return {
         name: match.trackName || "Apple Music Track",
         tracks: [
@@ -504,6 +555,7 @@ async function importAppleMusicLink(
             genre: match.primaryGenreName || "",
             art,
             preview,
+            ...(durationSec ? { durationSec } : {}),
             matched: Boolean(preview || match.trackName),
           },
         ],
@@ -519,9 +571,8 @@ async function importAppleMusicLink(
       const json = JSON.parse(body) as { results?: ITunesLookupResult[] };
       const results = Array.isArray(json.results) ? json.results : [];
       const albumInfo = results.find((r) => r.wrapperType === "collection");
-      const songRows = results
-        .filter((r) => r.wrapperType === "track" && r.trackName)
-        .slice(0, maxTracks);
+      const allSongs = results.filter((r) => r.wrapperType === "track" && r.trackName);
+      const songRows = allSongs.slice(0, maxTracks);
 
       if (songRows.length > 0) {
         const tracks: Track[] = songRows.map((item, idx) => {
@@ -529,6 +580,12 @@ async function importAppleMusicLink(
             item.artworkUrl100?.replace("100x100", "800x800"),
           );
           const preview = sanitizeHttpsUrl(item.previewUrl);
+          const durationSec =
+            typeof item.trackTimeMillis === "number" &&
+            Number.isFinite(item.trackTimeMillis) &&
+            item.trackTimeMillis > 0
+              ? Math.round(item.trackTimeMillis / 1000)
+              : undefined;
           return {
             id: `apple-${item.trackId ?? `${link.id}-${idx}`}-${baseIndex + idx}`,
             title: item.trackName || "Untitled Track",
@@ -538,12 +595,18 @@ async function importAppleMusicLink(
             genre: item.primaryGenreName || albumInfo?.primaryGenreName || "",
             art,
             preview,
+            ...(durationSec ? { durationSec } : {}),
             matched: Boolean(preview),
           };
         });
         return {
           name: albumInfo?.collectionName || "Apple Music Album",
           tracks,
+          ...(allSongs.length > maxTracks
+            ? {
+                partialNotice: `Imported ${tracks.length} of ${allSongs.length} tracks from that Apple Music album (limit reached).`,
+              }
+            : {}),
         };
       }
     } catch {
@@ -634,6 +697,13 @@ async function importAppleMusicLink(
       sanitizeHttpsUrl(lookedUp?.artworkUrl100?.replace("100x100", "800x800")) ??
       headerArt;
     const preview = sanitizeHttpsUrl(lookedUp?.previewUrl);
+    const durationSec =
+      lookedUp &&
+      typeof lookedUp.trackTimeMillis === "number" &&
+      Number.isFinite(lookedUp.trackTimeMillis) &&
+      lookedUp.trackTimeMillis > 0
+        ? Math.round(lookedUp.trackTimeMillis / 1000)
+        : undefined;
 
     if (!preview) {
       missingIndices.push(idx);
@@ -650,16 +720,17 @@ async function importAppleMusicLink(
       genre: lookedUp?.primaryGenreName || "",
       art,
       preview,
+      ...(durationSec ? { durationSec } : {}),
       matched: Boolean(preview),
     };
   });
 
   if (missingIndices.length > 0) {
-    const fallbackSeeds = missingIndices.map((idx) => ({
+    const fallbackSeeds = missingIndices.slice(0, 80).map((idx) => ({
       idx,
       track: tracks[idx],
     }));
-    const concurrency = 5;
+    const concurrency = 6;
     for (let start = 0; start < fallbackSeeds.length; start += concurrency) {
       const batch = fallbackSeeds.slice(start, start + concurrency);
       const resolved = await Promise.all(
@@ -681,6 +752,7 @@ async function importAppleMusicLink(
             album: tracks[idx].album || hit.album,
             year: tracks[idx].year || hit.year,
             genre: tracks[idx].genre || hit.genre,
+            ...(hit.durationSec ? { durationSec: hit.durationSec } : {}),
             matched: true,
           };
         }
@@ -688,14 +760,26 @@ async function importAppleMusicLink(
     }
   }
 
-  return { name: playlistTitle, tracks };
+  let partialNotice: string | undefined;
+  if (rawItems.length > maxTracks) {
+    partialNotice = `Imported ${tracks.length} of ${rawItems.length} Apple Music tracks (space limit ${maxTracks} remaining).`;
+  } else if (link.kind === "playlist" && rawItems.length >= 100) {
+    partialNotice =
+      "Apple Music public pages may include only a preview slice of huge playlists. Paste extra songs below or add from Saved Stations to keep building.";
+  }
+
+  return {
+    name: playlistTitle,
+    tracks,
+    ...(partialNotice ? { partialNotice } : {}),
+  };
 }
 
 export async function importMusicLink(
   link: ParsedMusicLink,
   baseIndex: number,
   maxTracks: number,
-): Promise<{ name: string; tracks: Track[] }> {
+): Promise<{ name: string; tracks: Track[]; partialNotice?: string }> {
   if (link.provider === "spotify") {
     return importSpotifyLink(link, baseIndex, maxTracks);
   }

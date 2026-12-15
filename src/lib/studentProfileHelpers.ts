@@ -12,6 +12,14 @@ import {
   sanitizeTasteProfile,
   sortUnlockedPressingTiers,
 } from "./recordStore.ts";
+import {
+  MAX_PLAYLIST_DISC_TRACKS,
+  OVERFLOW_TRACK_CHUNK_SIZE,
+  type PlaylistTrackChunkRecord,
+  isPlaylistCustomDiscAlbum,
+  sanitizePlaylistCoverArt,
+  splitTracksForFirestore,
+} from "./playlistCustomDisc.ts";
 import { sanitizePortableTracks } from "./savedStations.ts";
 import { DEFAULT_STUDIO_SETTINGS, sanitizeStudioSettings } from "./studioSettings.ts";
 import {
@@ -118,6 +126,7 @@ export function createDefaultStudentProfile(
     hasPickedStarterPlaylist: false,
     courses: [],
     betaTesterUsed: false,
+    playlist2026Used: false,
   };
 }
 
@@ -162,6 +171,7 @@ export function sanitizeProfileRecord(
     hasPickedStarterPlaylist: Boolean(rec.hasPickedStarterPlaylist),
     courses: sanitizeStudentCourses(rec.courses),
     betaTesterUsed: Boolean(rec.betaTesterUsed),
+    playlist2026Used: Boolean(rec.playlist2026Used),
     ...(securityChallenge ? { securityChallenge } : {}),
   };
 }
@@ -280,12 +290,28 @@ export function buildFirestoreStudySessionFields(
 export function buildFirestoreAlbumFields(
   album: CollectedAlbum,
 ): Record<string, unknown> {
-  const cleanTracks = sanitizePortableTracks(album.tracks).slice(0, 50);
-  const trackCount = Math.max(1, cleanTracks.length);
-  const totalAlbumTracks = Math.max(
-    trackCount,
-    Math.min(50, Math.floor(album.totalAlbumTracks || trackCount)),
-  );
+  const isPlaylistDisc = isPlaylistCustomDiscAlbum(album);
+  const split = isPlaylistDisc ? splitTracksForFirestore(album.tracks) : null;
+  const cleanTracks = split
+    ? split.inlineTracks
+    : sanitizePortableTracks(album.tracks).slice(0, 50);
+  const trackCount = isPlaylistDisc
+    ? Math.max(
+        cleanTracks.length,
+        Math.min(
+          MAX_PLAYLIST_DISC_TRACKS,
+          Math.floor(
+            album.trackCount || split?.totalTracks || cleanTracks.length || 1,
+          ),
+        ),
+      )
+    : Math.max(1, cleanTracks.length);
+  const totalAlbumTracks = isPlaylistDisc
+    ? trackCount
+    : Math.max(
+        trackCount,
+        Math.min(50, Math.floor(album.totalAlbumTracks || trackCount)),
+      );
   const isWinterGift = isWinterGiftAlbum(album);
   const cleanTiers = isWinterGift
     ? (["color", "translucent"] as VinylPressingTier[])
@@ -293,12 +319,14 @@ export function buildFirestoreAlbumFields(
   const unlockedPressingTiers: VinylPressingTier[] =
     cleanTiers.length > 0 ? cleanTiers.slice(0, 5) : ["black"];
 
-  // Firestore rules strictly require `art is string && art.size() <= 512` (never null)
+  // Standard albums enforce `art <= 512`; playlist-disc-2026 may carry a bounded square compressed WebP/JPEG cover data URL (<= 45,000 chars)
   const art = isWinterGift
     ? WINTER_GIFT_SLEEVE_IMAGE
-    : typeof album.art === "string"
-      ? (normalizeWinterGiftArt(album.art) ?? "").slice(0, 512)
-      : "";
+    : isPlaylistDisc
+      ? (sanitizePlaylistCoverArt(album.art) ?? "")
+      : typeof album.art === "string"
+        ? (normalizeWinterGiftArt(album.art) ?? "").slice(0, 512)
+        : "";
   const rawPressing = sanitizeAlbumPressing(album.pressing ?? CLASSIC_BLACK_PRESSING);
   const cleanPressing = isWinterGift
     ? rawPressing.editionLabel.toLowerCase() === WINTER_GIFT_WHITE_PRESSING.editionLabel.toLowerCase()
@@ -336,6 +364,20 @@ export function buildFirestoreAlbumFields(
   }
 
   return fields;
+}
+
+export function buildFirestoreAlbumTrackChunkFields(
+  uid: string,
+  chunk: PlaylistTrackChunkRecord,
+): Record<string, unknown> {
+  return {
+    uid,
+    chunkIndex: Math.max(0, Math.min(19, Math.floor(chunk.chunkIndex))),
+    tracks: sanitizePortableTracks(chunk.tracks, OVERFLOW_TRACK_CHUNK_SIZE).slice(
+      0,
+      OVERFLOW_TRACK_CHUNK_SIZE,
+    ),
+  };
 }
 
 export function buildFirestoreStationFields(

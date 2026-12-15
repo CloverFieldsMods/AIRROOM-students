@@ -1,4 +1,10 @@
 import { sanitizeMilestoneStamps } from "./courses";
+import {
+  MAX_PLAYLIST_DISC_TRACKS,
+  PLAYLIST_2026_ALBUM_ID,
+  PLAYLIST_2026_COLLECTION_ID,
+  sanitizePlaylistCoverArt,
+} from "./playlistCustomDisc.ts";
 import { sanitizePortableTracks } from "./savedStations";
 import type {
   AlbumPressingSpec,
@@ -1465,7 +1471,11 @@ export function sanitizeCollectedAlbum(
     typeof raw.collectionId === "string" && raw.collectionId.trim()
       ? raw.collectionId.trim().slice(0, 64)
       : fallbackId;
-  const tracks = sanitizePortableTracks(raw.tracks);
+  const isPlaylistDisc =
+    fallbackId === PLAYLIST_2026_ALBUM_ID ||
+    collectionId === PLAYLIST_2026_COLLECTION_ID;
+  const maxTrackCap = isPlaylistDisc ? MAX_PLAYLIST_DISC_TRACKS : 50;
+  const tracks = sanitizePortableTracks(raw.tracks, maxTrackCap);
   if (!title || !artist || tracks.length === 0) return null;
 
   const source: CollectedAlbum["source"] =
@@ -1487,10 +1497,19 @@ export function sanitizeCollectedAlbum(
         source === "winter-gift" ||
         source === "promo-custom";
 
-  const rawTotal = Number(raw.totalAlbumTracks ?? tracks.length);
-  const totalAlbumTracks = Number.isFinite(rawTotal)
-    ? Math.max(tracks.length, Math.min(50, Math.round(rawTotal)))
+  const rawTrackCount = Number(raw.trackCount ?? tracks.length);
+  const trackCount = isPlaylistDisc
+    ? Number.isFinite(rawTrackCount)
+      ? Math.max(
+          tracks.length,
+          Math.min(MAX_PLAYLIST_DISC_TRACKS, Math.round(rawTrackCount)),
+        )
+      : tracks.length
     : tracks.length;
+  const rawTotal = Number(raw.totalAlbumTracks ?? trackCount);
+  const totalAlbumTracks = Number.isFinite(rawTotal)
+    ? Math.max(trackCount, Math.min(maxTrackCap, Math.round(rawTotal)))
+    : trackCount;
 
   const isFreeSource =
     source === "starter-playlist" ||
@@ -1521,11 +1540,13 @@ export function sanitizeCollectedAlbum(
     genre: typeof raw.genre === "string" ? raw.genre.trim().slice(0, 64) : "Music",
     art:
       typeof raw.art === "string" && raw.art.trim()
-        ? normalizeWinterGiftArt(raw.art.trim().slice(0, 512))
+        ? isPlaylistDisc
+          ? sanitizePlaylistCoverArt(raw.art)
+          : normalizeWinterGiftArt(raw.art.trim().slice(0, 512))
         : source === "winter-gift"
           ? WINTER_GIFT_SLEEVE_IMAGE
           : null,
-    trackCount: tracks.length,
+    trackCount,
     totalAlbumTracks,
     tracks,
     pressing: sanitizeAlbumPressing(raw.pressing),

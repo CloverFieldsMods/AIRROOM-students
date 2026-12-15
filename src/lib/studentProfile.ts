@@ -53,6 +53,7 @@ import {
   PRESET_SECURITY_QUESTIONS,
   appendMilestoneStampBounded,
   buildFirestoreAlbumFields,
+  buildFirestoreAlbumTrackChunkFields,
   buildFirestoreStationFields,
   buildFirestoreStudySessionFields,
   clampShelfOrder,
@@ -93,6 +94,13 @@ import {
   findExistingBeaAlbum,
   mergeBetaCustomPressingIntoAlbum,
 } from "./betaCustomVinyl";
+import {
+  PLAYLIST_2026_ALBUM_ID,
+  buildPlaylistCustomAlbum,
+  isPlaylistCustomDiscAlbum,
+  splitTracksForFirestore,
+  stitchAlbumTracks,
+} from "./playlistCustomDisc";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -766,6 +774,40 @@ async function executeHydrateFirebaseStudentAccount(
       .sort((a, b) => a.shelfOrder - b.shelfOrder);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, albumsPath);
+  }
+
+  for (let i = 0; i < collectedAlbums.length; i += 1) {
+    const album = collectedAlbums[i];
+    if (
+      album &&
+      isPlaylistCustomDiscAlbum(album) &&
+      album.trackCount > album.tracks.length
+    ) {
+      const chunksPath = `users/${uid}/collectedAlbums/${album.id}/trackChunks`;
+      try {
+        const chunkSnap = await getDocs(
+          query(
+            collection(db, "users", uid, "collectedAlbums", album.id, "trackChunks"),
+            where("uid", "==", uid),
+            limit(20),
+          ),
+        );
+        const stitched = stitchAlbumTracks(
+          album.tracks,
+          chunkSnap.docs.map((d) => d.data() as { chunkIndex?: unknown; tracks?: unknown }),
+        );
+        if (stitched.length > album.tracks.length) {
+          collectedAlbums[i] = {
+            ...album,
+            tracks: stitched,
+            trackCount: stitched.length,
+            totalAlbumTracks: Math.max(stitched.length, album.totalAlbumTracks || 0),
+          };
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, chunksPath);
+      }
+    }
   }
 
   return {
@@ -2821,6 +2863,128 @@ export async function mintCloudBetaCustomVinyl(params: {
     if (
       error instanceof Error &&
       error.message.includes("already created its one-time BE(T)A_TESTER")
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, albumPath);
+  }
+}
+
+export async function mintCloudPlaylistDisc(params: {
+  title: string;
+  subtitle: string;
+  genre?: string;
+  art: string | null;
+  tracks: readonly Track[];
+  pressing: AlbumPressingSpec;
+  currentShelfCount: number;
+}): Promise<{ album: CollectedAlbum; profile: StudentProfile }> {
+  if (shouldUseGuestStorage()) {
+    const profile = loadGuestProfile();
+    const existingAlbums = loadGuestAlbums();
+    if (
+      profile.playlist2026Used ||
+      existingAlbums.some((a) => isPlaylistCustomDiscAlbum(a))
+    ) {
+      throw new Error(
+        "Your exclusive PLAYLIST_2026 disc is already in your collection.",
+      );
+    }
+
+    const album = buildPlaylistCustomAlbum({
+      uid: GUEST_UID,
+      title: params.title,
+      subtitle: params.subtitle,
+      genre: params.genre,
+      art: params.art,
+      tracks: params.tracks,
+      pressing: params.pressing,
+      shelfOrder: Math.max(0, existingAlbums.length, params.currentShelfCount),
+    });
+
+    saveGuestAlbums([...existingAlbums, album]);
+    const updatedProfile = saveGuestProfile({
+      ...profile,
+      playlist2026Used: true,
+    });
+    return { album, profile: updatedProfile };
+  }
+
+  const uid = getActiveCloudUid()!;
+  const userRef = doc(db, "users", uid);
+  const albumRef = doc(db, "users", uid, "collectedAlbums", PLAYLIST_2026_ALBUM_ID);
+  const albumPath = `users/${uid}/collectedAlbums/${PLAYLIST_2026_ALBUM_ID}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [userSnap, existingAlbumSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(albumRef),
+      ]);
+      if (!userSnap.exists()) {
+        throw new Error("Student profile not found.");
+      }
+      const existingProfile = sanitizeProfileRecord(
+        userSnap.data() as Record<string, unknown>,
+        uid,
+      );
+
+      if (existingProfile.playlist2026Used || existingAlbumSnap.exists()) {
+        throw new Error(
+          "Your exclusive PLAYLIST_2026 disc is already in your collection.",
+        );
+      }
+
+      const resultAlbum = buildPlaylistCustomAlbum({
+        uid,
+        title: params.title,
+        subtitle: params.subtitle,
+        genre: params.genre,
+        art: params.art,
+        tracks: params.tracks,
+        pressing: params.pressing,
+        shelfOrder: Math.max(0, params.currentShelfCount),
+      });
+
+      const fields = buildFirestoreAlbumFields(resultAlbum);
+      const split = splitTracksForFirestore(resultAlbum.tracks);
+
+      tx.set(albumRef, {
+        ...fields,
+        purchasedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      for (const chunk of split.overflowChunks) {
+        const chunkRef = doc(
+          db,
+          "users",
+          uid,
+          "collectedAlbums",
+          PLAYLIST_2026_ALBUM_ID,
+          "trackChunks",
+          chunk.chunkId,
+        );
+        tx.set(chunkRef, {
+          ...buildFirestoreAlbumTrackChunkFields(uid, chunk),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.update(userRef, {
+        playlist2026Used: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        album: resultAlbum,
+        profile: { ...existingProfile, playlist2026Used: true },
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes("already in your collection")
     ) {
       throw error;
     }

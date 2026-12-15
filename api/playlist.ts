@@ -42,13 +42,17 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
   try {
     const body = await readJsonBody(req);
     const text = typeof body?.text === "string" ? body.text : "";
+    const maxTracks =
+      typeof body?.maxTracks === "number" && Number.isFinite(body.maxTracks)
+        ? Math.max(1, Math.min(1000, Math.floor(body.maxTracks)))
+        : 50;
 
     if (!text.trim()) {
       sendJson(res, 400, { error: "Please provide at least one song." });
       return;
     }
 
-    const playlist = await lookupPlaylist(text);
+    const playlist = await lookupPlaylist(text, { maxTracks });
     sendJson(res, 200, playlist);
   } catch (error) {
     const message =

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
@@ -39,6 +40,7 @@ import {
   isWinterGiftAlbum,
 } from "../lib/winterGift";
 import { isBetaCustomAlbum } from "../lib/betaCustomVinyl";
+import { isPlaylistCustomDiscAlbum } from "../lib/playlistCustomDisc";
 import type {
   AlbumPressingSpec,
   CollectedAlbum,
@@ -113,6 +115,7 @@ export default function RecordShelfView({
   const [canonicalOfferByAlbumId, setCanonicalOfferByAlbumId] = useState<
     Record<string, RecordStoreOffer>
   >({});
+  const [sleeveTracklistLimit, setSleeveTracklistLimit] = useState(100);
 
   const orderedAlbums = useMemo(
     () => [...albums].sort((a, b) => a.shelfOrder - b.shelfOrder),
@@ -158,6 +161,7 @@ export default function RecordShelfView({
   }, []);
 
   useEffect(() => {
+    setSleeveTracklistLimit(100);
     if (activeAlbum) {
       setNoteDraft(activeAlbum.personalNote || "");
       setNoteSavedFlash(false);
@@ -186,7 +190,7 @@ export default function RecordShelfView({
       }));
     }
 
-    if (isWinterGiftAlbum(activeAlbum)) {
+    if (isWinterGiftAlbum(activeAlbum) || isPlaylistCustomDiscAlbum(activeAlbum)) {
       setLoadingPressingsAlbumId(null);
       return;
     }
@@ -292,6 +296,7 @@ export default function RecordShelfView({
   const canPinMore = pinnedAlbums.length < MAX_PINNED_SHELF_ALBUMS;
 
   const isActiveWinterGift = isWinterGiftAlbum(activeAlbum);
+  const isActivePlaylistDisc = isPlaylistCustomDiscAlbum(activeAlbum);
   const isActiveBetaCustom = isBetaCustomAlbum(activeAlbum);
 
   const activeCustomVariants = useMemo(
@@ -376,9 +381,9 @@ export default function RecordShelfView({
           </h1>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           <div className="walnut-grain rounded-2xl p-1.5">
-            <div className="brushed-aluminum rounded-xl px-4 py-2 flex items-center gap-4">
+            <div className="brushed-aluminum rounded-xl px-4 py-2 flex items-center gap-4 whitespace-nowrap">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
                   Collected
@@ -766,17 +771,19 @@ export default function RecordShelfView({
       )}
 
       {/* Interactive Sleeve Viewer Modal */}
-      <AnimatePresence>
-        {activeAlbum && (
-          <motion.div
-            key="shelf-sleeve-viewer-backdrop"
-            initial={prefersReducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={() => setSelectedAlbumId(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-md overflow-y-auto"
-          >
+      {(() => {
+        const sleeveModal = (
+          <AnimatePresence>
+            {activeAlbum && (
+              <motion.div
+                key="shelf-sleeve-viewer-backdrop"
+                initial={prefersReducedMotion ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setSelectedAlbumId(null)}
+                className="fixed inset-0 z-[75] flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-md overflow-y-auto"
+              >
             <motion.div
               role="dialog"
               aria-modal="true"
@@ -796,18 +803,27 @@ export default function RecordShelfView({
               <div className="walnut-grain px-6 py-4 flex items-center justify-between gap-3 text-[#FCFBF8]">
                 <div className="min-w-0">
                   <p className="text-[11px] font-mono text-white/75">
-                    {activeAlbum.source === "starter-playlist"
-                      ? "Starter Shelf"
-                      : activeAlbum.source === "single-tracks"
-                        ? "Tracks Collected"
-                        : activeAlbum.source === "streak-milestone"
-                          ? "Milestone Reward"
-                          : activeAlbum.source === "winter-gift"
-                            ? "Winter Gift"
-                            : activeAlbum.source === "wildcard"
-                              ? "Custom Crate"
-                              : "Daily Bin"}{" "}
-                    · {activeAlbum.isFullAlbum ? "Full Album" : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)}T`}
+                    {isActivePlaylistDisc
+                      ? "Custom Playlist Disc"
+                      : activeAlbum.source === "promo-custom"
+                        ? "Exclusive Custom Pressing"
+                        : activeAlbum.source === "starter-playlist"
+                          ? "Starter Shelf"
+                          : activeAlbum.source === "single-tracks"
+                            ? "Tracks Collected"
+                            : activeAlbum.source === "streak-milestone"
+                              ? "Milestone Reward"
+                              : activeAlbum.source === "winter-gift"
+                                ? "Winter Gift"
+                                : activeAlbum.source === "wildcard"
+                                  ? "Custom Crate"
+                                  : "Daily Bin"}{" "}
+                    ·{" "}
+                    {isActivePlaylistDisc
+                      ? `${activeAlbum.trackCount} Tracks`
+                      : activeAlbum.isFullAlbum
+                        ? "Full Album"
+                        : `${activeAlbum.trackCount}/${Math.max(activeAlbum.trackCount, activeAlbum.totalAlbumTracks)}T`}
                     {activeAlbum.pricePaid > 0
                       ? ` · ${activeAlbum.pricePaid}c`
                       : ""}
@@ -897,13 +913,15 @@ export default function RecordShelfView({
                               {activeAlbum.pressing.editionLabel}
                             </p>
                             <p className="opacity-70 text-[11px]">
-                              {isCustomVariantEquipped
-                                ? "Exclusive User Variant · Locked Cover"
-                                : isActiveBetaCustom
-                                  ? "Original Release + Custom Variant"
-                                  : activeAlbum.isFullAlbum
-                                    ? "Full album owned"
-                                    : "Partial album"}
+                              {isActivePlaylistDisc
+                                ? "PLAYLIST_2026 Exclusive · Custom Mix"
+                                : isCustomVariantEquipped
+                                  ? "Exclusive User Variant · Locked Cover"
+                                  : isActiveBetaCustom
+                                    ? "Original Release + Custom Variant"
+                                    : activeAlbum.isFullAlbum
+                                      ? "Full album owned"
+                                      : "Partial album"}
                             </p>
                           </div>
 
@@ -1109,7 +1127,11 @@ export default function RecordShelfView({
                             </h3>
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ps-muted)]">
                               <Lock className="w-3 h-3" aria-hidden="true" />
-                              <span>Exclusive · Original Release</span>
+                              <span>
+                                {isActivePlaylistDisc
+                                  ? "PLAYLIST_2026 · Custom Pressing"
+                                  : "Exclusive · Original Release"}
+                              </span>
                             </span>
                           </div>
 
@@ -1262,18 +1284,20 @@ export default function RecordShelfView({
                           {(activeCanonicalOffer && activeCanonicalOffer.tracks.length > activeAlbum.tracks.length
                             ? activeCanonicalOffer.tracks
                             : activeAlbum.tracks
-                          ).map((track, idx) => {
+                          )
+                            .slice(0, sleeveTracklistLimit)
+                            .map((track, idx) => {
                             const isPlayingThis = previewPlayingTrackId === track.id;
                             const owned =
                               activeAlbum.isFullAlbum || isTrackOwnedInAlbum(activeAlbum, track);
                             return (
                               <li
-                                key={track.id}
+                                key={`${track.id}-${idx}`}
                                 className="py-2 flex items-center justify-between gap-2 text-xs"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <span className="w-5 text-[11px] font-mono tabular-nums opacity-65 shrink-0">
-                                    {String(idx + 1).padStart(2, "0")}
+                                  <span className="w-6 text-[11px] font-mono tabular-nums opacity-65 shrink-0">
+                                    {String(idx + 1).padStart(activeAlbum.tracks.length >= 100 ? 3 : 2, "0")}
                                   </span>
                                   <span
                                     className={`truncate font-medium ${
@@ -1323,6 +1347,28 @@ export default function RecordShelfView({
                             );
                           })}
                         </ul>
+                        {(activeCanonicalOffer && activeCanonicalOffer.tracks.length > activeAlbum.tracks.length
+                          ? activeCanonicalOffer.tracks.length
+                          : activeAlbum.tracks.length) > sleeveTracklistLimit && (
+                          <div className="pt-1 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="opacity-70 font-mono tabular-nums">
+                              Showing {sleeveTracklistLimit} of{" "}
+                              {activeCanonicalOffer && activeCanonicalOffer.tracks.length > activeAlbum.tracks.length
+                                ? activeCanonicalOffer.tracks.length
+                                : activeAlbum.tracks.length}{" "}
+                              tracks
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSleeveTracklistLimit((prev) => prev + 200)
+                              }
+                              className="px-3 py-1 rounded-full liquid-glass-control text-[var(--ps-ink)] font-medium whitespace-nowrap"
+                            >
+                              Show more tracks
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Stamped Study Milestones */}
@@ -1449,7 +1495,12 @@ export default function RecordShelfView({
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+          </AnimatePresence>
+        );
+        return typeof document !== "undefined" && document.body
+          ? createPortal(sleeveModal, document.body)
+          : sleeveModal;
+      })()}
     </motion.section>
   );
 }

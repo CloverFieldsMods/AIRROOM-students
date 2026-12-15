@@ -9,8 +9,15 @@ import {
   searchOwnedLibraryTracks,
 } from "./recordStore.ts";
 import {
+  PLAYLIST_2026_ALBUM_ID,
+  buildPlaylistCustomAlbum,
+  splitTracksForFirestore,
+  stitchAlbumTracks,
+} from "./playlistCustomDisc.ts";
+import {
   appendMilestoneStampBounded,
   buildFirestoreAlbumFields,
+  buildFirestoreAlbumTrackChunkFields,
   buildFirestoreStationFields,
   buildFirestoreStudySessionFields,
   createDefaultStudentProfile,
@@ -397,4 +404,74 @@ test("Auto-DJ and song requests strictly pull only from owned library albums", (
     0,
   );
 });
+
+test("playlist-disc-2026 profile flag, parent doc split, and track chunk serialization satisfy Firestore rules", () => {
+  const defaultProfile = createDefaultStudentProfile("u1", "Alex");
+  assert.equal(defaultProfile.playlist2026Used, false);
+
+  const sanitizedTrue = sanitizeProfileRecord({ playlist2026Used: true }, "u1", "Alex");
+  assert.equal(sanitizedTrue.playlist2026Used, true);
+
+  const tracks = Array.from({ length: 135 }, (_, i) => ({
+    id: `pl-${i}`,
+    title: `Song ${i}`,
+    artist: `Artist ${i % 12}`,
+    album: "Mixtape",
+    year: "2026",
+    genre: "Indie",
+    art: "https://example.com/art.jpg",
+    preview: null,
+    durationSec: 195,
+  }));
+
+  const album = buildPlaylistCustomAlbum({
+    uid: "u1",
+    title: "Thesis Sprint",
+    subtitle: "Alex Curated",
+    art: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4",
+    tracks,
+    pressing: { ...CLASSIC_BLACK_PRESSING, editionLabel: "Frost Clear" },
+    shelfOrder: 1,
+  });
+
+  const parentFields = buildFirestoreAlbumFields(album);
+  assert.equal(parentFields.collectionId, PLAYLIST_2026_ALBUM_ID);
+  assert.equal(parentFields.source, "promo-custom");
+  assert.equal(parentFields.pricePaid, 0);
+  assert.equal(parentFields.isFullAlbum, true);
+  assert.equal(parentFields.trackCount, 135);
+  assert.equal(parentFields.totalAlbumTracks, 135);
+  assert.equal((parentFields.tracks as unknown[]).length, 50);
+
+  const split = splitTracksForFirestore(album.tracks);
+  assert.equal(split.overflowChunks.length, 1);
+
+  const chunkDocs = split.overflowChunks.map((chunk) =>
+    buildFirestoreAlbumTrackChunkFields("u1", chunk),
+  );
+  assert.equal(chunkDocs[0]?.chunkIndex, 0);
+  assert.equal((chunkDocs[0]?.tracks as unknown[]).length, 85);
+
+  const hydratedParent = hydrateCollectedAlbumFromDoc(
+    parentFields,
+    PLAYLIST_2026_ALBUM_ID,
+    "u1",
+  );
+  assert.ok(hydratedParent);
+  const fullTracks = stitchAlbumTracks(
+    hydratedParent.tracks,
+    chunkDocs as Array<{ chunkIndex?: unknown; tracks?: unknown }>,
+  );
+  assert.equal(fullTracks.length, 135);
+  assert.equal(fullTracks[134]?.id, "pl-134");
+
+  const full1000 = Array.from({ length: 1000 }, (_, i) => ({
+    ...tracks[0]!,
+    id: `pl1000-${i}`,
+    title: `Song ${i}`,
+  }));
+  const split1000 = splitTracksForFirestore(full1000);
+  assert.equal(split1000.overflowChunks.length, 10);
+});
+
 

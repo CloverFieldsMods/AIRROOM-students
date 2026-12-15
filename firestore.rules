@@ -174,6 +174,7 @@ service cloud.firestore {
           'hasPickedStarterPlaylist',
           'securityChallenge',
           'betaTesterUsed',
+          'playlist2026Used',
           'createdAt',
           'updatedAt'
         ])
@@ -208,6 +209,7 @@ service cloud.firestore {
         && (!('hasPickedStarterPlaylist' in data) || data.hasPickedStarterPlaylist is bool)
         && (!('securityChallenge' in data) || isValidSecurityChallenge(data.securityChallenge))
         && (!('betaTesterUsed' in data) || data.betaTesterUsed is bool)
+        && (!('playlist2026Used' in data) || data.playlist2026Used is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -326,6 +328,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isPlaylist2026Disc(data) {
+      return data.collectionId == 'playlist-disc-2026'
+        && data.source == 'promo-custom'
+        && data.pricePaid == 0
+        && data.isFullAlbum == true;
+    }
+
     // Validation Blueprint: CollectedAlbum
     function isValidCollectedAlbum(data) {
       return data.keys().hasAll([
@@ -389,14 +398,27 @@ service cloud.firestore {
         && data.genre is string
         && data.genre.size() <= 64
         && data.art is string
-        && data.art.size() <= 512
+        && (
+          data.art.size() <= 512
+          || (
+            isPlaylist2026Disc(data)
+            && data.art.size() <= 45000
+            && data.art.matches('^data:image/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$')
+          )
+        )
         && data.trackCount is int
         && data.trackCount > 0
-        && data.trackCount <= 50
+        && (
+          (isPlaylist2026Disc(data) && data.trackCount <= 1000)
+          || (!isPlaylist2026Disc(data) && data.trackCount <= 50)
+        )
         && (!('totalAlbumTracks' in data) || (
           data.totalAlbumTracks is int
           && data.totalAlbumTracks >= data.trackCount
-          && data.totalAlbumTracks <= 50
+          && (
+            (isPlaylist2026Disc(data) && data.totalAlbumTracks <= 1000)
+            || (!isPlaylist2026Disc(data) && data.totalAlbumTracks <= 50)
+          )
         ))
         && (!('isFullAlbum' in data) || data.isFullAlbum is bool)
         && data.tracks is list
@@ -445,6 +467,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: CollectedAlbumTrackChunk
+    function isValidTrackChunk(data) {
+      return data.keys().hasAll([
+          'uid',
+          'chunkIndex',
+          'tracks',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'chunkIndex',
+          'tracks',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.chunkIndex is int
+        && data.chunkIndex >= 0
+        && data.chunkIndex <= 19
+        && data.tracks is list
+        && data.tracks.size() > 0
+        && data.tracks.size() <= 100
+        && data.tracks[0] is map
+        && data.updatedAt is timestamp;
+    }
+
     // Student Profile & Subcollections
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -466,6 +516,7 @@ service cloud.firestore {
         ))
         && (!('hasPickedStarterPlaylist' in incoming()) || incoming().hasPickedStarterPlaylist == false)
         && (!('betaTesterUsed' in incoming()) || incoming().betaTesterUsed == false)
+        && (!('playlist2026Used' in incoming()) || incoming().playlist2026Used == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -567,6 +618,12 @@ service cloud.firestore {
             && incoming().betaTesterUsed == true
             && (!('betaTesterUsed' in existing()) || existing().betaTesterUsed == false)
           )
+          // Action 13: Mark one-time PLAYLIST_2026 custom playlist disc promo code as redeemed (cannot revert to false)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['playlist2026Used', 'updatedAt'])
+            && incoming().playlist2026Used == true
+            && (!('playlist2026Used' in existing()) || existing().playlist2026Used == false)
+          )
         );
 
       allow delete: if false;
@@ -665,6 +722,13 @@ service cloud.firestore {
               && incoming().pricePaid == 0
               && incoming().trackCount == 1
               && incoming().tracks.size() == 1
+            )
+            || (
+              albumId == 'playlist-disc-2026'
+              && isPlaylist2026Disc(incoming())
+              && getAfter(/databases/$(database)/documents/users/$(userId)).data.playlist2026Used == true
+              && (!('playlist2026Used' in get(/databases/$(database)/documents/users/$(userId)).data)
+                || get(/databases/$(database)/documents/users/$(userId)).data.playlist2026Used == false)
             )
             || (
               incoming().source == 'promo-custom'
@@ -820,6 +884,23 @@ service cloud.firestore {
           );
 
         allow delete: if false;
+
+        match /trackChunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(albumId) && isValidId(chunkId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+
+          allow create: if isValidId(userId)
+            && isValidId(albumId)
+            && isValidId(chunkId)
+            && isOwner(userId)
+            && albumId == 'playlist-disc-2026'
+            && isValidTrackChunk(incoming())
+            && incoming().uid == userId
+            && incoming().updatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/collectedAlbums/$(albumId));
+
+          allow update, delete: if false;
+        }
       }
     }
   }

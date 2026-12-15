@@ -19,6 +19,7 @@ export interface PlaylistResponse {
   name: string;
   tracks: Track[];
   sourceNote?: string;
+  partialNotice?: string;
 }
 
 export type HostVoiceName =
@@ -707,6 +708,7 @@ export interface StudentProfile {
   courses: StudentCourse[];
   securityChallenge?: StudentSecurityChallenge | null;
   betaTesterUsed?: boolean;
+  playlist2026Used?: boolean;
 }
 
 export type AmbientChannelId =

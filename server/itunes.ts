@@ -11,6 +11,7 @@ interface ITunesResult {
   primaryGenreName?: string;
   artworkUrl100?: string;
   previewUrl?: string;
+  trackTimeMillis?: number;
 }
 
 interface ParsedLine {
@@ -490,6 +491,13 @@ export async function lookupTrack(
       : null;
     const year = best.releaseDate ? String(best.releaseDate).slice(0, 4) : "";
 
+    const durationSec =
+      typeof best.trackTimeMillis === "number" &&
+      Number.isFinite(best.trackTimeMillis) &&
+      best.trackTimeMillis > 0
+        ? Math.round(best.trackTimeMillis / 1000)
+        : undefined;
+
     return {
       id: best.trackId ? `itunes-${best.trackId}-${index}` : fallback.id,
       title: best.trackName || fallback.title,
@@ -499,6 +507,7 @@ export async function lookupTrack(
       genre: best.primaryGenreName || "",
       art,
       preview: best.previewUrl || null,
+      ...(durationSec ? { durationSec } : {}),
       matched: Boolean(best.previewUrl || best.trackName),
     };
   } catch {
@@ -546,6 +555,13 @@ export async function searchTracksCatalog(
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
 
+      const durationSec =
+        typeof item.trackTimeMillis === "number" &&
+        Number.isFinite(item.trackTimeMillis) &&
+        item.trackTimeMillis > 0
+          ? Math.round(item.trackTimeMillis / 1000)
+          : undefined;
+
       tracks.push({
         id: item.trackId
           ? `search-${item.trackId}-${Date.now()}`
@@ -559,6 +575,7 @@ export async function searchTracksCatalog(
           ? item.artworkUrl100.replace("100x100", "800x800")
           : null,
         preview: item.previewUrl || null,
+        ...(durationSec ? { durationSec } : {}),
         matched: Boolean(item.previewUrl || item.trackName),
       });
 
@@ -573,12 +590,29 @@ export async function searchTracksCatalog(
 
 export async function lookupPlaylist(
   text: string,
-): Promise<{ name: string; tracks: Track[]; sourceNote?: string }> {
-  const lines = text
+  options?: { maxTracks?: number },
+): Promise<{
+  name: string;
+  tracks: Track[];
+  sourceNote?: string;
+  partialNotice?: string;
+}> {
+  const maxTracks =
+    typeof options?.maxTracks === "number" && Number.isFinite(options.maxTracks)
+      ? Math.max(1, Math.min(1000, Math.floor(options.maxTracks)))
+      : 50;
+
+  const rawLines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .slice(0, 50);
+    .filter((line) => line.length > 0);
+  const lines = rawLines.slice(0, maxTracks);
+  const partialMessages: string[] = [];
+  if (rawLines.length > maxTracks) {
+    partialMessages.push(
+      `Imported the first ${maxTracks} lines (limit reached at ${maxTracks} tracks).`,
+    );
+  }
 
   const tracks: Track[] = [];
   const textEntries: Array<{ line: string; targetIndex: number }> = [];
@@ -587,7 +621,7 @@ export async function lookupPlaylist(
   let linkCount = 0;
 
   for (const line of lines) {
-    if (tracks.length + textEntries.length >= 50) break;
+    if (tracks.length + textEntries.length >= maxTracks) break;
 
     const parsedLink = parseMusicLink(line);
     if (parsedLink) {
@@ -596,7 +630,7 @@ export async function lookupPlaylist(
         throw new Error("Please paste at most 5 playlist or album links at once.");
       }
 
-      const remaining = 50 - (tracks.length + textEntries.length);
+      const remaining = maxTracks - (tracks.length + textEntries.length);
       if (remaining <= 0) break;
 
       const imported = await importMusicLink(
@@ -608,9 +642,12 @@ export async function lookupPlaylist(
       if (imported.name) {
         importedNames.push(imported.name);
       }
+      if (imported.partialNotice) {
+        partialMessages.push(imported.partialNotice);
+      }
 
       for (const track of imported.tracks) {
-        if (tracks.length + textEntries.length >= 50) break;
+        if (tracks.length + textEntries.length >= maxTracks) break;
         tracks.push(track);
       }
       continue;
@@ -624,7 +661,7 @@ export async function lookupPlaylist(
 
   if (textEntries.length > 0) {
     const resolvedTextTracks: Track[] = new Array(textEntries.length);
-    const concurrency = 5;
+    const concurrency = textEntries.length > 50 ? 8 : 5;
 
     for (let start = 0; start < textEntries.length; start += concurrency) {
       const batch = textEntries.slice(start, start + concurrency);
@@ -637,7 +674,7 @@ export async function lookupPlaylist(
     }
 
     for (const track of resolvedTextTracks) {
-      if (tracks.length >= 50) break;
+      if (tracks.length >= maxTracks) break;
       tracks.push(track);
     }
   }
@@ -676,5 +713,15 @@ export async function lookupPlaylist(
     sourceNote = `Imported from ${labels.join(" & ")} · Matched to full-length YouTube tracks (with 30s preview fallback & local file matching).`;
   }
 
-  return { name, tracks: enrichedTracks, sourceNote };
+  const partialNotice =
+    partialMessages.length > 0
+      ? Array.from(new Set(partialMessages)).join(" ")
+      : undefined;
+
+  return {
+    name,
+    tracks: enrichedTracks,
+    ...(sourceNote ? { sourceNote } : {}),
+    ...(partialNotice ? { partialNotice } : {}),
+  };
 }

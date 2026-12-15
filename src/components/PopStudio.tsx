@@ -122,6 +122,11 @@ import {
   type BetaVinylPromoMode,
 } from "../lib/betaCustomVinyl";
 import {
+  MAX_PLAYLIST_DISC_TRACKS,
+  isPlaylist2026PromoCode,
+  isPlaylistCustomDiscAlbum,
+} from "../lib/playlistCustomDisc";
+import {
   PRESET_SECURITY_QUESTIONS,
   batchReorderCloudCollectedAlbums,
   claimCloudStreakMilestone,
@@ -139,6 +144,7 @@ import {
   isSecurityQuestionVerifiedOnDevice,
   markCloudStarterPlaylistPicked,
   mintCloudBetaCustomVinyl,
+  mintCloudPlaylistDisc,
   purchaseCloudAlbum,
   purchaseCloudSingleTrack,
   recordCloudDailyStoreRefresh,
@@ -271,6 +277,7 @@ import VinylVariantStrip from "./VinylVariantStrip";
 import WeeklyWrappedModal from "./WeeklyWrappedModal";
 import WinterGiftModal from "./WinterGiftModal";
 import BetaVinylCreatorModal from "./BetaVinylCreatorModal";
+import PlaylistDiscCreatorModal from "./PlaylistDiscCreatorModal";
 import BoothNoteLoadingScreen from "./BoothNoteLoadingScreen";
 import YouTubeMonitor, { type YouTubePlayerHandle } from "./YouTubeMonitor";
 import type {
@@ -747,6 +754,11 @@ export default function PopStudio() {
   const [isMintingBetaVinyl, setIsMintingBetaVinyl] = useState(false);
   const [betaMintError, setBetaMintError] = useState<string | null>(null);
   const [betaMintedAlbum, setBetaMintedAlbum] =
+    useState<CollectedAlbum | null>(null);
+  const [isPlaylistCreatorOpen, setIsPlaylistCreatorOpen] = useState(false);
+  const [isMintingPlaylistDisc, setIsMintingPlaylistDisc] = useState(false);
+  const [playlistMintError, setPlaylistMintError] = useState<string | null>(null);
+  const [playlistMintedAlbum, setPlaylistMintedAlbum] =
     useState<CollectedAlbum | null>(null);
   const [activeShelfAlbumId, setActiveShelfAlbumId] = useState<string | null>(
     null,
@@ -1586,7 +1598,10 @@ export default function PopStudio() {
           phaseRef.current = "idle";
           setStudioView("booth");
         } else if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
-          const albumTracks = sanitizePortableTracks(fallbackAlbum.tracks);
+          const albumTracks = sanitizePortableTracks(
+            fallbackAlbum.tracks,
+            isPlaylistCustomDiscAlbum(fallbackAlbum) ? MAX_PLAYLIST_DISC_TRACKS : 50,
+          );
           originalTracksRef.current = albumTracks;
           setActiveShelfAlbumId(fallbackAlbum.id);
           setTracks(albumTracks);
@@ -7275,6 +7290,33 @@ export default function PopStudio() {
       rawCode: string,
     ): Promise<{ ok: boolean; coinsAdded?: number; message: string }> => {
       const code = rawCode.trim();
+      if (isPlaylist2026PromoCode(code)) {
+        setShopError(null);
+        if (
+          studentProfile.playlist2026Used ||
+          collectedAlbumsRef.current.some((album) =>
+            isPlaylistCustomDiscAlbum(album),
+          )
+        ) {
+          return {
+            ok: false,
+            message:
+              "Your exclusive PLAYLIST_2026 disc is already in your collection.",
+          };
+        }
+
+        setPlaylistMintError(null);
+        setPlaylistMintedAlbum(null);
+        setIsPlaylistCreatorOpen(true);
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        const message =
+          "Code PLAYLIST_2026 accepted · Open the Custom Playlist Disc Studio to build your mix!";
+        setNotice(message);
+        return { ok: true, message };
+      }
+
       const betaMode = parseBetaVinylPromoCode(code);
       if (betaMode) {
         setShopError(null);
@@ -7433,6 +7475,55 @@ export default function PopStudio() {
       }
     },
     [isMintingBetaVinyl],
+  );
+
+  const handleMintPlaylistDisc = useCallback(
+    async (params: {
+      title: string;
+      subtitle: string;
+      genre?: string;
+      art: string | null;
+      tracks: Track[];
+      pressing: AlbumPressingSpec;
+    }) => {
+      if (isMintingPlaylistDisc) return;
+      setPlaylistMintError(null);
+      setIsMintingPlaylistDisc(true);
+      try {
+        const res = await mintCloudPlaylistDisc({
+          ...params,
+          currentShelfCount: collectedAlbumsRef.current.length,
+        });
+        setStudentProfile(res.profile);
+        setCollectedAlbums((prev) =>
+          prev.some((a) => a.id === res.album.id)
+            ? prev.map((a) => (a.id === res.album.id ? res.album : a))
+            : [res.album, ...prev],
+        );
+        setPlaylistMintedAlbum(res.album);
+        if (sfxEnabledRef.current) {
+          vinylSfx.playRadioChime({ force: true });
+        }
+        setNotice(
+          `Created "${res.album.title}" (${res.album.trackCount} tracks) on your Record Shelf.`,
+        );
+      } catch (err) {
+        const rawMsg =
+          err instanceof Error
+            ? err.message
+            : "Could not create your Playlist Disc. Please try again.";
+        let msg = rawMsg;
+        if (rawMsg.startsWith("{") && rawMsg.includes("Missing or insufficient permissions")) {
+          msg =
+            "Cloud save was blocked by Firestore security rules. Please deploy the latest firestore.rules to your Firebase database.";
+        }
+        setPlaylistMintError(msg);
+        setShopError(msg);
+      } finally {
+        setIsMintingPlaylistDisc(false);
+      }
+    },
+    [isMintingPlaylistDisc],
   );
 
   const handleOpenShelf = useCallback(() => {
@@ -8019,10 +8110,15 @@ export default function PopStudio() {
       if (isFocusLockedRef.current) return;
       vinylSfx.playCrateShuffle();
 
-      let playableTracks = sanitizePortableTracks(album.tracks);
+      const isPlaylistDisc = isPlaylistCustomDiscAlbum(album);
+      let playableTracks = sanitizePortableTracks(
+        album.tracks,
+        isPlaylistDisc ? MAX_PLAYLIST_DISC_TRACKS : 50,
+      );
       if (playableTracks.length === 0) return;
 
       const needsYtEnrich =
+        !isPlaylistDisc &&
         studioSettingsRef.current.youtubeFullSongs &&
         playableTracks.some((t) => !t.youtubeId);
 
@@ -13923,6 +14019,33 @@ export default function PopStudio() {
           setBetaCreatorMode(null);
           setBetaMintedAlbum(null);
           setBetaMintError(null);
+        }}
+      />
+
+      <PlaylistDiscCreatorModal
+        open={isPlaylistCreatorOpen}
+        savedStations={savedStations}
+        isSubmitting={isMintingPlaylistDisc}
+        errorMessage={playlistMintError}
+        mintedAlbum={playlistMintedAlbum}
+        onMintPlaylistDisc={(payload) => void handleMintPlaylistDisc(payload)}
+        onSpinInBooth={(customAlbum) => {
+          setIsPlaylistCreatorOpen(false);
+          setPlaylistMintedAlbum(null);
+          setPlaylistMintError(null);
+          void handleLoadAlbumInBooth(customAlbum);
+        }}
+        onViewShelf={() => {
+          setIsPlaylistCreatorOpen(false);
+          setPlaylistMintedAlbum(null);
+          setPlaylistMintError(null);
+          handleOpenShelf();
+        }}
+        onClose={() => {
+          if (isMintingPlaylistDisc) return;
+          setIsPlaylistCreatorOpen(false);
+          setPlaylistMintedAlbum(null);
+          setPlaylistMintError(null);
         }}
       />
 
