@@ -9,11 +9,15 @@ import {
 } from "./boothTiming";
 import { getInstantClockWeatherContext } from "./clockWeather";
 
-test("pickRandomBoothNoteScene selects either coffee or vinyl", () => {
-  assert.equal(pickRandomBoothNoteScene(() => 0.1), "coffee");
-  assert.equal(pickRandomBoothNoteScene(() => 0.49), "coffee");
-  assert.equal(pickRandomBoothNoteScene(() => 0.5), "vinyl");
+test("pickRandomBoothNoteScene selects evenly across coffee, study, and vinyl", () => {
+  assert.equal(pickRandomBoothNoteScene(() => 0.0), "coffee");
+  assert.equal(pickRandomBoothNoteScene(() => 0.32), "coffee");
+  assert.equal(pickRandomBoothNoteScene(() => 0.34), "study");
+  assert.equal(pickRandomBoothNoteScene(() => 0.65), "study");
+  assert.equal(pickRandomBoothNoteScene(() => 0.67), "vinyl");
   assert.equal(pickRandomBoothNoteScene(() => 0.99), "vinyl");
+  assert.equal(pickRandomBoothNoteScene(() => 0.1, "coffee"), "study");
+  assert.equal(pickRandomBoothNoteScene(() => 0.9, "coffee"), "vinyl");
 });
 
 test("getInstantClockWeatherContext returns synchronously with valid daypart and label", () => {

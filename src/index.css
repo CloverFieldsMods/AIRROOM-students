@@ -1021,28 +1021,37 @@
   background-color: #343848;
 }
 
-@keyframes note-coffee-sway {
+@keyframes mascot-eye-blink {
+  0%, 42%, 47%, 88%, 93%, 100% {
+    transform: scaleY(1);
+  }
+  44.5%, 90.5% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes mascot-coffee-sway {
   0%, 100% {
-    transform: translateY(0px) rotate(-1.5deg);
+    transform: translateY(0px) rotate(-1.2deg);
   }
   50% {
-    transform: translateY(-4px) rotate(1.5deg);
+    transform: translateY(-3.5px) rotate(1.4deg);
   }
 }
 
-@keyframes note-coffee-mug-sip {
-  0%, 56%, 100% {
+@keyframes mascot-coffee-arm-sip {
+  0%, 50%, 100% {
     transform: translate(0px, 0px) rotate(0deg);
   }
-  70%, 84% {
-    transform: translate(-11px, -16px) rotate(-22deg);
+  66%, 82% {
+    transform: translate(-15px, -16px) rotate(-14deg);
   }
 }
 
-@keyframes note-steam-curl {
+@keyframes mascot-steam-curl {
   0% {
     opacity: 0;
-    transform: translateY(6px) translateX(0px) scaleY(0.85);
+    transform: translateY(5px) translateX(0px) scaleY(0.85);
   }
   30% {
     opacity: 0.72;
@@ -1052,145 +1061,282 @@
   }
   100% {
     opacity: 0;
-    transform: translateY(-14px) translateX(3px) scaleY(1.1);
+    transform: translateY(-13px) translateX(3px) scaleY(1.08);
   }
 }
 
-@keyframes note-eye-blink {
-  0%, 44%, 48%, 90%, 94%, 100% {
-    transform: scaleY(1);
+@keyframes mascot-float-note-bob {
+  0%, 100% {
+    opacity: 0.75;
+    transform: translateY(0px) rotate(-4deg);
   }
-  46%, 92% {
-    transform: scaleY(0.12);
+  50% {
+    opacity: 1;
+    transform: translateY(-6px) rotate(6deg);
   }
 }
 
-@keyframes note-vinyl-bob {
+@keyframes mascot-study-nod {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  35% {
+    transform: translateY(1.6px) rotate(3.2deg);
+  }
+  70% {
+    transform: translateY(-0.5px) rotate(-1.2deg);
+  }
+}
+
+@keyframes mascot-study-scribble {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  20% {
+    transform: translate(6px, -2px) rotate(-8deg);
+  }
+  40% {
+    transform: translate(1px, 2px) rotate(4deg);
+  }
+  60% {
+    transform: translate(7px, -1px) rotate(-7deg);
+  }
+  80% {
+    transform: translate(-2px, 1px) rotate(5deg);
+  }
+}
+
+@keyframes mascot-study-page-turn {
+  0%, 28%, 100% {
+    transform: rotate(0deg) scaleX(1);
+    opacity: 0.96;
+  }
+  56%, 72% {
+    transform: rotate(-13deg) scaleX(0.92) translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes mascot-lamp-breathe {
+  0%, 100% {
+    opacity: 0.11;
+  }
+  50% {
+    opacity: 0.19;
+  }
+}
+
+@keyframes mascot-sparkle-twinkle {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.88) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12) rotate(12deg);
+  }
+}
+
+@keyframes mascot-vinyl-bounce {
   0%, 100% {
     transform: translateY(0px) rotate(0deg);
   }
   45% {
-    transform: translateY(-3px) rotate(2.5deg);
+    transform: translateY(-3.5px) rotate(2.2deg);
   }
   75% {
-    transform: translateY(-1px) rotate(-1.5deg);
+    transform: translateY(-1px) rotate(-1.4deg);
   }
 }
 
-@keyframes note-vinyl-arm-flip {
+@keyframes mascot-vinyl-paw-flip {
   0%, 100% {
     transform: translate(0px, 0px) rotate(0deg);
   }
-  35% {
-    transform: translate(6px, -6px) rotate(-14deg);
+  38% {
+    transform: translate(5px, -5px) rotate(-12deg);
   }
-  65% {
-    transform: translate(2px, -3px) rotate(-4deg);
-  }
-}
-
-@keyframes vinyl-sleeve-flip-front {
-  0%, 16%, 100% {
-    transform: rotate(0deg) translateY(0px);
-  }
-  45%, 64% {
-    transform: rotate(-16deg) translate(-7px, -5px);
+  68% {
+    transform: translate(2px, -2px) rotate(-4deg);
   }
 }
 
-@keyframes vinyl-sleeve-flip-mid {
+@keyframes mascot-sleeve-flip-front {
+  0%, 18%, 100% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  46%, 64% {
+    transform: rotate(-14deg) translate(-7px, -4px);
+  }
+}
+
+@keyframes mascot-sleeve-flip-mid {
   0%, 30%, 100% {
     transform: rotate(0deg) translateY(0px);
   }
   58%, 74% {
-    transform: rotate(-11deg) translate(-4px, -4px);
+    transform: rotate(-10deg) translate(-4px, -3px);
   }
 }
 
-.booth-note-coffee-body {
-  animation: note-coffee-sway 2.8s ease-in-out infinite;
-  transform-origin: 96px 132px;
-  will-change: transform;
+@keyframes mascot-disc-peek-up {
+  0%, 24%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50%, 66% {
+    transform: translateY(-7px) rotate(-8deg);
+  }
 }
 
-.booth-note-coffee-mug {
-  animation: note-coffee-mug-sip 3.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  transform-origin: 130px 104px;
-  will-change: transform;
-}
-
-.booth-note-steam-1 {
-  animation: note-steam-curl 2.4s ease-out infinite;
-  will-change: transform, opacity;
-}
-
-.booth-note-steam-2 {
-  animation: note-steam-curl 2.4s ease-out 0.8s infinite;
-  will-change: transform, opacity;
-}
-
-.booth-note-steam-3 {
-  animation: note-steam-curl 2.4s ease-out 1.6s infinite;
-  will-change: transform, opacity;
-}
-
-.booth-note-eyes {
-  animation: note-eye-blink 4.2s ease-in-out infinite;
+.mascot-eyes {
+  animation: mascot-eye-blink 4.2s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
   will-change: transform;
 }
 
-.booth-note-vinyl-body {
-  animation: note-vinyl-bob 2.2s ease-in-out infinite;
-  transform-origin: 68px 132px;
+.mascot-coffee-body {
+  animation: mascot-coffee-sway 2.8s ease-in-out infinite;
+  transform-origin: 88px 148px;
   will-change: transform;
 }
 
-.booth-note-vinyl-arm {
-  animation: note-vinyl-arm-flip 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  transform-origin: 86px 102px;
+.mascot-coffee-arm-mug {
+  animation: mascot-coffee-arm-sip 3.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transform-origin: 112px 124px;
   will-change: transform;
 }
 
-.booth-vinyl-sleeve-front {
-  animation: vinyl-sleeve-flip-front 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  transform-origin: 142px 136px;
+.mascot-steam-1 {
+  animation: mascot-steam-curl 2.4s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.mascot-steam-2 {
+  animation: mascot-steam-curl 2.4s ease-out 0.8s infinite;
+  will-change: transform, opacity;
+}
+
+.mascot-steam-3 {
+  animation: mascot-steam-curl 2.4s ease-out 1.6s infinite;
+  will-change: transform, opacity;
+}
+
+.mascot-float-note {
+  animation: mascot-float-note-bob 3s ease-in-out infinite;
+  transform-origin: 144px 41px;
+  will-change: transform, opacity;
+}
+
+.mascot-study-body {
+  animation: mascot-coffee-sway 3.2s ease-in-out infinite;
+  transform-origin: 97px 148px;
   will-change: transform;
 }
 
-.booth-vinyl-sleeve-mid {
-  animation: vinyl-sleeve-flip-mid 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  transform-origin: 148px 136px;
+.mascot-study-head {
+  animation: mascot-study-nod 2.8s ease-in-out infinite;
+  transform-origin: 98px 125px;
   will-change: transform;
 }
 
-[data-page-hidden="1"] .booth-note-coffee-body,
-[data-page-hidden="1"] .booth-note-coffee-mug,
-[data-page-hidden="1"] .booth-note-steam-1,
-[data-page-hidden="1"] .booth-note-steam-2,
-[data-page-hidden="1"] .booth-note-steam-3,
-[data-page-hidden="1"] .booth-note-eyes,
-[data-page-hidden="1"] .booth-note-vinyl-body,
-[data-page-hidden="1"] .booth-note-vinyl-arm,
-[data-page-hidden="1"] .booth-vinyl-sleeve-front,
-[data-page-hidden="1"] .booth-vinyl-sleeve-mid {
+.mascot-study-pencil {
+  animation: mascot-study-scribble 2s ease-in-out infinite;
+  transform-origin: 122px 125px;
+  will-change: transform;
+}
+
+.mascot-study-page {
+  animation: mascot-study-page-turn 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: 164px 136px;
+  will-change: transform, opacity;
+}
+
+.mascot-lamp-glow {
+  animation: mascot-lamp-breathe 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.mascot-study-sparkle {
+  animation: mascot-sparkle-twinkle 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.mascot-vinyl-body {
+  animation: mascot-vinyl-bounce 2.2s ease-in-out infinite;
+  transform-origin: 72px 148px;
+  will-change: transform;
+}
+
+.mascot-vinyl-paw {
+  animation: mascot-vinyl-paw-flip 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transform-origin: 95px 122px;
+  will-change: transform;
+}
+
+.mascot-crate-sleeve-front {
+  animation: mascot-sleeve-flip-front 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: 151px 129px;
+  will-change: transform;
+}
+
+.mascot-crate-sleeve-mid {
+  animation: mascot-sleeve-flip-mid 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: 164px 124px;
+  will-change: transform;
+}
+
+.mascot-disc-peek {
+  animation: mascot-disc-peek-up 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: 151px 65px;
+  will-change: transform;
+}
+
+[data-page-hidden="1"] .mascot-eyes,
+[data-page-hidden="1"] .mascot-coffee-body,
+[data-page-hidden="1"] .mascot-coffee-arm-mug,
+[data-page-hidden="1"] .mascot-steam-1,
+[data-page-hidden="1"] .mascot-steam-2,
+[data-page-hidden="1"] .mascot-steam-3,
+[data-page-hidden="1"] .mascot-float-note,
+[data-page-hidden="1"] .mascot-study-body,
+[data-page-hidden="1"] .mascot-study-head,
+[data-page-hidden="1"] .mascot-study-pencil,
+[data-page-hidden="1"] .mascot-study-page,
+[data-page-hidden="1"] .mascot-lamp-glow,
+[data-page-hidden="1"] .mascot-study-sparkle,
+[data-page-hidden="1"] .mascot-vinyl-body,
+[data-page-hidden="1"] .mascot-vinyl-paw,
+[data-page-hidden="1"] .mascot-crate-sleeve-front,
+[data-page-hidden="1"] .mascot-crate-sleeve-mid,
+[data-page-hidden="1"] .mascot-disc-peek {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .booth-note-coffee-body,
-  .booth-note-coffee-mug,
-  .booth-note-steam-1,
-  .booth-note-steam-2,
-  .booth-note-steam-3,
-  .booth-note-eyes,
-  .booth-note-vinyl-body,
-  .booth-note-vinyl-arm,
-  .booth-vinyl-sleeve-front,
-  .booth-vinyl-sleeve-mid {
+  .mascot-eyes,
+  .mascot-coffee-body,
+  .mascot-coffee-arm-mug,
+  .mascot-steam-1,
+  .mascot-steam-2,
+  .mascot-steam-3,
+  .mascot-float-note,
+  .mascot-study-body,
+  .mascot-study-head,
+  .mascot-study-pencil,
+  .mascot-study-page,
+  .mascot-lamp-glow,
+  .mascot-study-sparkle,
+  .mascot-vinyl-body,
+  .mascot-vinyl-paw,
+  .mascot-crate-sleeve-front,
+  .mascot-crate-sleeve-mid,
+  .mascot-disc-peek {
     animation: none !important;
   }
 }
+
 
 

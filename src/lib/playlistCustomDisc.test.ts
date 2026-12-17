@@ -7,6 +7,8 @@ import {
   PLAYLIST_2026_ALBUM_ID,
   PLAYLIST_2026_COLLECTION_ID,
   TRACK_CHUNK_SIZE,
+  applyPlaylistCustomCoverToTrack,
+  applyPlaylistCustomCoverToTracks,
   buildPlaylistCustomAlbum,
   dedupeTrackListPreserveOrder,
   extractUniquePlaylistArtwork,
@@ -15,6 +17,7 @@ import {
   isPlaylist2026PromoCode,
   isPlaylistCustomDiscAlbum,
   mergeTracksUnique,
+  resolvePlaylistDiscCoverForTrack,
   sanitizePlaylistCoverArt,
   splitTracksForFirestore,
   stitchAlbumTracks,
@@ -189,3 +192,45 @@ test("buildPlaylistCustomAlbum and sanitizeCollectedAlbum protect normal 50-trac
   assert.equal(sanitizedNormal.trackCount, 50);
   assert.equal(sanitizedNormal.totalAlbumTracks, 50);
 });
+
+test("PLAYLIST_2026 custom vinyl cover overrides per-song covers in the Booth without mutating stored tracks", () => {
+  const song1 = makeTrack(1, { art: "https://example.com/song-1.jpg" });
+  const song2 = makeTrack(2, { art: "https://example.com/song-2.jpg" });
+  const autoDjOutsideTrack = makeTrack(99, { art: "https://example.com/outside-dj.jpg" });
+  const customCover = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4";
+
+  const customAlbum = buildPlaylistCustomAlbum({
+    uid: "user-abc",
+    title: "Late Night Focus",
+    subtitle: "Custom LP",
+    art: customCover,
+    tracks: [song1, song2],
+    pressing: CLASSIC_BLACK_PRESSING,
+    shelfOrder: 0,
+  });
+
+  // Stored tracks retain their original song art
+  assert.equal(customAlbum.tracks[0]?.art, "https://example.com/song-1.jpg");
+  assert.equal(customAlbum.tracks[1]?.art, "https://example.com/song-2.jpg");
+
+  // Booth resolution applies the custom vinyl cover to tracks on the disc
+  assert.equal(resolvePlaylistDiscCoverForTrack(song1, customAlbum), customCover);
+  const boothTrack1 = applyPlaylistCustomCoverToTrack(song1, customAlbum);
+  assert.equal(boothTrack1?.art, customCover);
+  assert.equal(boothTrack1?.title, song1.title);
+  assert.equal(song1.art, "https://example.com/song-1.jpg");
+
+  const boothQueue = applyPlaylistCustomCoverToTracks(
+    [song1, song2, autoDjOutsideTrack],
+    customAlbum,
+  );
+  assert.equal(boothQueue[0]?.art, customCover);
+  assert.equal(boothQueue[1]?.art, customCover);
+  // Later Auto-DJ songs outside PLAYLIST_2026 keep their own cover art
+  assert.equal(boothQueue[2]?.art, "https://example.com/outside-dj.jpg");
+
+  // Standard shelf albums are unchanged
+  const standardAlbum = { ...customAlbum, id: "album-regular", collectionId: "999" };
+  assert.equal(resolvePlaylistDiscCoverForTrack(song1, standardAlbum), song1.art);
+});
+

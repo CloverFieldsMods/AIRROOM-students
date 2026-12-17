@@ -4,7 +4,13 @@ import {
 } from "./apiClient";
 import type { BanterTurn, BreakKind, BreakSource } from "../types";
 
-export type BoothNoteScene = "coffee" | "vinyl";
+export type BoothNoteScene = "coffee" | "study" | "vinyl";
+
+export const BOOTH_NOTE_SCENES: readonly BoothNoteScene[] = [
+  "coffee",
+  "study",
+  "vinyl",
+] as const;
 
 export const BOOTH_BANTER_LIVE_BUDGET_MS = 7200;
 export const BOOTH_BANTER_PREFETCH_BUDGET_MS = 13000;
@@ -18,8 +24,16 @@ export interface ResolvedBoothBreak {
   ttsError?: string;
 }
 
-export function pickRandomBoothNoteScene(randomFn = Math.random): BoothNoteScene {
-  return randomFn() < 0.5 ? "coffee" : "vinyl";
+export function pickRandomBoothNoteScene(
+  randomFn = Math.random,
+  avoidScene?: BoothNoteScene | null,
+): BoothNoteScene {
+  const pool = avoidScene
+    ? BOOTH_NOTE_SCENES.filter((scene) => scene !== avoidScene)
+    : BOOTH_NOTE_SCENES;
+  const r = Math.min(0.999999, Math.max(0, randomFn()));
+  const idx = Math.floor(r * pool.length);
+  return pool[idx] ?? pool[0];
 }
 
 export function buildInstantCachedBreak(
@@ -39,8 +53,10 @@ export async function awaitBreakWithDeadline(
   pendingPromise: Promise<ResolvedBoothBreak | null>,
   fallbackParams: InstantHostBreakParams,
   deadlineMs = BOOTH_BANTER_LIVE_BUDGET_MS,
+  maxCapMs = 22000,
 ): Promise<ResolvedBoothBreak> {
-  const safeDeadline = Math.max(50, Math.min(9000, deadlineMs));
+  const safeCap = Math.max(250, maxCapMs);
+  const safeDeadline = Math.max(50, Math.min(safeCap, deadlineMs));
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   try {

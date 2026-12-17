@@ -32,7 +32,9 @@ export function isPlaylist2026PromoCode(rawCode: string): boolean {
 
 export function isPlaylistCustomDiscAlbum(
   album:
-    | Pick<CollectedAlbum, "id" | "collectionId" | "source">
+    | (Pick<CollectedAlbum, "id" | "collectionId"> & {
+        source?: CollectedAlbum["source"];
+      })
     | null
     | undefined,
 ): boolean {
@@ -320,3 +322,65 @@ export function buildPlaylistCustomAlbum(params: {
     purchasedAtMs: Date.now(),
   };
 }
+
+function isTrackOnPlaylistDisc(
+  album: Pick<CollectedAlbum, "tracks">,
+  track: Pick<Track, "id" | "title">,
+): boolean {
+  if (!Array.isArray(album.tracks) || album.tracks.length === 0) return true;
+  const targetTitle = track.title.trim().toLowerCase();
+  return album.tracks.some((owned) => {
+    if (owned.id === track.id) return true;
+    return targetTitle.length > 0 && owned.title.trim().toLowerCase() === targetTitle;
+  });
+}
+
+export function resolvePlaylistDiscCoverForTrack(
+  track: Track | null | undefined,
+  album: Pick<CollectedAlbum, "id" | "collectionId" | "art" | "tracks"> | null | undefined,
+): string | null {
+  if (!track) return null;
+  if (!album || !isPlaylistCustomDiscAlbum(album)) {
+    return track.art ?? null;
+  }
+  const customCover = sanitizePlaylistCoverArt(album.art);
+  if (!customCover) {
+    return track.art ?? null;
+  }
+  if (!isTrackOnPlaylistDisc(album, track)) {
+    return track.art ?? null;
+  }
+  return customCover;
+}
+
+export function applyPlaylistCustomCoverToTrack(
+  track: Track | null | undefined,
+  album: Pick<CollectedAlbum, "id" | "collectionId" | "art" | "tracks"> | null | undefined,
+): Track | null {
+  if (!track) return null;
+  const resolvedArt = resolvePlaylistDiscCoverForTrack(track, album);
+  if (resolvedArt === (track.art ?? null)) {
+    return track;
+  }
+  return {
+    ...track,
+    art: resolvedArt,
+  };
+}
+
+export function applyPlaylistCustomCoverToTracks(
+  tracks: readonly Track[],
+  album: Pick<CollectedAlbum, "id" | "collectionId" | "art" | "tracks"> | null | undefined,
+): Track[] {
+  if (!album || !isPlaylistCustomDiscAlbum(album) || !sanitizePlaylistCoverArt(album.art)) {
+    return tracks as Track[];
+  }
+  let changed = false;
+  const next = tracks.map((track) => {
+    const updated = applyPlaylistCustomCoverToTrack(track, album) ?? track;
+    if (updated !== track) changed = true;
+    return updated;
+  });
+  return changed ? next : (tracks as Track[]);
+}
+

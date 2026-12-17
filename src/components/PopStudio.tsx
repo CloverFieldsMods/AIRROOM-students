@@ -123,6 +123,8 @@ import {
 } from "../lib/betaCustomVinyl";
 import {
   MAX_PLAYLIST_DISC_TRACKS,
+  applyPlaylistCustomCoverToTrack,
+  applyPlaylistCustomCoverToTracks,
   isPlaylist2026PromoCode,
   isPlaylistCustomDiscAlbum,
 } from "../lib/playlistCustomDisc";
@@ -193,8 +195,16 @@ import {
 } from "../lib/studyStreaks";
 import {
   getInstantClockWeatherContext,
+  warmClockWeatherAsync,
   warmClockWeatherInBackground,
 } from "../lib/clockWeather";
+import {
+  preloadImageUrl,
+  preloadImageUrls,
+  updateLoadingTask,
+  waitForDocumentFonts,
+  type LoadingTaskItem,
+} from "../lib/loadingScreen";
 import {
   computeCassetteSplit,
   getCassetteSideForIndex,
@@ -763,6 +773,8 @@ export default function PopStudio() {
   const [activeShelfAlbumId, setActiveShelfAlbumId] = useState<string | null>(
     null,
   );
+  const activeShelfAlbumIdRef = useRef<string | null>(activeShelfAlbumId);
+  activeShelfAlbumIdRef.current = activeShelfAlbumId;
   const [safetyPausePrompt, setSafetyPausePrompt] = useState<{
     reason: "headphones-disconnected" | "test";
     resumeBoothAudio: boolean;
@@ -915,6 +927,30 @@ export default function PopStudio() {
     pickRandomBoothNoteScene(),
   );
   const [isInitialBoothLoading, setIsInitialBoothLoading] = useState(false);
+  const [isBootWorkspaceLoading, setIsBootWorkspaceLoading] = useState(true);
+  const [bootLoadingTasks, setBootLoadingTasks] = useState<LoadingTaskItem[]>([
+    {
+      id: "session",
+      label: "Signing in & loading student desk",
+      status: "active",
+      weight: 2,
+    },
+    {
+      id: "environment",
+      label: "Loading studio typography & local clock",
+      status: "pending",
+      weight: 1,
+    },
+    {
+      id: "workspace",
+      label: "Preparing records, vinyl pressings & audio",
+      status: "pending",
+      weight: 2,
+    },
+  ]);
+  const [boothLoadingTasks, setBoothLoadingTasks] = useState<LoadingTaskItem[]>([]);
+  const bootPrepTokenRef = useRef(0);
+  const boothPrepTokenRef = useRef(0);
   useEffect(() => {
     warmClockWeatherInBackground();
   }, []);
@@ -1586,6 +1622,7 @@ export default function PopStudio() {
           resolvedAlbums.find((a) => a.isPinned) ?? resolvedAlbums[0];
         if (starterStation && starterStation.tracks.length > 0) {
           originalTracksRef.current = starterStation.tracks;
+          activeShelfAlbumIdRef.current = null;
           setActiveShelfAlbumId(null);
           setTracks(starterStation.tracks);
           tracksRef.current = starterStation.tracks;
@@ -1603,6 +1640,7 @@ export default function PopStudio() {
             isPlaylistCustomDiscAlbum(fallbackAlbum) ? MAX_PLAYLIST_DISC_TRACKS : 50,
           );
           originalTracksRef.current = albumTracks;
+          activeShelfAlbumIdRef.current = fallbackAlbum.id;
           setActiveShelfAlbumId(fallbackAlbum.id);
           setTracks(albumTracks);
           tracksRef.current = albumTracks;
@@ -1623,6 +1661,167 @@ export default function PopStudio() {
     [],
   );
 
+  const ensureTrackPressingLoaded = useCallback(async (track: Track) => {
+    const getAlbumKey = (t: Track) =>
+      `${t.artist.trim().toLowerCase()}|${(t.album || t.title).trim().toLowerCase()}`;
+    const isUsefulDiscInfo = (raw: unknown): raw is DiscArtInfo => {
+      if (!raw || typeof raw !== "object") return false;
+      const info = raw as DiscArtInfo;
+      return Boolean(
+        info.source ||
+          info.discArtUrl ||
+          info.vinylColorHex ||
+          info.pressingType ||
+          (Array.isArray(info.variants) && info.variants.length > 0),
+      );
+    };
+    const mergeDiscInfoWaves = (
+      fastInfo: DiscArtInfo | null,
+      deepInfo: DiscArtInfo,
+    ): DiscArtInfo => {
+      if (!fastInfo) return deepInfo;
+      const combinedVariants = [
+        ...(Array.isArray(fastInfo.variants) ? fastInfo.variants : []),
+        ...(Array.isArray(deepInfo.variants) ? deepInfo.variants : []),
+      ];
+      return {
+        ...deepInfo,
+        discArtUrl: deepInfo.discArtUrl ?? fastInfo.discArtUrl ?? null,
+        pressingPhotoUrl:
+          deepInfo.pressingPhotoUrl ?? fastInfo.pressingPhotoUrl ?? null,
+        vinylColorHex: deepInfo.vinylColorHex ?? fastInfo.vinylColorHex ?? null,
+        vinylSecondaryHex:
+          deepInfo.vinylSecondaryHex ?? fastInfo.vinylSecondaryHex ?? null,
+        vinylColorLabel:
+          deepInfo.vinylColorLabel ?? fastInfo.vinylColorLabel ?? null,
+        pressingType: deepInfo.pressingType ?? fastInfo.pressingType ?? null,
+        pressingFormat:
+          deepInfo.pressingFormat ?? fastInfo.pressingFormat ?? null,
+        source: deepInfo.source ?? fastInfo.source ?? null,
+        variants: combinedVariants.length > 0 ? combinedVariants : undefined,
+      };
+    };
+    const applyAlbumInfoToTracks = (albumKey: string, info: DiscArtInfo) => {
+      const matchingIds = tracksRef.current
+        .filter((t) => getAlbumKey(t) === albumKey)
+        .map((t) => t.id);
+      if (matchingIds.length === 0) return;
+      setDiscInfoByTrackId((prev) => {
+        const next = { ...prev };
+        for (const id of matchingIds) {
+          next[id] = info;
+        }
+        return next;
+      });
+    };
+
+    const albumKey = getAlbumKey(track);
+    const cachedAlbum = discInfoByAlbumKeyRef.current.get(albumKey);
+    if (
+      cachedAlbum?.isFull &&
+      Date.now() - cachedAlbum.fetchedAt < 15 * 60_000
+    ) {
+      if (!discInfoByTrackIdRef.current[track.id]) {
+        applyAlbumInfoToTracks(albumKey, cachedAlbum.info);
+      }
+      return;
+    }
+
+    if (cachedAlbum?.info && !discInfoByTrackIdRef.current[track.id]) {
+      applyAlbumInfoToTracks(albumKey, cachedAlbum.info);
+    }
+
+    attemptedDiscArtRef.current.set(albumKey, Date.now());
+    setIsLoadingDiscArtTrackId(track.id);
+
+    const raceTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
+      Promise.race([
+        promise.catch(() => null),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ms)),
+      ]);
+
+    try {
+      let fastInfo: DiscArtInfo | null = cachedAlbum?.info ?? null;
+      if (!fastInfo) {
+        const fastRaw = await raceTimeout(
+          lookupDiscArtSmart({
+            artist: track.artist,
+            title: track.title,
+            album: track.album || "",
+            fast: true,
+          }),
+          3500,
+        );
+        if (isUsefulDiscInfo(fastRaw)) {
+          fastInfo = fastRaw;
+          discInfoByAlbumKeyRef.current.set(albumKey, {
+            info: fastRaw,
+            isFull: false,
+            fetchedAt: Date.now(),
+          });
+          applyAlbumInfoToTracks(albumKey, fastRaw);
+        }
+      }
+
+      const deepRaw = await raceTimeout(
+        lookupDiscArtSmart({
+          artist: track.artist,
+          title: track.title,
+          album: track.album || "",
+          fast: false,
+        }),
+        6000,
+      );
+      if (isUsefulDiscInfo(deepRaw)) {
+        const merged = mergeDiscInfoWaves(fastInfo, deepRaw);
+        discInfoByAlbumKeyRef.current.set(albumKey, {
+          info: merged,
+          isFull: true,
+          fetchedAt: Date.now(),
+        });
+        applyAlbumInfoToTracks(albumKey, merged);
+      } else if (fastInfo) {
+        discInfoByAlbumKeyRef.current.set(albumKey, {
+          info: fastInfo,
+          isFull: true,
+          fetchedAt: Date.now(),
+        });
+      }
+    } finally {
+      setIsLoadingDiscArtTrackId((prev) => (prev === track.id ? null : prev));
+    }
+  }, []);
+
+  const prepareBootWorkspaceRef = useRef<
+    (_payload?: AccountHydrationPayload) => Promise<void>
+  >(async () => {});
+
+  const finishBootLoadingUnauthenticated = useCallback(async () => {
+    const token = (bootPrepTokenRef.current += 1);
+    setBootLoadingTasks([
+      {
+        id: "session",
+        label: "Signing in & loading student desk",
+        status: "done",
+        weight: 2,
+      },
+      {
+        id: "environment",
+        label: "Loading studio typography & local clock",
+        status: "active",
+        weight: 1,
+      },
+    ]);
+    await waitForDocumentFonts(1500);
+    if (bootPrepTokenRef.current !== token) return;
+    setBootLoadingTasks((prev) =>
+      updateLoadingTask(prev, "environment", "done"),
+    );
+    await new Promise((r) => window.setTimeout(r, 140));
+    if (bootPrepTokenRef.current !== token) return;
+    setIsBootWorkspaceLoading(false);
+  }, []);
+
   // Subscribe to Firebase Auth state (or restore Local Guest Mode / ?autostart=1)
   useEffect(() => {
     let cancelled = false;
@@ -1642,6 +1841,7 @@ export default function PopStudio() {
             setAuthUser(null);
             setIsLoadingCollectedAlbums(false);
             setAuthReady(true);
+            await finishBootLoadingUnauthenticated();
             return;
           }
 
@@ -1655,15 +1855,25 @@ export default function PopStudio() {
             setAuthUser(null);
             setIsLoadingCollectedAlbums(false);
             setAuthReady(true);
+            await finishBootLoadingUnauthenticated();
             return;
           }
 
           setPendingSecurityPrompt(null);
           setIsLoadingCollectedAlbums(true);
+          setBootLoadingTasks((prev) =>
+            updateLoadingTask(
+              prev,
+              "session",
+              "active",
+              "Syncing student profile, shelf & stations",
+            ),
+          );
           const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
           if (cancelled) return;
           applyAccountHydration(hydration, false);
           setAuthReady(true);
+          await prepareBootWorkspaceRef.current(hydration);
         })().catch((err) => {
           if (cancelled) return;
           setIsLoadingCollectedAlbums(false);
@@ -1673,6 +1883,7 @@ export default function PopStudio() {
               : "Could not load your student account.",
           );
           setAuthReady(true);
+          setIsBootWorkspaceLoading(false);
         });
         return;
       }
@@ -1687,6 +1898,7 @@ export default function PopStudio() {
         const guestHydration = hydrateGuestStudentAccount();
         applyAccountHydration(guestHydration, false);
         setAuthReady(true);
+        void prepareBootWorkspaceRef.current(guestHydration);
         return;
       }
 
@@ -1694,13 +1906,14 @@ export default function PopStudio() {
       setAuthUser(null);
       setIsLoadingCollectedAlbums(false);
       setAuthReady(true);
+      void finishBootLoadingUnauthenticated();
     });
 
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, [applyAccountHydration]);
+  }, [applyAccountHydration, finishBootLoadingUnauthenticated]);
 
   // Live-sync student profile document from Firestore when signed in with Firebase
   const authUid = authUser?.uid ?? null;
@@ -4062,10 +4275,262 @@ export default function PopStudio() {
           ? "station-id"
           : "break";
 
-      if (
+      const wantsBanterHere =
         (allowBanter && shouldPlayBanter(playableIndex, modeRef.current, list)) ||
-        Boolean(matchedCallIn)
-      ) {
+        Boolean(matchedCallIn);
+      const showInitialLoadingOverlay =
+        isShowOpening && shownInitialLoaderSessionRef.current !== activeSession;
+
+      const fireOpeningTransitionSfx = () => {
+        const useIntroSfxNow =
+          sfxEnabledRef.current && studioSettingsRef.current.sfxIntroEnabled;
+        const useChimeSfxNow =
+          sfxEnabledRef.current && studioSettingsRef.current.sfxChimeEnabled;
+        const isHypeMilestone =
+          !isShowOpening &&
+          !isStationIdHere &&
+          playableIndex > 0 &&
+          playableIndex % 4 === 0;
+
+        if (isShowOpening) {
+          if (useIntroSfxNow) {
+            appendRecordedSegment({
+              kind: "sfx-intro",
+              label: "Show Intro Jingle",
+            });
+            vinylSfx.playShowIntro();
+          } else {
+            triggerBroadcastSfx("sweep", {
+              duck: false,
+              label: "Show Opening Sweep",
+            });
+          }
+        } else if (Boolean(matchedCallIn) || isHypeMilestone) {
+          const firedAirhorn = triggerBroadcastSfx("airhorn", {
+            duck: false,
+            label: matchedCallIn
+              ? "Call-In Shoutout Airhorn"
+              : "Broadcast Milestone Airhorn",
+          });
+          if (!firedAirhorn && useChimeSfxNow) {
+            appendRecordedSegment({
+              kind: "sfx-chime",
+              label: "Studio Chime",
+            });
+            vinylSfx.playRadioChime();
+          }
+        } else if (isStationIdHere) {
+          const firedSweep = triggerBroadcastSfx("sweep", {
+            duck: false,
+            label: "Station ID Sweep",
+          });
+          if (!firedSweep && useChimeSfxNow) {
+            appendRecordedSegment({
+              kind: "sfx-chime",
+              label: "Studio Chime",
+            });
+            vinylSfx.playRadioChime();
+          }
+        } else if (useChimeSfxNow) {
+          appendRecordedSegment({
+            kind: "sfx-chime",
+            label: "Studio Chime",
+          });
+          vinylSfx.playRadioChime();
+        }
+      };
+
+      const prepareOpeningAssetsInLoader = async (
+        withHostBanterTask: boolean,
+        breakLoader?: () => Promise<CachedBreak | null>,
+      ): Promise<{ breakData: CachedBreak | null; attemptedTts: boolean }> => {
+        const loaderToken = (boothPrepTokenRef.current += 1);
+        shownInitialLoaderSessionRef.current = activeSession;
+        const initialTasks: LoadingTaskItem[] = [
+          {
+            id: "artwork",
+            label: "Loading cover art & studio palette",
+            status: "active",
+            weight: 1,
+          },
+          {
+            id: "pressings",
+            label: "Loading vinyl pressings & edition details",
+            status: "active",
+            weight: 2,
+          },
+          {
+            id: "audio",
+            label: "Cueing track audio & local desk clock",
+            status: "active",
+            weight: 2,
+          },
+          ...(withHostBanterTask
+            ? [
+                {
+                  id: "hosts",
+                  label: "Writing & voicing host opening",
+                  status: "active" as const,
+                  weight: 3,
+                },
+              ]
+            : []),
+        ];
+        setInitialBoothScene((prev) =>
+          pickRandomBoothNoteScene(Math.random, prev),
+        );
+        setBoothLoadingTasks(initialTasks);
+        setIsInitialBoothLoading(true);
+
+        const raceCap = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+          Promise.race([
+            p.catch(() => null),
+            new Promise<null>((resolve) =>
+              window.setTimeout(() => resolve(null), ms),
+            ),
+          ]);
+
+        let resolvedBreak: CachedBreak | null = null;
+        let attemptedTts = false;
+
+        try {
+          const artworkPromise = (async () => {
+            if (nextTrack.art) {
+              await Promise.all([
+                preloadImageUrl(nextTrack.art, 4500),
+                raceCap(extractAlbumPalette(nextTrack.art), 2500),
+              ]);
+            }
+            if (boothPrepTokenRef.current === loaderToken) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "artwork", "done"),
+              );
+            }
+          })();
+
+          const pressingsPromise = (async () => {
+            await ensureTrackPressingLoaded(nextTrack);
+            if (boothPrepTokenRef.current === loaderToken) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "pressings", "done"),
+              );
+            }
+          })();
+
+          const audioPromise = (async () => {
+            const useFullSongsNow =
+              studioSettingsRef.current.youtubeFullSongs ||
+              tunedRoomIdRef.current !== null;
+            await Promise.all([
+              warmClockWeatherAsync(2500),
+              !nextTrack.isLocalFile &&
+              useFullSongsNow &&
+              !nextTrack.youtubeId
+                ? raceCap(resolveYoutubeForTrack(nextTrack), 5000)
+                : Promise.resolve(null),
+              nextTrack.preview
+                ? raceCap(analyzeAndPrepareTrackAudio(nextTrack), 4500)
+                : Promise.resolve(null),
+            ]);
+            if (boothPrepTokenRef.current === loaderToken) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "audio", "done"),
+              );
+            }
+          })();
+
+          const hostsPromise =
+            withHostBanterTask && breakLoader
+              ? (async () => {
+                  let result = await breakLoader();
+                  if (
+                    sessionIdRef.current === activeSession &&
+                    result &&
+                    !result.audioUrl &&
+                    result.turns.length > 0 &&
+                    !matchedCallIn?.audioDataUrl
+                  ) {
+                    attemptedTts = true;
+                    if (boothPrepTokenRef.current === loaderToken) {
+                      setBoothLoadingTasks((prev) =>
+                        updateLoadingTask(
+                          prev,
+                          "hosts",
+                          "active",
+                          "Voicing host opening",
+                        ),
+                      );
+                    }
+                    const ttsRes = await raceCap(
+                      synthesizeBreakAudioSmart(
+                        result.turns,
+                        hostsRef.current,
+                        studioSettingsRef.current.hostFormat,
+                        9000,
+                      ),
+                      9500,
+                    );
+                    if (
+                      sessionIdRef.current === activeSession &&
+                      ttsRes?.audio &&
+                      ttsRes.mimeType
+                    ) {
+                      let url: string | null = await raceCap(
+                        masterVoiceAudioToBlobUrl(
+                          ttsRes.audio,
+                          ttsRes.mimeType,
+                        ),
+                        2200,
+                      );
+                      if (!url) {
+                        url = base64ToRawBlobUrl(ttsRes.audio, ttsRes.mimeType);
+                      }
+                      if (url) {
+                        objectUrlsRef.current.push(url);
+                        result = {
+                          ...result,
+                          audioUrl: url,
+                          ...(ttsRes.ttsError
+                            ? { ttsError: ttsRes.ttsError }
+                            : {}),
+                        };
+                      }
+                    } else if (ttsRes?.ttsError) {
+                      result = { ...result, ttsError: ttsRes.ttsError };
+                    }
+                  }
+                  resolvedBreak = result;
+                  if (boothPrepTokenRef.current === loaderToken) {
+                    setBoothLoadingTasks((prev) =>
+                      updateLoadingTask(prev, "hosts", "done"),
+                    );
+                  }
+                })()
+              : Promise.resolve();
+
+          await Promise.all([
+            artworkPromise,
+            pressingsPromise,
+            audioPromise,
+            hostsPromise,
+          ]);
+
+          if (
+            sessionIdRef.current === activeSession &&
+            boothPrepTokenRef.current === loaderToken
+          ) {
+            await new Promise((r) => window.setTimeout(r, 220));
+          }
+        } finally {
+          if (boothPrepTokenRef.current === loaderToken) {
+            setIsInitialBoothLoading(false);
+          }
+        }
+
+        return { breakData: resolvedBreak, attemptedTts };
+      };
+
+      if (wantsBanterHere) {
         const wasPlayingMusic =
           phaseRef.current === "playing-track" && isPlayingRef.current;
         const transitionStart = performance.now();
@@ -4138,84 +4603,17 @@ export default function PopStudio() {
           setCallInQueue(updatedCallIns);
         }
 
-        // Cue Show Intro jingle on show open, airhorn on hype transitions, sweep on Station IDs, or studio chime
         const useIntroSfx =
           sfxEnabledRef.current && studioSettingsRef.current.sfxIntroEnabled;
-        const useChimeSfx =
-          sfxEnabledRef.current && studioSettingsRef.current.sfxChimeEnabled;
-        const isHypeMilestone =
-          !isShowOpening &&
-          !isStationIdHere &&
-          playableIndex > 0 &&
-          playableIndex % 4 === 0;
 
-        if (isShowOpening) {
-          if (useIntroSfx) {
-            appendRecordedSegment({
-              kind: "sfx-intro",
-              label: "Show Intro Jingle",
-            });
-            vinylSfx.playShowIntro();
-          } else {
-            triggerBroadcastSfx("sweep", {
-              duck: false,
-              label: "Show Opening Sweep",
-            });
-          }
-        } else if (Boolean(matchedCallIn) || isHypeMilestone) {
-          const firedAirhorn = triggerBroadcastSfx("airhorn", {
-            duck: false,
-            label: matchedCallIn
-              ? "Call-In Shoutout Airhorn"
-              : "Broadcast Milestone Airhorn",
-          });
-          if (!firedAirhorn && useChimeSfx) {
-            appendRecordedSegment({
-              kind: "sfx-chime",
-              label: "Studio Chime",
-            });
-            vinylSfx.playRadioChime();
-          }
-        } else if (isStationIdHere) {
-          const firedSweep = triggerBroadcastSfx("sweep", {
-            duck: false,
-            label: "Station ID Sweep",
-          });
-          if (!firedSweep && useChimeSfx) {
-            appendRecordedSegment({
-              kind: "sfx-chime",
-              label: "Studio Chime",
-            });
-            vinylSfx.playRadioChime();
-          }
-        } else if (useChimeSfx) {
-          appendRecordedSegment({
-            kind: "sfx-chime",
-            label: "Studio Chime",
-          });
-          vinylSfx.playRadioChime();
+        if (!showInitialLoadingOverlay) {
+          fireOpeningTransitionSfx();
         }
 
         const deepDive =
           desiredKind === "station-id"
             ? false
             : shouldUseDeepDive(playableIndex, modeRef.current, list);
-        const introCacheKey = buildBreakCacheKey(
-          desiredKind,
-          prevTrack,
-          nextTrack,
-          deepDive,
-        );
-        const showInitialLoadingOverlay =
-          isShowOpening &&
-          shownInitialLoaderSessionRef.current !== activeSession &&
-          !settledBreakKeysRef.current.has(introCacheKey);
-
-        if (showInitialLoadingOverlay) {
-          shownInitialLoaderSessionRef.current = activeSession;
-          setInitialBoothScene(pickRandomBoothNoteScene());
-          setIsInitialBoothLoading(true);
-        }
 
         const fallbackFocusTrack = nextTrack ?? prevTrack;
         const fallbackIsInLiveBooth = Boolean(
@@ -4254,8 +4652,11 @@ export default function PopStudio() {
           ),
         };
 
-        let breakData: CachedBreak | null = null;
-        try {
+        const liveBudget = showInitialLoadingOverlay
+          ? 16000
+          : BOOTH_BANTER_LIVE_BUDGET_MS;
+
+        const fetchBreakWithinBudget = async (): Promise<CachedBreak | null> => {
           const pendingBreak = getOrPrefetchBreak(
             activeSession,
             playableIndex,
@@ -4265,33 +4666,50 @@ export default function PopStudio() {
             desiredKind,
             {
               ...(matchedCallIn ? { callInNote: matchedCallIn } : {}),
-              timeoutMs: BOOTH_BANTER_LIVE_BUDGET_MS,
+              timeoutMs: liveBudget,
             },
           );
           const remainingBudgetMs = Math.max(
             250,
-            BOOTH_BANTER_LIVE_BUDGET_MS - (performance.now() - transitionStart),
+            liveBudget - (performance.now() - transitionStart),
           );
-          breakData = await awaitBreakWithDeadline(
+          return awaitBreakWithDeadline(
             pendingBreak,
             fallbackParams,
             remainingBudgetMs,
+            showInitialLoadingOverlay ? 18000 : 9000,
           );
-        } finally {
-          if (showInitialLoadingOverlay) {
-            setIsInitialBoothLoading(false);
-          }
+        };
+
+        let breakData: CachedBreak | null = null;
+        let attemptedTtsInLoader = false;
+
+        if (showInitialLoadingOverlay) {
+          const loaded = await prepareOpeningAssetsInLoader(
+            true,
+            fetchBreakWithinBudget,
+          );
+          breakData = loaded.breakData;
+          attemptedTtsInLoader = loaded.attemptedTts;
+        } else {
+          breakData = await fetchBreakWithinBudget();
         }
 
         if (sessionIdRef.current !== activeSession) {
           return;
         }
 
+        let leadReferenceMs = transitionStart;
+        if (showInitialLoadingOverlay) {
+          leadReferenceMs = performance.now();
+          fireOpeningTransitionSfx();
+        }
+
         if (breakData) {
           // Allow the intro jingle to clear cleanly on show open; keep mid-show handoffs crisp.
           const targetLeadMs =
             isShowOpening && useIntroSfx ? INTRO_JINGLE_LEAD_MS : COMMENTARY_PAUSE_MS;
-          const elapsedMs = performance.now() - transitionStart;
+          const elapsedMs = performance.now() - leadReferenceMs;
           const remainingPrePause = Math.max(0, targetLeadMs - elapsedMs);
           if (remainingPrePause > 0) {
             const ok = await waitCommentaryPause(
@@ -4354,7 +4772,11 @@ export default function PopStudio() {
             }
           }
 
-          if (!breakData.audioUrl && breakData.turns.length > 0) {
+          if (
+            !attemptedTtsInLoader &&
+            !breakData.audioUrl &&
+            breakData.turns.length > 0
+          ) {
             const ttsFallback = await synthesizeBreakAudioSmart(
               breakData.turns,
               hostsRef.current,
@@ -4464,10 +4886,22 @@ export default function PopStudio() {
           return;
         }
       } else if (allowBanter && isShowOpening) {
-        // Even in Chill mode, open the broadcast with a warm musical Show Intro bumper
+        // Even in Chill mode, prepare artwork, pressings, and audio first before revealing the booth
         const audio = audioRef.current;
         if (audio) {
           audio.pause();
+          if (!audio.getAttribute("src")) {
+            try {
+              audio.volume = 0;
+              audio.src = SILENT_AUDIO_PRIME_URI;
+              const p = audio.play();
+              if (p && typeof p.then === "function") {
+                void p.then(() => audio.pause()).catch(() => {});
+              }
+            } catch {
+              // Ignore priming errors
+            }
+          }
         }
         setPhase("loading-break");
         phaseRef.current = "loading-break";
@@ -4475,6 +4909,14 @@ export default function PopStudio() {
         breakKindRef.current = "intro";
         setIsPlaying(true);
         isPlayingRef.current = true;
+
+        if (showInitialLoadingOverlay) {
+          await prepareOpeningAssetsInLoader(false);
+          if (sessionIdRef.current !== activeSession) {
+            return;
+          }
+        }
+
         if (sfxEnabledRef.current && studioSettingsRef.current.sfxIntroEnabled) {
           appendRecordedSegment({
             kind: "sfx-intro",
@@ -5674,6 +6116,7 @@ export default function PopStudio() {
         sessionIdRef.current += 1;
 
         originalTracksRef.current = data.tracks;
+        activeShelfAlbumIdRef.current = null;
         setActiveShelfAlbumId(null);
         setShowName(data.name || "AIRROOM");
         setCrateNote(data.sourceNote ?? null);
@@ -5743,6 +6186,7 @@ export default function PopStudio() {
         .join("\n");
 
       originalTracksRef.current = orbTracks;
+      activeShelfAlbumIdRef.current = null;
       setActiveShelfAlbumId(null);
       setSongText(rundownLines);
       setShowName(meta.stationTitle || "Orb Crate");
@@ -5888,7 +6332,20 @@ export default function PopStudio() {
       .filter((l) => l.length > 0).length;
   }, [songText]);
 
-  const currentTrack = tracks[currentIndex] ?? null;
+  const activeShelfAlbum = useMemo(
+    () =>
+      activeShelfAlbumId
+        ? collectedAlbums.find((album) => album.id === activeShelfAlbumId) ?? null
+        : null,
+    [activeShelfAlbumId, collectedAlbums],
+  );
+
+  const boothTracks = useMemo(
+    () => applyPlaylistCustomCoverToTracks(tracks, activeShelfAlbum),
+    [tracks, activeShelfAlbum],
+  );
+
+  const currentTrack = boothTracks[currentIndex] ?? null;
 
   const portableTrackCount = useMemo(
     () => sanitizePortableTracks(tracks).length,
@@ -6800,6 +7257,129 @@ export default function PopStudio() {
     setBreakRemainingSec(300);
   }, [stopBreakRitualCue]);
 
+  const prepareBoothTrackAssets = useCallback(
+    async (
+      track: Track | null | undefined,
+      overrideAlbum?: CollectedAlbum | null,
+    ) => {
+      if (!track) return;
+      const activeAlbum =
+        overrideAlbum ??
+        (activeShelfAlbumIdRef.current
+          ? collectedAlbumsRef.current.find(
+              (album) => album.id === activeShelfAlbumIdRef.current,
+            ) ?? null
+          : null);
+      const effectiveTrack =
+        applyPlaylistCustomCoverToTrack(track, activeAlbum) ?? track;
+      const albumKey = `${effectiveTrack.artist.trim().toLowerCase()}|${(effectiveTrack.album || effectiveTrack.title).trim().toLowerCase()}`;
+      const cachedDisc = discInfoByAlbumKeyRef.current.get(albumKey);
+      const needsDisc = !(
+        cachedDisc?.isFull && Date.now() - cachedDisc.fetchedAt < 15 * 60_000
+      );
+      const useFullSongsNow =
+        studioSettingsRef.current.youtubeFullSongs ||
+        tunedRoomIdRef.current !== null;
+      const needsYoutube =
+        useFullSongsNow && !effectiveTrack.isLocalFile && !effectiveTrack.youtubeId;
+      const needsPreview = Boolean(
+        effectiveTrack.preview && !getCachedTrackAudio(effectiveTrack),
+      );
+      const needsArt = Boolean(effectiveTrack.art);
+
+      if (!needsDisc && !needsYoutube && !needsPreview && !needsArt) {
+        return;
+      }
+
+      const token = (boothPrepTokenRef.current += 1);
+      setInitialBoothScene((prev) =>
+        pickRandomBoothNoteScene(Math.random, prev),
+      );
+      setBoothLoadingTasks([
+        {
+          id: "artwork",
+          label: "Loading cover art & studio palette",
+          status: needsArt ? "active" : "done",
+          weight: 1,
+        },
+        {
+          id: "pressings",
+          label: "Loading vinyl pressings & edition details",
+          status: needsDisc ? "active" : "done",
+          weight: 2,
+        },
+        {
+          id: "audio",
+          label: "Cueing track audio & local desk clock",
+          status: "active",
+          weight: 2,
+        },
+      ]);
+      setIsInitialBoothLoading(true);
+
+      const raceCap = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+        Promise.race([
+          p.catch(() => null),
+          new Promise<null>((resolve) =>
+            window.setTimeout(() => resolve(null), ms),
+          ),
+        ]);
+
+      try {
+        await Promise.all([
+          (async () => {
+            if (needsArt && effectiveTrack.art) {
+              await Promise.all([
+                preloadImageUrl(effectiveTrack.art, 4500),
+                raceCap(extractAlbumPalette(effectiveTrack.art), 2500),
+              ]);
+            }
+            if (boothPrepTokenRef.current === token) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "artwork", "done"),
+              );
+            }
+          })(),
+          (async () => {
+            if (needsDisc) {
+              await ensureTrackPressingLoaded(effectiveTrack);
+            }
+            if (boothPrepTokenRef.current === token) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "pressings", "done"),
+              );
+            }
+          })(),
+          (async () => {
+            await Promise.all([
+              warmClockWeatherAsync(2500),
+              needsYoutube
+                ? raceCap(resolveYoutubeForTrack(effectiveTrack), 5000)
+                : Promise.resolve(null),
+              needsPreview
+                ? raceCap(analyzeAndPrepareTrackAudio(effectiveTrack), 4500)
+                : Promise.resolve(null),
+            ]);
+            if (boothPrepTokenRef.current === token) {
+              setBoothLoadingTasks((prev) =>
+                updateLoadingTask(prev, "audio", "done"),
+              );
+            }
+          })(),
+        ]);
+
+        if (boothPrepTokenRef.current === token) {
+          await new Promise((r) => window.setTimeout(r, 200));
+        }
+      } finally {
+        if (boothPrepTokenRef.current === token) {
+          setIsInitialBoothLoading(false);
+        }
+      }
+    },
+    [ensureTrackPressingLoaded, resolveYoutubeForTrack],
+  );
+
   const handleConfirmPreBoothTimer = useCallback(() => {
     pendingBoothAutoPlayRef.current = false;
     setIsPreBoothTimerOpen(false);
@@ -6816,8 +7396,10 @@ export default function PopStudio() {
     setStudioView("booth");
     if (shouldAutoPlay && tracksRef.current.length > 0 && !isPlayingRef.current) {
       void startPlaybackAt(indexRef.current || 0, true, null, tracksRef.current);
+    } else if (tracksRef.current.length > 0) {
+      void prepareBoothTrackAssets(tracksRef.current[indexRef.current || 0]);
     }
-  }, [startPlaybackAt]);
+  }, [prepareBoothTrackAssets, startPlaybackAt]);
 
   const handleAddCourse = useCallback(
     (title: string, examDateIso: string | null) => {
@@ -6951,6 +7533,10 @@ export default function PopStudio() {
             signupSecurityAnswer,
             displayNameInput,
           );
+          setInitialBoothScene((prev) =>
+            pickRandomBoothNoteScene(Math.random, prev),
+          );
+          setIsBootWorkspaceLoading(true);
           const hydration = await hydrateFirebaseStudentAccount(firebaseUser);
           applyAccountHydration(hydration, false);
           setPendingSecurityPrompt(null);
@@ -6961,6 +7547,7 @@ export default function PopStudio() {
           setNotice(
             `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
           );
+          await prepareBootWorkspaceRef.current(hydration);
           return;
         }
 
@@ -7033,6 +7620,10 @@ export default function PopStudio() {
           throw new Error("Could not verify your security question.");
         }
 
+        setInitialBoothScene((prev) =>
+          pickRandomBoothNoteScene(Math.random, prev),
+        );
+        setIsBootWorkspaceLoading(true);
         const hydration = await hydrateFirebaseStudentAccount(verifiedUser);
         applyAccountHydration(hydration, false);
         setPendingSecurityPrompt(null);
@@ -7043,6 +7634,7 @@ export default function PopStudio() {
         setNotice(
           `Welcome, ${hydration.user.displayName} — coins, vinyls & stations synced.`,
         );
+        await prepareBootWorkspaceRef.current(hydration);
       } catch (err) {
         setAuthError(
           err instanceof Error
@@ -7105,11 +7697,16 @@ export default function PopStudio() {
     setAuthError(null);
     setAuthInfoMessage(null);
     setShopError(null);
+    setInitialBoothScene((prev) =>
+      pickRandomBoothNoteScene(Math.random, prev),
+    );
+    setIsBootWorkspaceLoading(true);
     const guestHydration = hydrateGuestStudentAccount();
     applyAccountHydration(guestHydration, false);
     setNotice(
       "Local Guest Mode active — study coins & shelf save on this device.",
     );
+    void prepareBootWorkspaceRef.current(guestHydration);
   }, [applyAccountHydration, isSigningIn]);
 
   const handleStudentSignOut = useCallback(async () => {
@@ -7251,6 +7848,115 @@ export default function PopStudio() {
       setIsLoadingDailyStore(false);
     }
   }, []);
+
+  const prepareBootWorkspace = useCallback(async () => {
+    const token = (bootPrepTokenRef.current += 1);
+    setIsBootWorkspaceLoading(true);
+
+    const landingTracks = tracksRef.current;
+    const landingAlbums = collectedAlbumsRef.current;
+    const firstTrack = landingTracks[0] ?? null;
+
+    setBootLoadingTasks([
+      {
+        id: "session",
+        label: "Signing in & loading student desk",
+        status: "done",
+        weight: 2,
+      },
+      {
+        id: "environment",
+        label: "Loading studio typography & local clock",
+        status: "active",
+        weight: 1,
+      },
+      {
+        id: "workspace",
+        label: firstTrack
+          ? `Preparing ${firstTrack.album || firstTrack.title} & vinyl pressings`
+          : "Curating daily Record Store & artwork",
+        status: "active",
+        weight: 3,
+      },
+    ]);
+
+    const raceCap = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+      Promise.race([
+        p.catch(() => null),
+        new Promise<null>((resolve) =>
+          window.setTimeout(() => resolve(null), ms),
+        ),
+      ]);
+
+    try {
+      const envPromise = (async () => {
+        await Promise.all([
+          waitForDocumentFonts(2000),
+          warmClockWeatherAsync(2800),
+        ]);
+        if (bootPrepTokenRef.current === token) {
+          setBootLoadingTasks((prev) =>
+            updateLoadingTask(prev, "environment", "done"),
+          );
+        }
+      })();
+
+      const workspacePromise = (async () => {
+        const useFullSongsNow =
+          studioSettingsRef.current.youtubeFullSongs ||
+          tunedRoomIdRef.current !== null;
+
+        if (firstTrack) {
+          const headArtUrls = landingTracks
+            .slice(0, 4)
+            .map((t) => t.art)
+            .filter(Boolean);
+          await Promise.all([
+            preloadImageUrls(headArtUrls, 4500),
+            firstTrack.art
+              ? raceCap(extractAlbumPalette(firstTrack.art), 2500)
+              : Promise.resolve(null),
+            ensureTrackPressingLoaded(firstTrack),
+            !firstTrack.isLocalFile &&
+            useFullSongsNow &&
+            !firstTrack.youtubeId
+              ? raceCap(resolveYoutubeForTrack(firstTrack), 4500)
+              : Promise.resolve(null),
+            firstTrack.preview
+              ? raceCap(analyzeAndPrepareTrackAudio(firstTrack), 3800)
+              : Promise.resolve(null),
+            raceCap(prewarmBreakNotesSmart(landingTracks.slice(0, 4)), 4000),
+          ]);
+          void loadDailyRecordStore(false);
+        } else {
+          await raceCap(loadDailyRecordStore(false), 6000);
+          const coverUrls = [
+            ...dailyOffersRef.current.slice(0, 6).map((o) => o.art),
+            ...landingAlbums.slice(0, 6).map((a) => a.art),
+          ];
+          await preloadImageUrls(coverUrls, 4000);
+        }
+
+        if (bootPrepTokenRef.current === token) {
+          setBootLoadingTasks((prev) =>
+            updateLoadingTask(prev, "workspace", "done"),
+          );
+        }
+      })();
+
+      await Promise.all([envPromise, workspacePromise]);
+
+      if (bootPrepTokenRef.current === token) {
+        await new Promise((r) => window.setTimeout(r, 240));
+      }
+    } finally {
+      if (bootPrepTokenRef.current === token) {
+        setIsBootWorkspaceLoading(false);
+      }
+    }
+  }, [ensureTrackPressingLoaded, loadDailyRecordStore, resolveYoutubeForTrack]);
+
+  prepareBootWorkspaceRef.current = prepareBootWorkspace;
 
   const handleOpenShop = useCallback(() => {
     if (isFocusLockedRef.current) {
@@ -7495,11 +8201,13 @@ export default function PopStudio() {
           currentShelfCount: collectedAlbumsRef.current.length,
         });
         setStudentProfile(res.profile);
-        setCollectedAlbums((prev) =>
-          prev.some((a) => a.id === res.album.id)
+        setCollectedAlbums((prev) => {
+          const next = prev.some((a) => a.id === res.album.id)
             ? prev.map((a) => (a.id === res.album.id ? res.album : a))
-            : [res.album, ...prev],
-        );
+            : [res.album, ...prev];
+          collectedAlbumsRef.current = next;
+          return next;
+        });
         setPlaylistMintedAlbum(res.album);
         if (sfxEnabledRef.current) {
           vinylSfx.playRadioChime({ force: true });
@@ -8173,7 +8881,9 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = playableTracks;
+      activeShelfAlbumIdRef.current = album.id;
       setActiveShelfAlbumId(album.id);
+      setFailedArtIds({});
       setSelectedPressings((prev) => {
         if (Object.keys(prev).length === 0) return prev;
         const next = { ...prev };
@@ -8211,6 +8921,7 @@ export default function PopStudio() {
         setIsPreBoothTimerOpen(true);
       } else {
         setStudioView("booth");
+        void prepareBoothTrackAssets(playableTracks[0], album);
       }
     },
     [
@@ -8220,6 +8931,7 @@ export default function PopStudio() {
       cancelSkipFade,
       clearPlaybackRecoveryTimers,
       clearRecordedMix,
+      prepareBoothTrackAssets,
       recordTasteSignals,
       revokeAllObjectUrls,
     ],
@@ -8255,6 +8967,7 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = playableTracks;
+      activeShelfAlbumIdRef.current = null;
       setActiveShelfAlbumId(null);
       setTracks(playableTracks);
       tracksRef.current = playableTracks;
@@ -8281,6 +8994,7 @@ export default function PopStudio() {
         setIsPreBoothTimerOpen(true);
       } else {
         setStudioView("booth");
+        void prepareBoothTrackAssets(playableTracks[0]);
       }
     },
     [
@@ -8290,6 +9004,7 @@ export default function PopStudio() {
       cancelSkipFade,
       clearPlaybackRecoveryTimers,
       clearRecordedMix,
+      prepareBoothTrackAssets,
       recordTasteSignals,
       revokeAllObjectUrls,
     ],
@@ -8456,6 +9171,7 @@ export default function PopStudio() {
       sessionIdRef.current += 1;
 
       originalTracksRef.current = station.tracks;
+      activeShelfAlbumIdRef.current = null;
       setActiveShelfAlbumId(null);
       setTracks(station.tracks);
       tracksRef.current = station.tracks;
@@ -9263,6 +9979,7 @@ export default function PopStudio() {
       if (studioView !== "booth" && studioView !== "arrange") return;
 
       if (event.code === "Space") {
+        if (event.repeat) return;
         event.preventDefault();
         if (studioView === "booth") {
           void handleTogglePlayPause();
@@ -9431,7 +10148,7 @@ export default function PopStudio() {
     });
 
     // Warm the next track's palette in background for instant transitions
-    const nextArt = tracks[currentIndex + 1]?.art;
+    const nextArt = boothTracks[currentIndex + 1]?.art;
     if (nextArt) {
       void extractAlbumPalette(nextArt);
     }
@@ -9439,7 +10156,7 @@ export default function PopStudio() {
     return () => {
       cancelled = true;
     };
-  }, [studioView, currentTrack?.id, currentTrack?.art, failedArtIds, tracks, currentIndex]);
+  }, [studioView, currentTrack?.id, currentTrack?.art, failedArtIds, boothTracks, currentIndex]);
 
   // Two-wave album-keyed Discogs / Vaults / MusicBrainz / Web Search pressing lookup + next-track prefetch
   useEffect(() => {
@@ -9673,7 +10390,7 @@ export default function PopStudio() {
 
   const resolvedDiscInfoByTrackId = useMemo(() => {
     const out: Record<string, DiscArtInfo> = {};
-    for (const track of tracks) {
+    for (const track of boothTracks) {
       const raw = discInfoByTrackId[track.id];
       const access = resolveTrackPressingAccess(
         track,
@@ -9729,7 +10446,7 @@ export default function PopStudio() {
     }
     return out;
   }, [
-    tracks,
+    boothTracks,
     discInfoByTrackId,
     collectedAlbums,
     selectedPressings,
@@ -9774,14 +10491,14 @@ export default function PopStudio() {
   );
 
   const playingNextTracks = useMemo(() => {
-    if (tracks.length <= 1 || currentIndex < 0) return [];
-    const forward = tracks.slice(currentIndex + 1).map((track, offset) => ({
+    if (boothTracks.length <= 1 || currentIndex < 0) return [];
+    const forward = boothTracks.slice(currentIndex + 1).map((track, offset) => ({
       track,
       index: currentIndex + 1 + offset,
       wrapped: false,
     }));
     if (loopEnabled && currentIndex > 0) {
-      const wrapped = tracks.slice(0, currentIndex).map((track, idx) => ({
+      const wrapped = boothTracks.slice(0, currentIndex).map((track, idx) => ({
         track,
         index: idx,
         wrapped: true,
@@ -9789,7 +10506,7 @@ export default function PopStudio() {
       return [...forward, ...wrapped];
     }
     return forward;
-  }, [tracks, currentIndex, loopEnabled]);
+  }, [boothTracks, currentIndex, loopEnabled]);
 
   const miniPlayerState: MiniBroadcastState = useMemo(() => {
     const activeCaption =
@@ -10422,7 +11139,7 @@ export default function PopStudio() {
 
             {!authReady ? (
               <div className="py-4 text-center text-xs font-medium text-[var(--ps-muted)]">
-                Loading your study desk…
+                Syncing account…
               </div>
             ) : pendingSecurityPrompt ? (
               <form
@@ -12691,7 +13408,7 @@ export default function PopStudio() {
                     vinylColorMode={effectiveVinylColorMode}
                     discInfo={currentDiscInfo}
                     currentTrack={currentTrack}
-                    tracks={tracks}
+                    tracks={boothTracks}
                     currentIndex={currentIndex}
                     hasArt={hasArt}
                     failedArtIds={failedArtIds}
@@ -13834,7 +14551,7 @@ export default function PopStudio() {
             ? hostA.name
             : `${hostA.name} & ${hostB.name}`
         }
-        tracks={tracks}
+        tracks={boothTracks}
         palette={effectivePalette}
         coverArtUrl={hasArt && currentTrack?.art ? currentTrack.art : null}
         onChangeLinerNote={setJCardLinerNote}
@@ -13874,7 +14591,7 @@ export default function PopStudio() {
         selectedVariant={currentTrack ? selectedPressings[currentTrack.id] ?? null : null}
         isLoadingDiscArt={isLoadingDiscArtTrackId === currentTrack?.id}
         currentTrack={currentTrack}
-        tracks={tracks}
+        tracks={boothTracks}
         currentIndex={currentIndex}
         hasArt={hasArt}
         failedArtIds={failedArtIds}
@@ -14048,22 +14765,55 @@ export default function PopStudio() {
           setPlaylistMintError(null);
         }}
       />
-
-      <BoothNoteLoadingScreen
-        open={studioView === "booth" && isInitialBoothLoading}
-        scene={initialBoothScene}
-        showName={effectiveShowName}
-        hostLabel={
-          studioSettings.hostFormat === "solo"
-            ? hostA.name
-            : `${hostA.name} & ${hostB.name}`
-        }
-        openingTrackTitle={firstPlayableTrack?.title ?? tracks[0]?.title ?? null}
-        openingTrackArtist={firstPlayableTrack?.artist ?? tracks[0]?.artist ?? null}
-        prefersReducedMotion={Boolean(prefersReducedMotion)}
-      />
         </>
       )}
+
+      <BoothNoteLoadingScreen
+        open={
+          isBootWorkspaceLoading ||
+          (Boolean(authUser) &&
+            studioView === "booth" &&
+            isInitialBoothLoading)
+        }
+        scene={initialBoothScene}
+        showName={
+          !isBootWorkspaceLoading &&
+          Boolean(authUser) &&
+          studioView === "booth" &&
+          isInitialBoothLoading
+            ? effectiveShowName
+            : "AIRROOM"
+        }
+        hostLabel={
+          !isBootWorkspaceLoading &&
+          Boolean(authUser) &&
+          studioView === "booth" &&
+          isInitialBoothLoading
+            ? studioSettings.hostFormat === "solo"
+              ? hostA.name
+              : `${hostA.name} & ${hostB.name}`
+            : undefined
+        }
+        subtitle={
+          isBootWorkspaceLoading
+            ? !authReady
+              ? "Connecting your quiet study desk"
+              : "Loading your records, typography & audio"
+            : null
+        }
+        openingTrackTitle={
+          !isBootWorkspaceLoading && studioView === "booth"
+            ? firstPlayableTrack?.title ?? tracks[0]?.title ?? null
+            : null
+        }
+        openingTrackArtist={
+          !isBootWorkspaceLoading && studioView === "booth"
+            ? firstPlayableTrack?.artist ?? tracks[0]?.artist ?? null
+            : null
+        }
+        tasks={isBootWorkspaceLoading ? bootLoadingTasks : boothLoadingTasks}
+        prefersReducedMotion={Boolean(prefersReducedMotion)}
+      />
     </div>
   );
 }

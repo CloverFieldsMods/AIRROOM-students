@@ -219,6 +219,31 @@ export function warmClockWeatherInBackground(): void {
   void resolveWeatherSnapshot().catch(() => null);
 }
 
+export async function warmClockWeatherAsync(timeoutMs = 3200): Promise<void> {
+  if (typeof window === "undefined") return;
+  if (
+    cachedWeather &&
+    Date.now() - cachedWeather.fetchedAt < WEATHER_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  let timer: number | null = null;
+  try {
+    await Promise.race([
+      resolveWeatherSnapshot().then(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, Math.max(250, timeoutMs));
+      }),
+    ]);
+  } catch {
+    // Ignore weather errors cleanly
+  } finally {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
 export async function fetchClockWeatherContext(
   _enableWeather = true,
 ): Promise<ClockWeatherContext> {
