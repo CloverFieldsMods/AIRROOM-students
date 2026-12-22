@@ -2,6 +2,14 @@
 
 An interactive vinyl study booth powered by two AI co-hosts. Turn any song list, public Spotify/Apple Music link, or local audio files into a live focus session with custom host personas, album-adaptive glass visuals, deep-dive music trivia, Study Coins, and crossfading playback.
 
+## Launch Trailers
+
+- [**Hero Launch Trailer (35s · 16:9 1280×720)**](./trailers/airroom-hero-35s.mp4) — "Chaos to Sanctuary" spotlighting custom vinyl pressings, analog Vinyl / Cassette / CD hardware decks, Focus Lock coins, and Alex & Sam AI co-host voiceover.
+- [**Vertical Social Cut (25s · 9:16 720×1280)**](./trailers/airroom-social-25s.mp4) — Fast-paced vertical showcase formatted for Reels, Shorts, and TikTok safe zones.
+- [**Extended Product Walkthrough (45s · 16:9 1280×720)**](./trailers/airroom-walkthrough-45s.mp4) — Full tour covering Full-Screen Showcase mode, ambient rain/café mixer, Daily Record Store personalized crates, and Wooden Record Shelf.
+
+Reproduce or customize the MP4 trailer suite locally with `node scripts/generate-trailers.mjs` (requires `ffmpeg`/`ffprobe` and `playwright-cli`).
+
 ## Use AIRROOM
 
 ### Option 1: Download the Windows App (`.exe`)
