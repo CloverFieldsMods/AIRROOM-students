@@ -703,7 +703,22 @@ export default function PlayerDeckStage({
                     transform="rotate(8 70 169)"
                     fill="#352A4B"
                   />
-                  <circle cx="67.5" cy="172.5" r="2" fill="#EC4899" />
+                  {isRecordSpinning && (
+                    <circle
+                      cx="67.5"
+                      cy="172.5"
+                      r="5.5"
+                      fill="#F59E0B"
+                      opacity="0.34"
+                      className="stylus-glow-active"
+                    />
+                  )}
+                  <circle
+                    cx="67.5"
+                    cy="172.5"
+                    r="2.2"
+                    fill={isRecordSpinning ? "#FBBF24" : "#94A3B8"}
+                  />
                 </svg>
               </motion.div>
 

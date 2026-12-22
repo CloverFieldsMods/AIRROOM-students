@@ -297,6 +297,25 @@ export default function VinylSleeveVisual({
           }}
         />
 
+        {/* Rare Pressing Holographic Foil Shimmer */}
+        {(pressing.pressingType === "liquid" ||
+          pressing.pressingType === "splatter" ||
+          pressing.patternType === "picture-disc" ||
+          pressing.patternType === "snowflake" ||
+          pressing.patternType === "liquid" ||
+          pressing.patternType === "splatter") && (
+          <div
+            aria-hidden="true"
+            className="absolute -inset-2 pointer-events-none z-[15] rare-foil-sheen"
+          />
+        )}
+
+        {/* Tactile Glossy Jacket Light Sweep on Hover */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none z-[16] sleeve-specular-sweep"
+        />
+
         {/* Folded Cardboard Spine Crease + Open Pocket Edge Shadow */}
         <div
           aria-hidden="true"

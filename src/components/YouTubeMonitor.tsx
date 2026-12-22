@@ -120,6 +120,12 @@ function loadYouTubeIframeApi(): Promise<YTGlobal> {
       if (window.YT?.Player) {
         finishResolve(window.YT);
       } else {
+        const staleScript = document.querySelector<HTMLScriptElement>(
+          'script[src="https://www.youtube.com/iframe_api"]',
+        );
+        if (staleScript && !window.YT) {
+          staleScript.remove();
+        }
         finishReject(new Error("Timed out loading YouTube IFrame API."));
       }
     }, 8000);
@@ -211,6 +217,8 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
     const lastWatchVolumeAtRef = useRef<number>(0);
     const shouldAutoPlayRef = useRef(false);
     const cuedRetryCountRef = useRef(0);
+    const currentVideoIdRef = useRef<string | null>(null);
+    const transientErrorRetryRef = useRef(0);
 
     const callbacksRef = useRef({
       onPlaying,
@@ -239,9 +247,10 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
     const armStartWatchdog = (player: YTPlayerInstance) => {
       clearWatchdog();
       const isDesktop = Boolean(getDesktopWatchBridge());
+      const isHidden = typeof document !== "undefined" && Boolean(document.hidden);
       const nudgeDelay = isDesktop ? 1400 : 2100;
-      const timeoutDelay = isDesktop ? 4500 : 8000;
-      const bufferingGraceDelay = isDesktop ? 4000 : 8000;
+      const timeoutDelay = isHidden ? 11000 : isDesktop ? 4500 : 8000;
+      const bufferingGraceDelay = isHidden ? 12000 : isDesktop ? 4500 : 9000;
 
       nudgeTimerRef.current = window.setTimeout(() => {
         try {
@@ -339,6 +348,7 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
                 try {
                   const iframe = event.target.getIframe?.();
                   if (iframe) {
+                    iframe.removeAttribute("allowfullscreen");
                     iframe.setAttribute(
                       "allow",
                       "autoplay; encrypted-media; fullscreen; picture-in-picture",
@@ -367,6 +377,8 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
                   pendingVideoRef.current = null;
                   shouldAutoPlayRef.current = true;
                   cuedRetryCountRef.current = 0;
+                  transientErrorRetryRef.current = 0;
+                  currentVideoIdRef.current = pending.videoId;
                   event.target.unMute();
                   event.target.setVolume(
                     Math.round(Math.max(0, Math.min(1, pending.volume)) * 100),
@@ -389,6 +401,7 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
                 }
                 if (event.data === 1) {
                   cuedRetryCountRef.current = 0;
+                  transientErrorRetryRef.current = 0;
                   clearWatchdog();
                   callbacksRef.current.onPlaying?.();
                 } else if (event.data === 5) {
@@ -414,8 +427,28 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
               },
               onError: (event) => {
                 if (disposed) return;
-                shouldAutoPlayRef.current = false;
                 clearWatchdog();
+                if (
+                  event.data === 5 &&
+                  shouldAutoPlayRef.current &&
+                  currentVideoIdRef.current &&
+                  transientErrorRetryRef.current < 1
+                ) {
+                  transientErrorRetryRef.current += 1;
+                  const retryId = currentVideoIdRef.current;
+                  window.setTimeout(() => {
+                    if (disposed || !shouldAutoPlayRef.current || !playerRef.current) return;
+                    try {
+                      playerRef.current.unMute();
+                      playerRef.current.loadVideoById(retryId);
+                      armStartWatchdog(playerRef.current);
+                    } catch {
+                      callbacksRef.current.onError?.(event.data);
+                    }
+                  }, 320);
+                  return;
+                }
+                shouldAutoPlayRef.current = false;
                 callbacksRef.current.onError?.(event.data);
               },
             },
@@ -426,6 +459,7 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
             const initialIframe =
               player.getIframe?.() ?? hostRef.current?.querySelector("iframe");
             if (initialIframe) {
+              initialIframe.removeAttribute("allowfullscreen");
               initialIframe.setAttribute(
                 "allow",
                 "autoplay; encrypted-media; fullscreen; picture-in-picture",
@@ -546,6 +580,8 @@ const YouTubeMonitor = forwardRef<YouTubePlayerHandle, YouTubeMonitorProps>(
           if (!nextVideoId || !/^[A-Za-z0-9_-]{11}$/.test(nextVideoId)) return;
           shouldAutoPlayRef.current = true;
           cuedRetryCountRef.current = 0;
+          transientErrorRetryRef.current = 0;
+          currentVideoIdRef.current = nextVideoId;
           if (modeRef.current === "desktop-watch") {
             modeRef.current = "iframe";
             setUsingDesktopWatch(false);

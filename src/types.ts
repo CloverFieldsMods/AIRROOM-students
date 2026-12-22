@@ -198,6 +198,21 @@ export type VinylColorMode =
   | "cream"
   | "clear";
 
+export type ShowcaseMood =
+  | "album"
+  | "warm-night"
+  | "listening-bar"
+  | "vinyl-gold"
+  | "gallery";
+
+export type ShowFormat =
+  | "hangout"
+  | "crate-diggers"
+  | "midnight-lounge"
+  | "deep-cuts";
+
+export type ShelfFinishId = "walnut" | "oak" | "ash" | "slate";
+
 export interface StudioSettings {
   stationName: string;
   stationFrequency: string;
@@ -224,6 +239,10 @@ export interface StudioSettings {
   headphoneSafetyEnabled: boolean;
   studyCheckInsInBreaks?: boolean;
   unlimitedCustomCrates?: boolean;
+  showcaseMood?: ShowcaseMood;
+  showcaseDeskClock?: boolean;
+  showFormat?: ShowFormat;
+  shelfFinish?: ShelfFinishId;
 }
 
 export interface StudyBreakContext {

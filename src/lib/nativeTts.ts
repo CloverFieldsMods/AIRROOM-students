@@ -82,7 +82,14 @@ export function speakNativeAndroidTurn(options: {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      try {
+        bridge.stop?.();
+      } catch {
+        // Ignore native stop errors on timeout
+      }
       resolve();
     }, options.maxWaitMs);
 

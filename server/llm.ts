@@ -9,6 +9,7 @@ import type {
   HostDuo,
   HostFormat,
   HostPersona,
+  ShowFormat,
   StudyBreakContext,
   Track,
   TransitionBridgeContext,
@@ -342,6 +343,7 @@ function selectRotatedFacts(
 interface PromptContext {
   hostFormat: HostFormat;
   banterLength: BanterLength;
+  showFormat?: ShowFormat;
   stationName: string;
   stationFrequency?: string;
   stationTagline?: string;
@@ -590,6 +592,18 @@ function buildSystemPrompt(
   const customDirection = ctx.customVibe
     ? `\nListener custom direction: ${ctx.customVibe}`
     : "";
+  const showFormatDirective = (() => {
+    switch (ctx.showFormat) {
+      case "crate-diggers":
+        return "\nShow Format — CRATE DIGGERS: Lean hard into dusty back-bin record-shop chemistry. Treat every song like a prized pressing pulled from a wooden flip bin—spotlight B-sides, samples, label history, session musicians, and why a pressing belongs on the shelf. Trade enthusiastic 'wait, listen to this detail' callbacks.";
+      case "midnight-lounge":
+        return "\nShow Format — MIDNIGHT LOUNGE: Keep the chemistry hushed, warm, velvety, and unhurried—like two close friends on a low-lamp late-night listening bar shift. Let observations breathe, favor poetic sonic textures over loud jokes, and sound effortlessly reassuring to someone studying late.";
+      case "deep-cuts":
+        return "\nShow Format — CO-HOST DEBATE: Sharpen the playful friction and opinionated chemistry. Trade friendly hot takes on bridges, production choices, underrated album cuts, or iconic artist moments—disagree with warmth and humor, call back to what your co-host just claimed, and land on genuine mutual respect.";
+      default:
+        return "\nShow Format — STUDIO HANGOUT: Natural, witty campus-radio besties chemistry—easy warmth, playful teasing, affectionate callbacks, and effortless song transitions.";
+    }
+  })();
   const audienceAttendanceLine =
     typeof ctx.listenerCount === "number" &&
     ctx.listenerCount > 0 &&
@@ -644,7 +658,7 @@ Pronunciation & Dual Text Formatting (CRITICAL FOR VOICE AUDIO CLARITY):
 - CRITICAL: NEVER include any speaker prefix, host name label, or stage tag inside "text" or "speechText" (NEVER "${hostA.name}: ...", "${hostB.name}: ...", "[${hostA.name}]:", or "Host:") — the JSON "host" field already identifies who speaks.
 
 Craft, Rhythm & Anti-Repetition Rules:
-- ${pacingDirective}${leadGuard}${openerGuard}
+- ${pacingDirective}${leadGuard}${openerGuard}${showFormatDirective}
 - Use the provided researched trivia naturally: weave real producers, samples, chord/synth choices, recent tour/chart buzz, pop culture callbacks, or track-to-track links into casual conversation—NEVER recite Wikipedia summaries or list facts robotically.
 - Zero repetitive formulas: NEVER reuse the same sentence cadence, joke pattern, or transition style across consecutive breaks. Vary how you enter each break.
 - Sound 100% unscripted and alive: use contractions ("we're", "didn't", "that's", "you're"), crisp mid-thought pauses ("—"), and varied turn lengths (mix 4–8 word sharp reactions with vivid music-lore observations).
@@ -2406,6 +2420,7 @@ export interface BanterScriptOptions {
   hosts?: HostDuo;
   hostFormat?: HostFormat;
   banterLength?: BanterLength;
+  showFormat?: ShowFormat;
   customVibe?: string;
   stationFrequency?: string;
   stationTagline?: string;
@@ -2446,9 +2461,16 @@ export async function generateBanterScript(
       ? Math.max(0, Math.floor(options.listenerCount))
       : undefined;
   const isPublicBooth = Boolean(options.isPublicBooth);
+  const showFormat: ShowFormat =
+    options.showFormat === "crate-diggers" ||
+    options.showFormat === "midnight-lounge" ||
+    options.showFormat === "deep-cuts"
+      ? options.showFormat
+      : "hangout";
   const promptCtx: PromptContext = {
     hostFormat,
     banterLength,
+    showFormat,
     stationName: showLabel,
     stationFrequency: options.stationFrequency?.trim().slice(0, 16),
     stationTagline: options.stationTagline?.trim().slice(0, 64),

@@ -804,6 +804,24 @@ export default function RecordStoreView({
                         : "Tuned to your library"
                     }: ${tasteTokens.join(" · ")}`
                   : "Collect or play tracks to tune picks"}
+                {dailyOffers.length > 0 && (() => {
+                  const rareDrops = dailyOffers.filter((item) => {
+                    const p = item.pressing;
+                    return (
+                      p.pressingType === "liquid" ||
+                      p.pressingType === "splatter" ||
+                      p.patternType === "picture-disc" ||
+                      p.patternType === "marble" ||
+                      p.patternType === "snowflake" ||
+                      p.patternType === "liquid" ||
+                      p.patternType === "splatter" ||
+                      p.patternType === "pinwheel" ||
+                      p.patternType === "swirl" ||
+                      Boolean(p.isTranslucent)
+                    );
+                  }).length;
+                  return rareDrops > 0 ? ` · ${rareDrops} rare ${rareDrops === 1 ? "pressing" : "pressings"}` : "";
+                })()}
               </p>
             </div>
 
@@ -864,18 +882,66 @@ export default function RecordStoreView({
                   const owned = discount.isOwnedFull;
                   const canAfford = profile.coins >= discount.finalPrice;
                   const busy = isPurchasingAlbumId === offer.offerId;
+                  const p = offer.pressing;
+                  const isRareDrop =
+                    p.pressingType === "liquid" ||
+                    p.pressingType === "splatter" ||
+                    p.patternType === "picture-disc" ||
+                    p.patternType === "marble" ||
+                    p.patternType === "snowflake" ||
+                    p.patternType === "liquid" ||
+                    p.patternType === "splatter" ||
+                    p.patternType === "pinwheel" ||
+                    p.patternType === "swirl" ||
+                    Boolean(p.isTranslucent);
+                  const isSpotlightDrop = isRareDrop && idx === dailyOffers.findIndex((candidate) => {
+                    const cp = candidate.pressing;
+                    return (
+                      cp.pressingType === "liquid" ||
+                      cp.pressingType === "splatter" ||
+                      cp.patternType === "picture-disc" ||
+                      cp.patternType === "marble" ||
+                      cp.patternType === "snowflake" ||
+                      cp.patternType === "liquid" ||
+                      cp.patternType === "splatter" ||
+                      cp.patternType === "pinwheel" ||
+                      cp.patternType === "swirl" ||
+                      Boolean(cp.isTranslucent)
+                    );
+                  });
 
                   return (
                     <article
                       key={offer.offerId}
-                      className="group/bin walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5"
+                      className={`group/bin walnut-grain rounded-[24px] p-3 flex flex-col justify-between gap-2.5 transition-transform duration-300 ${
+                        !prefersReducedMotion ? "hover:-translate-y-0.5" : ""
+                      } ${isRareDrop ? "rare-drop-bin" : ""}`}
                     >
-                      {/* Brushed Aluminum Bin Divider Tab */}
-                      <div className="brushed-aluminum rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                        <span className="font-semibold tracking-wide">
-                          Bin {String(idx + 1).padStart(2, "0")}
+                      {/* Brushed Gold Foil (Rare) or Aluminum Bin Divider Tab */}
+                      <div
+                        className={`relative overflow-hidden rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                          isRareDrop ? "brushed-gold-foil" : "brushed-aluminum"
+                        }`}
+                      >
+                        {isRareDrop && !prefersReducedMotion && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 w-1/2 gold-foil-glint"
+                          />
+                        )}
+                        <span className="relative z-10 inline-flex items-center gap-1 font-semibold tracking-wide truncate">
+                          {isRareDrop && (
+                            <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>
+                            {isSpotlightDrop
+                              ? `Bin ${String(idx + 1).padStart(2, "0")} · Shop Pick`
+                              : isRareDrop
+                                ? `Bin ${String(idx + 1).padStart(2, "0")} · Rare`
+                                : `Bin ${String(idx + 1).padStart(2, "0")}`}
+                          </span>
                         </span>
-                        <span className="font-semibold flex items-center gap-1.5">
+                        <span className="relative z-10 font-semibold flex items-center gap-1.5 shrink-0">
                           {discount.hasOwnedTracks && !owned && (
                             <span className="line-through opacity-55 font-normal">
                               {discount.basePrice}c

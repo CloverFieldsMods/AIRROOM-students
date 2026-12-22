@@ -573,6 +573,7 @@ function getHostSignature(
     StudioSettings,
     | "hostFormat"
     | "banterLength"
+    | "showFormat"
     | "customVibePrompt"
     | "stationFrequency"
     | "stationTagline"
@@ -580,7 +581,7 @@ function getHostSignature(
 ): string {
   const base = `${hosts[0].name}:${hosts[0].voice}:${hosts[0].speed ?? 1}:${hosts[0].pitch ?? 1}:${hosts[0].persona}+${hosts[1].name}:${hosts[1].voice}:${hosts[1].speed ?? 1}:${hosts[1].pitch ?? 1}:${hosts[1].persona}`;
   if (!settings) return base;
-  return `${base}|${settings.hostFormat}|${settings.banterLength}|${settings.customVibePrompt}|${settings.stationFrequency}|${settings.stationTagline}`;
+  return `${base}|${settings.hostFormat}|${settings.banterLength}|${settings.showFormat ?? "hangout"}|${settings.customVibePrompt}|${settings.stationFrequency}|${settings.stationTagline}`;
 }
 
 function resolveTurnSlot(turn: BanterTurn, hosts: HostDuo): "A" | "B" {
@@ -3126,6 +3127,7 @@ export default function PopStudio() {
               hosts: activeHosts,
               hostFormat: activeSettings.hostFormat,
               banterLength: activeSettings.banterLength,
+              showFormat: activeSettings.showFormat ?? "hangout",
               customVibe: activeSettings.customVibePrompt,
               stationFrequency: activeSettings.stationFrequency,
               stationTagline: activeSettings.stationTagline,
@@ -4635,6 +4637,7 @@ export default function PopStudio() {
           hosts: hostsRef.current,
           hostFormat: studioSettingsRef.current.hostFormat,
           banterLength: studioSettingsRef.current.banterLength,
+          showFormat: studioSettingsRef.current.showFormat ?? "hangout",
           customVibe: studioSettingsRef.current.customVibePrompt,
           stationFrequency: studioSettingsRef.current.stationFrequency,
           stationTagline: studioSettingsRef.current.stationTagline,
@@ -5029,6 +5032,7 @@ export default function PopStudio() {
           hosts: hostsRef.current,
           hostFormat: studioSettingsRef.current.hostFormat,
           banterLength: studioSettingsRef.current.banterLength,
+          showFormat: studioSettingsRef.current.showFormat ?? "hangout",
           stationFrequency: studioSettingsRef.current.stationFrequency,
           stationTagline: studioSettingsRef.current.stationTagline,
         },
@@ -5407,20 +5411,25 @@ export default function PopStudio() {
         }
         if (state === 3) {
           // Actively buffering — grant extra time instead of hammering play() or failing over
-          if (ytResumeAttemptRef.current < 3) {
+          if (ytResumeAttemptRef.current < (detachModeRef.current !== "none" ? 5 : 3)) {
             ytResumeAttemptRef.current += 1;
             schedulePauseRecoveryCheck(2200);
             return;
           }
-        } else if (ytResumeAttemptRef.current < 3) {
+        } else if (ytResumeAttemptRef.current < (detachModeRef.current !== "none" ? 5 : 3)) {
           ytResumeAttemptRef.current += 1;
           ytMonitorRef.current?.play();
-          schedulePauseRecoveryCheck(ytResumeAttemptRef.current === 1 ? 1100 : 1700);
+          schedulePauseRecoveryCheck(ytResumeAttemptRef.current === 1 ? 1000 : 1600);
           return;
         }
 
         const track = tracksRef.current[indexRef.current];
-        if (typeof document !== "undefined" && document.hidden && track?.preview) {
+        if (
+          typeof document !== "undefined" &&
+          document.hidden &&
+          detachModeRef.current === "none" &&
+          track?.preview
+        ) {
           setNotice(
             "Switched to background-safe audio stream so music continues while you work.",
           );
@@ -6036,6 +6045,27 @@ export default function PopStudio() {
       ).catch(() => {});
     }
   }, []);
+
+  const handlePersistQuickSetting = useCallback(
+    (patch: Partial<Pick<StudioSettings, "showcaseMood" | "showcaseDeskClock" | "shelfFinish" | "showFormat">>) => {
+      const updated = sanitizeSettingsForEntitlements(
+        { ...studioSettingsRef.current, ...patch },
+        unlockedItemsRef.current,
+      );
+      setStudioSettings(updated);
+      studioSettingsRef.current = updated;
+      saveStudioSettings(updated);
+      setStudentProfile((prev) => ({ ...prev, settings: updated }));
+      const activeUser = authUserRef.current;
+      if (activeUser) {
+        void updateCloudStudentSettings(
+          activeUser.displayName || "Student",
+          updated,
+        ).catch(() => {});
+      }
+    },
+    [],
+  );
 
   const handleToggleYoutubeFullSongs = useCallback(
     (enabled: boolean) => {
@@ -10594,6 +10624,7 @@ export default function PopStudio() {
     studioSettings.themePreset,
     effectiveVinylColorMode,
     currentDiscInfo?.discArtUrl,
+    currentDiscInfo?.pictureDiscUrl,
     currentDiscInfo?.vinylColorHex,
     currentDiscInfo?.vinylSecondaryHex,
     currentDiscInfo?.colors,
@@ -10761,8 +10792,8 @@ export default function PopStudio() {
     if (docPip?.requestWindow) {
       try {
         const pipWin = await docPip.requestWindow({
-          width: 420,
-          height: 248,
+          width: 316,
+          height: 122,
         });
         pipWin.document.title = `${effectiveShowName} · AIRROOM`;
         pipWin.document.body.style.margin = "0";
@@ -10902,7 +10933,7 @@ export default function PopStudio() {
     const signatureChanged = signature !== lastMiniSignatureRef.current;
     const elapsed = now - lastMiniIpcSentAtRef.current;
 
-    if (signatureChanged || elapsed >= 380) {
+    if (signatureChanged || elapsed >= 300) {
       lastMiniSignatureRef.current = signature;
       lastMiniIpcSentAtRef.current = now;
       desktopMini.sendState(miniPlayerState);
@@ -10913,7 +10944,7 @@ export default function PopStudio() {
       lastMiniSignatureRef.current = signature;
       lastMiniIpcSentAtRef.current = Date.now();
       desktopMini.sendState(miniPlayerState);
-    }, Math.max(40, 380 - elapsed));
+    }, Math.max(40, 300 - elapsed));
 
     return () => window.clearTimeout(timer);
   }, [detachMode, miniPlayerState]);
@@ -12260,6 +12291,10 @@ export default function PopStudio() {
                 setWrappedSampleMode(false);
                 setIsWrappedOpen(true);
               }}
+              shelfFinish={studioSettings.shelfFinish}
+              onChangeShelfFinish={(next) =>
+                handlePersistQuickSetting({ shelfFinish: next })
+              }
             />
           ) : studioView === "shop" ? (
             <RecordStoreView
@@ -14630,6 +14665,15 @@ export default function PopStudio() {
         isFocusLocked={isFocusLocked}
         studyRemainingSec={studyRemainingSec}
         unlockedItems={unlockedItems}
+        showcaseMood={studioSettings.showcaseMood}
+        onChangeShowcaseMood={(mood) =>
+          handlePersistQuickSetting({ showcaseMood: mood })
+        }
+        showcaseDeskClock={studioSettings.showcaseDeskClock !== false}
+        onToggleShowcaseDeskClock={(enabled) =>
+          handlePersistQuickSetting({ showcaseDeskClock: enabled })
+        }
+        showFormat={studioSettings.showFormat ?? "hangout"}
         onOpenPressingPicker={() => {
           if (isFocusLocked) return;
           vinylSfx.playSoftSwitch();

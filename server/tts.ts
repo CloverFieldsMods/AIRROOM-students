@@ -17,13 +17,13 @@ import {
 import type { BanterTurn, HostDuo, HostPersona } from "../src/types.ts";
 
 const GEMINI_TTS_TIMEOUT_MS = 8_000;
-const EDGE_TTS_TIMEOUT_MS = 4_500;
+const EDGE_TTS_TIMEOUT_MS = 5_500;
 const EDGE_TTS_IDLE_CLOSE_MS = 22_000;
 const EDGE_TTS_STALE_RECYCLE_MS = 18_000;
 const EDGE_TTS_MIN_GAP_MS = 35;
 const EDGE_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3";
-const SYNTHESIS_CACHE_TTL_MS = 120_000;
-const MAX_SYNTHESIS_CACHE_ENTRIES = 32;
+const SYNTHESIS_CACHE_TTL_MS = 600_000;
+const MAX_SYNTHESIS_CACHE_ENTRIES = 96;
 
 const GEMINI_FLASH_TTS_MODEL = "gemini-3.8-flash-tts";
 const GEMINI_FLASH_LITE_TTS_MODEL = "gemini-3.8-flash-lite-tts";
@@ -1129,36 +1129,61 @@ function mapHostToTranslateLang(host: HostPersona): string {
   return "en-US";
 }
 
-async function fetchTranslateTtsChunk(text: string, tl: string): Promise<Buffer> {
+async function fetchTranslateTtsChunk(
+  text: string,
+  tl: string,
+  retriesRemaining = 1,
+): Promise<Buffer> {
   if (translateRateLimitTracker.isCoolingDown()) {
     throw new Error("Backup TTS rate-limited (cooldown active).");
   }
   const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(
     tl,
   )}&client=tw-ob&q=${encodeURIComponent(text)}`;
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    },
-    signal: AbortSignal.timeout(4200),
-  });
-  if (!res.ok) {
-    if (res.status === 429) {
-      const { cooldownMs, shouldLog } = translateRateLimitTracker.recordRateLimit();
-      if (shouldLog) {
-        console.info(
-          `[tts] Backup TTS rate-limited (429); entering ${formatCooldownDuration(cooldownMs)} cooldown.`,
-        );
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      if (res.status === 429) {
+        const { cooldownMs, shouldLog } = translateRateLimitTracker.recordRateLimit();
+        if (shouldLog) {
+          console.info(
+            `[tts] Backup TTS rate-limited (429); entering ${formatCooldownDuration(cooldownMs)} cooldown.`,
+          );
+        }
+        throw new Error(`Backup TTS returned ${res.status}`);
       }
+      if (res.status >= 500 && retriesRemaining > 0) {
+        await new Promise((r) => setTimeout(r, 220));
+        return fetchTranslateTtsChunk(text, tl, retriesRemaining - 1);
+      }
+      throw new Error(`Backup TTS returned ${res.status}`);
     }
-    throw new Error(`Backup TTS returned ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 128) {
+      if (retriesRemaining > 0) {
+        await new Promise((r) => setTimeout(r, 220));
+        return fetchTranslateTtsChunk(text, tl, retriesRemaining - 1);
+      }
+      throw new Error("Backup TTS returned empty audio.");
+    }
+    return stripMp3Id3Header(buf);
+  } catch (err) {
+    if (
+      retriesRemaining > 0 &&
+      !translateRateLimitTracker.isCoolingDown() &&
+      !(err instanceof Error && err.message.includes("429"))
+    ) {
+      await new Promise((r) => setTimeout(r, 220));
+      return fetchTranslateTtsChunk(text, tl, retriesRemaining - 1);
+    }
+    throw err;
   }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < 128) {
-    throw new Error("Backup TTS returned empty audio.");
-  }
-  return stripMp3Id3Header(buf);
 }
 
 async function synthesizeWithTranslateTts(
@@ -1209,8 +1234,19 @@ async function synthesizeWithTranslateTts(
     throw new Error("Backup TTS produced no audio.");
   }
 
-  const mp3Buffers = await Promise.all(
-    chunkRequests.map(({ chunk, tl }) => fetchTranslateTtsChunk(chunk, tl)),
+  const mp3Buffers: Buffer[] = new Array(chunkRequests.length);
+  const concurrency = Math.min(2, chunkRequests.length);
+  let nextIdx = 0;
+
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIdx < chunkRequests.length) {
+        const currentIdx = nextIdx;
+        nextIdx += 1;
+        const { chunk, tl } = chunkRequests[currentIdx];
+        mp3Buffers[currentIdx] = await fetchTranslateTtsChunk(chunk, tl);
+      }
+    }),
   );
   translateRateLimitTracker.recordSuccess();
   return Buffer.concat(mp3Buffers).toString("base64");

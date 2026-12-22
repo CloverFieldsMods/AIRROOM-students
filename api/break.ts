@@ -9,6 +9,7 @@ import type {
   ClockWeatherContext,
   HostDuo,
   HostFormat,
+  ShowFormat,
   StudyBreakContext,
   Track,
   TransitionBridgeContext,
@@ -68,6 +69,7 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       hosts?: HostDuo;
       hostFormat?: HostFormat;
       banterLength?: BanterLength;
+      showFormat?: ShowFormat;
       customVibe?: string;
       stationFrequency?: string;
       stationTagline?: string;
@@ -99,6 +101,12 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       body?.banterLength === "short" || body?.banterLength === "deep"
         ? body.banterLength
         : "balanced";
+    const showFormat: ShowFormat =
+      body?.showFormat === "crate-diggers" ||
+      body?.showFormat === "midnight-lounge" ||
+      body?.showFormat === "deep-cuts"
+        ? body.showFormat
+        : "hangout";
     const customVibe =
       typeof body?.customVibe === "string"
         ? body.customVibe.trim().slice(0, 160)
@@ -277,7 +285,7 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       return;
     }
 
-    const hostSig = `${hosts[0].name}:${hosts[0].voice}:${hosts[0].speed ?? 1}:${hosts[0].pitch ?? 1}:${hosts[0].persona}+${hosts[1].name}:${hosts[1].voice}:${hosts[1].speed ?? 1}:${hosts[1].pitch ?? 1}:${hosts[1].persona}|${hostFormat}|${banterLength}|${customVibe ?? ""}|${stationFrequency ?? ""}|${stationTagline ?? ""}`;
+    const hostSig = `${hosts[0].name}:${hosts[0].voice}:${hosts[0].speed ?? 1}:${hosts[0].pitch ?? 1}:${hosts[0].persona}+${hosts[1].name}:${hosts[1].voice}:${hosts[1].speed ?? 1}:${hosts[1].pitch ?? 1}:${hosts[1].persona}|${hostFormat}|${banterLength}|${showFormat}|${customVibe ?? ""}|${stationFrequency ?? ""}|${stationTagline ?? ""}`;
     const bridgeSig = bridgeContext
       ? `${bridgeContext.mode}:${bridgeContext.fromTrackId}->${bridgeContext.toTrackId}`
       : "";
@@ -306,6 +314,7 @@ export default async function handler(req: JsonRequest, res: ServerResponse) {
       hosts,
       hostFormat,
       banterLength,
+      showFormat,
       customVibe,
       stationFrequency,
       stationTagline,

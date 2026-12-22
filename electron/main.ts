@@ -14,6 +14,9 @@ import { createAirroomServer, type AirroomServerHandle } from "../server/app.ts"
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("host-resolver-rules", "MAP localhost 127.0.0.1");
+app.commandLine.appendSwitch("disable-background-timer-throttling");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 
 const DEFAULT_DESKTOP_PORT = 41730;
 const MAX_PORT_ATTEMPTS = 20;
@@ -456,23 +459,24 @@ async function createOrFocusMiniWindow(): Promise<boolean> {
   }
 
   const win = new BrowserWindow({
-    width: 420,
-    height: 244,
-    minWidth: 340,
-    minHeight: 210,
-    maxWidth: 640,
-    maxHeight: 320,
+    width: 316,
+    height: 118,
+    minWidth: 268,
+    minHeight: 88,
+    maxWidth: 440,
+    maxHeight: 176,
     frame: false,
     resizable: true,
     alwaysOnTop: true,
     maximizable: false,
     fullscreenable: false,
+    autoHideMenuBar: true,
     backgroundColor: "#14161e",
     title: "AIRROOM · Mini Deck",
     icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
-      backgroundThrottling: true,
+      backgroundThrottling: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -493,11 +497,25 @@ async function createOrFocusMiniWindow(): Promise<boolean> {
     }
   });
 
-  win.webContents.once("did-finish-load", () => {
+  win.webContents.on("did-finish-load", () => {
     if (!win.isDestroyed() && latestMiniState) {
       win.webContents.send("airroom:mini-state", latestMiniState);
     }
   });
+
+  win.webContents.on("render-process-gone", () => {
+    if (!win.isDestroyed()) {
+      void win.loadURL(`${serverUrl}/?mini=1`).catch(() => {});
+    }
+  });
+
+  win.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, _errorDesc, _validatedUrl, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3 || win.isDestroyed()) return;
+      win.close();
+    },
+  );
 
   win.on("closed", () => {
     miniWindow = null;

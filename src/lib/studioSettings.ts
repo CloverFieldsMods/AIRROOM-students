@@ -5,6 +5,9 @@ import type {
   EqualizerStyle,
   HostFormat,
   PlayerDeckMode,
+  ShelfFinishId,
+  ShowFormat,
+  ShowcaseMood,
   StudioSettings,
   StudioThemePreset,
   VinylColorMode,
@@ -38,7 +41,91 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   localWeatherInBreaks: true,
   headphoneSafetyEnabled: true,
   studyCheckInsInBreaks: true,
+  showcaseMood: "album",
+  showcaseDeskClock: true,
+  showFormat: "hangout",
+  shelfFinish: "walnut",
 };
+
+export interface ShowcaseMoodOption {
+  id: ShowcaseMood;
+  label: string;
+  shortLabel: string;
+  description: string;
+  swatch: string;
+}
+
+export const SHOWCASE_MOOD_OPTIONS: ShowcaseMoodOption[] = [
+  {
+    id: "album",
+    label: "Album Glow",
+    shortLabel: "Album",
+    description: "Adaptive cover-matched stage light",
+    swatch: "linear-gradient(135deg,#2E6F5E,#C6822E,#1B1E1B)",
+  },
+  {
+    id: "warm-night",
+    label: "Warm Night",
+    shortLabel: "Night",
+    description: "Amber reading-lamp low-glare tint",
+    swatch: "linear-gradient(135deg,#52311A,#D69856,#1E130B)",
+  },
+  {
+    id: "listening-bar",
+    label: "Listening Bar",
+    shortLabel: "Hi-Fi Bar",
+    description: "Japanese jazz-kissa espresso & tungsten glow",
+    swatch: "linear-gradient(135deg,#24150E,#A0602F,#4D2A17)",
+  },
+  {
+    id: "vinyl-gold",
+    label: "Vinyl Shop Gold",
+    shortLabel: "Foil Gold",
+    description: "Rich brass rim spotlight & foil display warmth",
+    swatch: "linear-gradient(135deg,#231B0E,#D4A24A,#7D5A1E)",
+  },
+  {
+    id: "gallery",
+    label: "Gallery Ivory",
+    shortLabel: "Gallery",
+    description: "Crisp matte editorial vinyl plinth",
+    swatch: "linear-gradient(135deg,#F3EFE6,#E2D9C8,#262320)",
+  },
+];
+
+export interface ShowFormatOption {
+  id: ShowFormat;
+  label: string;
+  description: string;
+  chemistryCue: string;
+}
+
+export const SHOW_FORMAT_OPTIONS: ShowFormatOption[] = [
+  {
+    id: "hangout",
+    label: "Studio Hangout",
+    description: "Warm friends trading stories, quick teasing, and easy callbacks",
+    chemistryCue: "Playful · Warm",
+  },
+  {
+    id: "crate-diggers",
+    label: "Crate Diggers",
+    description: "Back-bin record shop lore, rare pressings, B-sides, and sample trails",
+    chemistryCue: "Foil Lore · Dusty Bins",
+  },
+  {
+    id: "midnight-lounge",
+    label: "Midnight Lounge",
+    description: "Unhurried close-mic warmth, hushed late-night mood, poetic transitions",
+    chemistryCue: "Low-Lamp · Intimate",
+  },
+  {
+    id: "deep-cuts",
+    label: "Co-Host Debate",
+    description: "Friendly hot takes on bridges, mixes, underrated tracks, and rivalries",
+    chemistryCue: "Witty · Unfiltered",
+  },
+];
 
 export const VINYL_COLOR_OPTIONS: Array<{
   id: VinylColorMode;
@@ -252,6 +339,43 @@ const VALID_BANTER_LENGTHS = new Set<BanterLength>([
   "balanced",
   "deep",
 ]);
+const VALID_SHOWCASE_MOODS = new Set<ShowcaseMood>([
+  "album",
+  "warm-night",
+  "listening-bar",
+  "vinyl-gold",
+  "gallery",
+]);
+const VALID_SHOW_FORMATS = new Set<ShowFormat>([
+  "hangout",
+  "crate-diggers",
+  "midnight-lounge",
+  "deep-cuts",
+]);
+const VALID_SHELF_FINISHES = new Set<ShelfFinishId>([
+  "walnut",
+  "oak",
+  "ash",
+  "slate",
+]);
+
+export function sanitizeShowcaseMood(value: unknown): ShowcaseMood {
+  return VALID_SHOWCASE_MOODS.has(value as ShowcaseMood)
+    ? (value as ShowcaseMood)
+    : "album";
+}
+
+export function sanitizeShowFormat(value: unknown): ShowFormat {
+  return VALID_SHOW_FORMATS.has(value as ShowFormat)
+    ? (value as ShowFormat)
+    : "hangout";
+}
+
+export function sanitizeShelfFinish(value: unknown): ShelfFinishId {
+  return VALID_SHELF_FINISHES.has(value as ShelfFinishId)
+    ? (value as ShelfFinishId)
+    : "walnut";
+}
 
 function clampNum(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -353,6 +477,13 @@ export function sanitizeStudioSettings(raw: unknown): StudioSettings {
     ...(input.unlimitedCustomCrates === true
       ? { unlimitedCustomCrates: true }
       : {}),
+    showcaseMood: sanitizeShowcaseMood(input.showcaseMood),
+    showcaseDeskClock:
+      typeof input.showcaseDeskClock === "boolean"
+        ? input.showcaseDeskClock
+        : DEFAULT_STUDIO_SETTINGS.showcaseDeskClock,
+    showFormat: sanitizeShowFormat(input.showFormat),
+    shelfFinish: sanitizeShelfFinish(input.shelfFinish),
   };
 }
 

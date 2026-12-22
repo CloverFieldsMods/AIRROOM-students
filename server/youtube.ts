@@ -15,6 +15,32 @@ interface RawVideoCandidate {
 
 const youtubeSearchCache = new Map<string, Promise<YoutubeMatchResult>>();
 const MAX_CACHE_ENTRIES = 500;
+const nonEmbeddableBlocklist = new Map<string, number>();
+const BLOCKLIST_TTL_MS = 30 * 60 * 1000;
+const MAX_BLOCKLIST_ENTRIES = 600;
+
+function isBlocklistedVideo(videoId: string): boolean {
+  const expiresAt = nonEmbeddableBlocklist.get(videoId);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= Date.now()) {
+    nonEmbeddableBlocklist.delete(videoId);
+    return false;
+  }
+  return true;
+}
+
+function blocklistVideo(videoId: string): void {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+  if (nonEmbeddableBlocklist.has(videoId)) {
+    nonEmbeddableBlocklist.delete(videoId);
+  }
+  nonEmbeddableBlocklist.set(videoId, Date.now() + BLOCKLIST_TTL_MS);
+  while (nonEmbeddableBlocklist.size > MAX_BLOCKLIST_ENTRIES) {
+    const oldest = nonEmbeddableBlocklist.keys().next().value;
+    if (!oldest) break;
+    nonEmbeddableBlocklist.delete(oldest);
+  }
+}
 
 function normalizeText(value: string): string {
   return value
@@ -292,6 +318,7 @@ function scoreYoutubeCandidate(
 }
 
 async function isEmbeddable(videoId: string): Promise<boolean> {
+  if (isBlocklistedVideo(videoId)) return false;
   try {
     const [oembedRes, embedRes] = await Promise.all([
       fetch(
@@ -311,8 +338,20 @@ async function isEmbeddable(videoId: string): Promise<boolean> {
       }).catch(() => null),
     ]);
 
-    if (!oembedRes.ok) return false;
-    if (!embedRes || !embedRes.ok) return true;
+    if (!oembedRes.ok) {
+      if (oembedRes.status === 401 || oembedRes.status === 403 || oembedRes.status === 404) {
+        blocklistVideo(videoId);
+      }
+      return false;
+    }
+    if (!embedRes) return true;
+    if (!embedRes.ok) {
+      if (embedRes.status === 403 || embedRes.status === 404 || embedRes.status === 410) {
+        blocklistVideo(videoId);
+        return false;
+      }
+      return true;
+    }
 
     const embedHtml = await embedRes.text();
     const m = embedHtml.match(/"embedded_player_response":"((?:[^"\\]|\\.)*)"/);
@@ -326,8 +365,14 @@ async function isEmbeddable(videoId: string): Promise<boolean> {
         };
       };
       const p = parsed?.previewPlayabilityStatus;
-      if (p?.playableInEmbed === false) return false;
-      if (p?.status && p.status !== "OK") return false;
+      if (p?.playableInEmbed === false) {
+        blocklistVideo(videoId);
+        return false;
+      }
+      if (p?.status && p.status !== "OK") {
+        blocklistVideo(videoId);
+        return false;
+      }
     } catch {
       // Ignore parse hiccup and trust oEmbed
     }
@@ -483,7 +528,7 @@ async function performYoutubeLookup(
     };
 
     const primaryRanked = primaryRaw
-      .filter((c) => !excludeSet.has(c.videoId))
+      .filter((c) => !excludeSet.has(c.videoId) && !isBlocklistedVideo(c.videoId))
       .map((cand) => ({
         cand,
         score: scoreCandidate(cand, isFallback),
@@ -492,7 +537,12 @@ async function performYoutubeLookup(
 
     const secondarySeen = new Set(primaryRanked.map((r) => r.cand.videoId));
     const secondaryRanked = secondaryRaw
-      .filter((c) => !excludeSet.has(c.videoId) && !secondarySeen.has(c.videoId))
+      .filter(
+        (c) =>
+          !excludeSet.has(c.videoId) &&
+          !secondarySeen.has(c.videoId) &&
+          !isBlocklistedVideo(c.videoId),
+      )
       .map((cand) => ({
         cand,
         score: scoreCandidate(cand, true),

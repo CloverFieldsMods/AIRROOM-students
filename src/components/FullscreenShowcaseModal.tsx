@@ -3,16 +3,19 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   CassetteTape,
+  Check,
+  Clock,
   Disc,
   Disc3,
-  Eye,
   Lock,
   Maximize2,
   Minimize2,
+  Palette,
   Pause,
   Play,
   SkipBack,
   SkipForward,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -23,6 +26,11 @@ import {
   getPressingRarityShortLabel,
 } from "../lib/recordStore";
 import { isDeckUnlocked } from "../lib/studentShop";
+import {
+  SHOWCASE_MOOD_OPTIONS,
+  SHOW_FORMAT_OPTIONS,
+  sanitizeShowcaseMood,
+} from "../lib/studioSettings";
 import { readMigratedBrowserStorage } from "../lib/storageMigration";
 import type {
   BanterMode,
@@ -33,6 +41,8 @@ import type {
   PlayerDeckMode,
   PressingVariant,
   ShopItemId,
+  ShowFormat,
+  ShowcaseMood,
   StudioThemePreset,
   Track,
   VinylColorMode,
@@ -102,6 +112,11 @@ interface FullscreenShowcaseModalProps {
   isFocusLocked?: boolean;
   studyRemainingSec?: number;
   unlockedItems?: ShopItemId[];
+  showcaseMood?: ShowcaseMood;
+  onChangeShowcaseMood?: (mood: ShowcaseMood) => void;
+  showcaseDeskClock?: boolean;
+  onToggleShowcaseDeskClock?: (enabled: boolean) => void;
+  showFormat?: ShowFormat;
 }
 
 const LEGACY_WARM_DIM_STORAGE_KEY = "pop-studio:fullscreen-warm-dim";
@@ -211,18 +226,29 @@ export default function FullscreenShowcaseModal({
   isFocusLocked = false,
   studyRemainingSec,
   unlockedItems,
+  showcaseMood,
+  onChangeShowcaseMood,
+  showcaseDeskClock = true,
+  onToggleShowcaseDeskClock,
+  showFormat = "hangout",
 }: FullscreenShowcaseModalProps) {
-  const [warmDim, setWarmDim] = useState<boolean>(() => {
+  const [localMood, setLocalMood] = useState<ShowcaseMood>(() => {
     try {
-      return (
-        readMigratedBrowserStorage(WARM_DIM_STORAGE_KEY, [
-          LEGACY_WARM_DIM_STORAGE_KEY,
-        ]) === "1"
-      );
+      const legacyWarm = readMigratedBrowserStorage(WARM_DIM_STORAGE_KEY, [
+        LEGACY_WARM_DIM_STORAGE_KEY,
+      ]);
+      if (legacyWarm === "1") return "warm-night";
+      const saved = window.localStorage.getItem("airroom:showcase-mood");
+      return sanitizeShowcaseMood(saved);
     } catch {
-      return false;
+      return "album";
     }
   });
+  const activeMood: ShowcaseMood = showcaseMood
+    ? sanitizeShowcaseMood(showcaseMood)
+    : localMood;
+  const [moodMenuOpen, setMoodMenuOpen] = useState(false);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
   const [controlsIdle, setControlsIdle] = useState(false);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== "undefined"
@@ -243,16 +269,30 @@ export default function FullscreenShowcaseModal({
     return () => window.removeEventListener("resize", syncSize);
   }, [open]);
 
-  const handleToggleWarmDim = () => {
-    setWarmDim((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(WARM_DIM_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+  useEffect(() => {
+    if (!open || !showcaseDeskClock || typeof window === "undefined") return;
+    setClockNow(new Date());
+    const id = window.setInterval(() => setClockNow(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, [open, showcaseDeskClock]);
+
+  useEffect(() => {
+    if (!open) setMoodMenuOpen(false);
+  }, [open]);
+
+  const handleSelectMood = (nextMood: ShowcaseMood) => {
+    setLocalMood(nextMood);
+    try {
+      window.localStorage.setItem("airroom:showcase-mood", nextMood);
+      window.localStorage.setItem(
+        WARM_DIM_STORAGE_KEY,
+        nextMood === "warm-night" ? "1" : "0",
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    onChangeShowcaseMood?.(nextMood);
+    setMoodMenuOpen(false);
   };
 
   // Fade peripheral chrome after 3.5s of idle while playing so the hardware owns the room
@@ -269,7 +309,7 @@ export default function FullscreenShowcaseModal({
       if (idleTimer !== null) {
         window.clearTimeout(idleTimer);
       }
-      if (isPlaying) {
+      if (isPlaying && !moodMenuOpen) {
         idleTimer = window.setTimeout(() => {
           setControlsIdle(true);
         }, 3500);
@@ -289,7 +329,7 @@ export default function FullscreenShowcaseModal({
       window.removeEventListener("pointerdown", resetIdle);
       window.removeEventListener("keydown", resetIdle);
     };
-  }, [open, isPlaying]);
+  }, [open, isPlaying, moodMenuOpen]);
 
   const activeTurn =
     phase === "playing-break" && activeTurnIndex >= 0
@@ -358,6 +398,47 @@ export default function FullscreenShowcaseModal({
       : banterMode === "three"
         ? "Every 3 songs"
         : "Every song";
+  const activeShowFormatOption =
+    SHOW_FORMAT_OPTIONS.find((opt) => opt.id === showFormat) ??
+    SHOW_FORMAT_OPTIONS[0];
+  const activeMoodOption =
+    SHOWCASE_MOOD_OPTIONS.find((opt) => opt.id === activeMood) ??
+    SHOWCASE_MOOD_OPTIONS[0];
+  const isRareActivePressing = useMemo(() => {
+    if (deckMode !== "vinyl") return false;
+    const pType = selectedVariant?.pressingType ?? discInfo?.pressingType;
+    const pat = selectedVariant?.patternType ?? discInfo?.patternType;
+    const translucent = selectedVariant?.isTranslucent ?? discInfo?.isTranslucent;
+    return Boolean(
+      pType === "liquid" ||
+        pType === "splatter" ||
+        pat === "picture-disc" ||
+        pat === "marble" ||
+        pat === "snowflake" ||
+        pat === "liquid" ||
+        pat === "splatter" ||
+        pat === "pinwheel" ||
+        pat === "swirl" ||
+        translucent,
+    );
+  }, [deckMode, discInfo, selectedVariant]);
+  const formattedDeskTime = useMemo(
+    () =>
+      clockNow.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    [clockNow],
+  );
+  const formattedDeskDate = useMemo(
+    () =>
+      clockNow.toLocaleDateString([], {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      }),
+    [clockNow],
+  );
   const safeProgress = Number.isFinite(progressPercent)
     ? Math.max(0, Math.min(100, progressPercent))
     : 0;
@@ -415,34 +496,53 @@ export default function FullscreenShowcaseModal({
   );
   const stageHeightPx = Math.round(baseDeckH * stageScale);
 
-  const isDark = palette.isDarkAmbient;
-  const isAutoAlbumMatch = hasArt && themePreset === "auto";
+  const isDark =
+    activeMood === "listening-bar" || activeMood === "vinyl-gold"
+      ? true
+      : activeMood === "gallery"
+        ? false
+        : palette.isDarkAmbient;
+  const moodCanvas =
+    activeMood === "listening-bar"
+      ? "#16100C"
+      : activeMood === "vinyl-gold"
+        ? "#14100B"
+        : activeMood === "gallery"
+          ? "#F4F0E7"
+          : palette.canvas;
+  const moodInk =
+    activeMood === "listening-bar" || activeMood === "vinyl-gold"
+      ? "#F5EFE4"
+      : activeMood === "gallery"
+        ? "#1C1915"
+        : palette.ink;
+  const isAutoAlbumMatch = hasArt && themePreset === "auto" && activeMood === "album";
   const paletteCssVars = useMemo(
     () =>
       ({
-        "--ps-canvas": palette.canvas,
+        "--ps-canvas": moodCanvas,
         "--ps-cloud-1": palette.cloud1,
         "--ps-cloud-2": palette.cloud2,
         "--ps-cloud-3": palette.cloud3,
-        "--ps-ink": palette.ink,
-        "--ps-muted": palette.muted,
-        "--ps-accent": palette.accent,
-        "--ps-accent-ink": palette.accentInk,
+        "--ps-ink": moodInk,
+        "--ps-muted": activeMood === "gallery" ? "#5F574D" : palette.muted,
+        "--ps-accent": activeMood === "vinyl-gold" ? "#D4A24A" : activeMood === "listening-bar" ? "#C57C44" : palette.accent,
+        "--ps-accent-ink": activeMood === "vinyl-gold" || activeMood === "listening-bar" ? "#1A1208" : palette.accentInk,
         "--ps-border": palette.border,
         "--ps-glow": palette.glow,
-        "--ps-progress-from": palette.progressFrom,
-        "--ps-progress-to": palette.progressTo,
+        "--ps-progress-from": activeMood === "vinyl-gold" ? "#D4A24A" : palette.progressFrom,
+        "--ps-progress-to": activeMood === "vinyl-gold" ? "#F5DC99" : palette.progressTo,
       }) as React.CSSProperties,
-    [palette],
+    [palette, moodCanvas, moodInk, activeMood],
   );
-  const inkText = isDark ? "text-[#F3EFE8]" : "text-[var(--ps-ink)]";
-  const secondaryText = isDark ? "text-[#DFD8CE]" : "text-[var(--ps-ink)]";
-  const mutedText = isDark ? "text-[#ABA4B6]" : "text-[var(--ps-muted)]";
-  const subtleText = isDark ? "text-[#8E8799]" : "text-[var(--ps-muted)]";
-  const hairlineBorder = isDark ? "border-white/[0.1]" : "border-black/[0.09]";
+  const inkText = isDark ? "text-[#F5EFE6]" : "text-[var(--ps-ink)]";
+  const secondaryText = isDark ? "text-[#E1D8CA]" : "text-[var(--ps-ink)]";
+  const mutedText = isDark ? "text-[#B5A99B]" : "text-[var(--ps-muted)]";
+  const subtleText = isDark ? "text-[#93877A]" : "text-[var(--ps-muted)]";
+  const hairlineBorder = isDark ? "border-white/[0.12]" : "border-black/[0.1]";
   const glassBtn = isDark
-    ? "bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-[#F1ECE4] focus-visible:ring-white/60"
-    : "bg-black/[0.05] hover:bg-black/[0.1] border border-black/[0.1] text-[var(--ps-ink)] focus-visible:ring-black/40";
+    ? "bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] text-[#F1ECE4] focus-visible:ring-white/60"
+    : "bg-black/[0.05] hover:bg-black/[0.1] border border-black/[0.12] text-[var(--ps-ink)] focus-visible:ring-black/40";
 
   const modalContent = (
     <AnimatePresence>
@@ -452,41 +552,84 @@ export default function FullscreenShowcaseModal({
           aria-modal="true"
           aria-label="Full screen vinyl and deck listening showcase"
           data-ambient={isDark ? "dark" : "light"}
+          data-showcase-mood={activeMood}
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={prefersReducedMotion ? undefined : { opacity: 0 }}
           transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
           style={{
             ...paletteCssVars,
-            backgroundColor: palette.canvas,
-            color: palette.ink,
+            backgroundColor: moodCanvas,
+            color: moodInk,
           }}
           className="fixed inset-0 w-screen h-dvh z-50 overflow-hidden select-none flex flex-col justify-between theme-transition"
         >
-          {/* Studio-Booth-Matched Adaptive Album Cover Backdrop */}
+          {/* Expressive Room Mood Atmospheric Backdrop */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            {isAutoAlbumMatch ? (
+            {activeMood === "vinyl-gold" ? (
               <>
                 <div
-                  className="absolute inset-0 transition-opacity duration-700"
+                  className={`absolute inset-0 ${!prefersReducedMotion ? "showcase-aura-motion" : ""}`}
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 68% 54% at 50% 24%, rgba(212, 162, 74, 0.28) 0%, rgba(125, 90, 30, 0.14) 38%, rgba(20, 16, 11, 0.94) 78%), radial-gradient(circle at 82% 86%, rgba(245, 220, 153, 0.14) 0%, transparent 52%)",
+                  }}
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-[38%]"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 60% 62% at 50% 100%, rgba(212, 162, 74, 0.22) 0%, transparent 72%)",
+                  }}
+                />
+              </>
+            ) : activeMood === "listening-bar" ? (
+              <>
+                <div
+                  className={`absolute inset-0 ${!prefersReducedMotion ? "showcase-aura-motion" : ""}`}
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 62% 52% at 50% 18%, rgba(196, 120, 62, 0.28) 0%, rgba(92, 46, 22, 0.18) 40%, rgba(22, 16, 12, 0.96) 80%), radial-gradient(circle at 18% 82%, rgba(164, 96, 48, 0.12) 0%, transparent 54%)",
+                  }}
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-[42%]"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 58% 60% at 50% 100%, rgba(208, 134, 68, 0.2) 0%, transparent 74%)",
+                  }}
+                />
+              </>
+            ) : activeMood === "gallery" ? (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 72% 48% at 50% 0%, rgba(255, 252, 244, 0.85) 0%, transparent 66%), radial-gradient(circle at 50% 95%, rgba(196, 174, 132, 0.2) 0%, transparent 58%)",
+                }}
+              />
+            ) : isAutoAlbumMatch ? (
+              <>
+                <div
+                  className={`absolute inset-0 transition-opacity duration-700 ${!prefersReducedMotion ? "showcase-aura-motion" : ""}`}
                   style={{
                     background: isDark
                       ? `radial-gradient(ellipse 75% 58% at 50% 22%, ${palette.glow} 0%, ${palette.progressFrom} 32%, rgba(12, 12, 18, 0.94) 76%), radial-gradient(circle at 82% 88%, ${palette.cloud2} 0%, transparent 56%)`
                       : `radial-gradient(ellipse 75% 56% at 50% 14%, ${palette.glow} 0%, transparent 66%), radial-gradient(circle at 84% 88%, ${palette.progressTo} 0%, transparent 52%)`,
-                    opacity: isDark ? 0.65 : 0.28,
+                    opacity: isDark ? 0.68 : 0.3,
                   }}
                 />
                 <div
                   className="absolute inset-x-0 bottom-0 h-[44%] transition-opacity duration-700"
                   style={{
                     background: `radial-gradient(ellipse 56% 60% at 50% 100%, ${palette.progressTo || glowColor} 0%, transparent 72%)`,
-                    opacity: isDark ? 0.16 : 0.14,
+                    opacity: isDark ? 0.18 : 0.15,
                   }}
                 />
               </>
             ) : (
               <div
-                className="absolute inset-0 theme-transition"
+                className={`absolute inset-0 theme-transition ${!prefersReducedMotion ? "showcase-aura-motion" : ""}`}
                 style={{
                   background: `radial-gradient(ellipse 76% 52% at 50% -6%, ${palette.cloud1} 0%, transparent 68%), radial-gradient(circle at 88% 92%, ${palette.cloud2} 0%, transparent 56%)`,
                 }}
@@ -494,17 +637,41 @@ export default function FullscreenShowcaseModal({
             )}
           </div>
 
-          {/* Optional Warm Night comfort overlay */}
-          {warmDim && (
+          {/* Warm Night comfort overlay */}
+          {activeMood === "warm-night" && (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 z-20"
               style={{
                 background: isDark
-                  ? "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.11) 0%, rgba(22, 13, 8, 0.42) 100%)"
-                  : "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.14) 0%, rgba(170, 114, 58, 0.18) 100%)",
+                  ? "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.14) 0%, rgba(22, 13, 8, 0.46) 100%)"
+                  : "radial-gradient(circle at 50% 45%, rgba(214, 152, 86, 0.16) 0%, rgba(170, 114, 58, 0.22) 100%)",
               }}
             />
+          )}
+
+          {/* Subtle Ambient Desk Clock (stays softly visible in idle cinema mode) */}
+          {showcaseDeskClock && (
+            <div
+              aria-label="Current local time"
+              className={`pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center transition-all duration-700 ease-out ${
+                controlsIdle
+                  ? "opacity-90 translate-y-0"
+                  : "opacity-0 -translate-y-2"
+              }`}
+            >
+              <span
+                className={`font-display text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums leading-none ${inkText}`}
+              >
+                {formattedDeskTime}
+              </span>
+              <span className={`mt-1 text-[11px] tracking-wide uppercase font-mono tabular-nums ${mutedText}`}>
+                {formattedDeskDate}
+                {isFocusLocked && typeof studyRemainingSec === "number"
+                  ? ` · Focus ${formatSec(studyRemainingSec)}`
+                  : ""}
+              </span>
+            </div>
           )}
 
           {/* Minimal Top Bar (collapses smoothly so hardware fills the room) */}
@@ -618,22 +785,97 @@ export default function FullscreenShowcaseModal({
                 </button>
               )}
 
-              <button
-                type="button"
-                aria-pressed={warmDim}
-                onClick={handleToggleWarmDim}
-                title={warmDim ? "Switch to adaptive cover tone" : "Soften glare with Warm Night tint"}
-                className={
-                  warmDim
-                    ? isDark
-                      ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-300/18 border border-amber-200/30 text-amber-100 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70"
-                      : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-900/12 border border-amber-800/25 text-amber-950 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-800/40"
-                    : `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${glassBtn}`
-                }
-              >
-                <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
-                <span className="hidden sm:inline">{warmDim ? "Warm Night" : "Soft Dim"}</span>
-              </button>
+              {onToggleShowcaseDeskClock && (
+                <button
+                  type="button"
+                  aria-pressed={showcaseDeskClock}
+                  onClick={() => onToggleShowcaseDeskClock(!showcaseDeskClock)}
+                  title={showcaseDeskClock ? "Hide ambient desk clock" : "Show ambient desk clock when idle"}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                    showcaseDeskClock
+                      ? isDark
+                        ? "bg-white/[0.14] border border-white/[0.22] text-[#F5EFE6]"
+                        : "bg-black/[0.09] border border-black/[0.16] text-[var(--ps-ink)]"
+                      : glassBtn
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
+                  <span className="hidden md:inline tabular-nums">{formattedDeskTime}</span>
+                </button>
+              )}
+
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-expanded={moodMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setMoodMenuOpen((prev) => !prev)}
+                  title="Switch room mood lighting"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                    activeMood === "vinyl-gold"
+                      ? "brushed-gold-foil font-semibold"
+                      : glassBtn
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
+                  <span className="hidden sm:inline">{activeMoodOption.shortLabel}</span>
+                </button>
+
+                <AnimatePresence>
+                  {moodMenuOpen && (
+                    <motion.div
+                      role="menu"
+                      aria-label="Room mood lighting"
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.16, ease: "easeOut" }}
+                      className={`fixed sm:absolute right-4 sm:right-0 top-14 sm:top-full sm:mt-2 z-50 w-60 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-xl ${
+                        isDark
+                          ? "bg-[#1B1714]/92 border-white/[0.14] text-[#F5EFE6]"
+                          : "bg-[#FAF6EE]/95 border-black/[0.12] text-[#1C1915]"
+                      }`}
+                    >
+                      {SHOWCASE_MOOD_OPTIONS.map((opt) => {
+                        const selected = opt.id === activeMood;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            onClick={() => handleSelectMood(opt.id)}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                              selected
+                                ? isDark
+                                  ? "bg-white/[0.12]"
+                                  : "bg-black/[0.08]"
+                                : isDark
+                                  ? "hover:bg-white/[0.07]"
+                                  : "hover:bg-black/[0.04]"
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="w-5 h-5 rounded-full shrink-0 border border-white/25"
+                              style={{ background: opt.swatch }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold leading-tight truncate">
+                                {opt.label}
+                              </p>
+                              <p className={`text-[10px] leading-tight truncate mt-0.5 ${isDark ? "text-[#B5A99B]" : "text-[#635B52]"}`}>
+                                {opt.description}
+                              </p>
+                            </div>
+                            {selected && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
               <button
                 type="button"
@@ -659,28 +901,61 @@ export default function FullscreenShowcaseModal({
                   controlsIdle ? "opacity-0 pointer-events-none" : "opacity-95"
                 }`}
               >
-                <div className={`space-y-3 border-t pt-4 ${hairlineBorder}`}>
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className={`text-[11px] shrink-0 ${subtleText}`}>
-                      {deckMode === "vinyl" ? "Pressing" : "Hardware"}
+                {/* Bold Vinyl-Shop Display Plaque */}
+                <div
+                  className={`rounded-2xl p-3.5 mb-4 ${
+                    isDark ? "vinyl-shop-plaque" : "vinyl-shop-plaque-light"
+                  }`}
+                >
+                  {isRareActivePressing && !prefersReducedMotion && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-1/2 gold-foil-glint"
+                    />
+                  )}
+                  <div className="relative z-10 flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.14em] font-semibold ${
+                        isRareActivePressing
+                          ? isDark
+                            ? "text-amber-300"
+                            : "text-amber-800"
+                          : subtleText
+                      }`}
+                    >
+                      {isRareActivePressing && (
+                        <Sparkles className="w-3 h-3 shrink-0" aria-hidden={true} />
+                      )}
+                      <span>{isRareActivePressing ? "Rare Pressing" : "Now Spinning"}</span>
                     </span>
-                    <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
-                      {hardwareLabel}
+                    <span className={`text-[10px] font-mono tabular-nums ${subtleText}`}>
+                      {displayFreq}
                     </span>
                   </div>
-                  {activeEditionRarity && (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className={`text-[11px] shrink-0 ${subtleText}`}>Edition</span>
-                      <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
-                        {activeEditionRarity}
-                        {selectedVariant ? " · Custom" : " · Auto Rarest"}
-                      </span>
-                    </div>
-                  )}
+                  <p className={`relative z-10 mt-1.5 font-display text-sm font-semibold leading-snug truncate ${inkText}`}>
+                    {hardwareLabel}
+                  </p>
+                  <p className={`relative z-10 mt-0.5 text-[11px] truncate ${mutedText}`}>
+                    {[
+                      activeEditionRarity,
+                      activeShowFormatOption.label,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+
+                <div className={`space-y-2.5 border-t pt-3.5 ${hairlineBorder}`}>
                   <div className="flex items-baseline justify-between gap-3">
                     <span className={`text-[11px] shrink-0 ${subtleText}`}>On Air</span>
                     <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
                       {hostsLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className={`text-[11px] shrink-0 ${subtleText}`}>Format</span>
+                    <span className={`text-xs font-medium truncate text-right ${secondaryText}`}>
+                      {activeShowFormatOption.label}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-3">

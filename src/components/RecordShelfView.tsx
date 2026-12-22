@@ -74,6 +74,8 @@ interface RecordShelfViewProps {
   ) => void;
   onOpenStore: () => void;
   onOpenWrapped?: () => void;
+  shelfFinish?: ShelfFinishId;
+  onChangeShelfFinish?: (next: ShelfFinishId) => void;
 }
 
 function chunkIntoRows<T>(items: T[], rowSize: number): T[][] {
@@ -82,6 +84,76 @@ function chunkIntoRows<T>(items: T[], rowSize: number): T[][] {
     rows.push(items.slice(i, i + rowSize));
   }
   return rows;
+}
+
+type ShelfFinishId = "walnut" | "oak" | "ash" | "slate";
+type ShelfCollectionFilter = "all" | "rare" | "full" | "pinned";
+type ShelfSortMode = "order" | "artist" | "year" | "title";
+
+const SHELF_FINISH_STORAGE_KEY = "airroom:shelf-finish";
+const SHELF_FINISH_OPTIONS: Array<{
+  id: ShelfFinishId;
+  label: string;
+  swatchClass: string;
+  panelClass: string;
+  ledgeClass: string;
+}> = [
+  {
+    id: "walnut",
+    label: "Walnut",
+    swatchClass: "bg-[#6e482c]",
+    panelClass: "shelf-finish-walnut",
+    ledgeClass: "shelf-ledge-walnut",
+  },
+  {
+    id: "oak",
+    label: "Oak",
+    swatchClass: "bg-[#b58d5e]",
+    panelClass: "shelf-finish-oak",
+    ledgeClass: "shelf-ledge-oak",
+  },
+  {
+    id: "ash",
+    label: "Ash",
+    swatchClass: "bg-[#4f4b46]",
+    panelClass: "shelf-finish-ash",
+    ledgeClass: "shelf-ledge-ash",
+  },
+  {
+    id: "slate",
+    label: "Slate",
+    swatchClass: "bg-[#2d3848]",
+    panelClass: "shelf-finish-slate",
+    ledgeClass: "shelf-ledge-slate",
+  },
+];
+
+function isRareCollectedAlbum(album: CollectedAlbum): boolean {
+  const p = album.pressing;
+  return (
+    p.pressingType === "liquid" ||
+    p.pressingType === "splatter" ||
+    p.patternType === "picture-disc" ||
+    p.patternType === "marble" ||
+    p.patternType === "snowflake" ||
+    p.patternType === "liquid" ||
+    p.patternType === "splatter" ||
+    p.patternType === "pinwheel" ||
+    p.patternType === "swirl" ||
+    Boolean(p.isTranslucent)
+  );
+}
+
+function readSavedShelfFinish(): ShelfFinishId {
+  try {
+    const raw = window.localStorage.getItem(SHELF_FINISH_STORAGE_KEY);
+    if (raw === "walnut" || raw === "oak" || raw === "ash" || raw === "slate") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return "walnut";
 }
 
 export default function RecordShelfView({
@@ -98,6 +170,8 @@ export default function RecordShelfView({
   onEnrichPartialAlbumMeta,
   onOpenStore,
   onOpenWrapped,
+  shelfFinish: controlledShelfFinish,
+  onChangeShelfFinish: onControlledChangeShelfFinish,
 }: RecordShelfViewProps) {
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
@@ -116,10 +190,37 @@ export default function RecordShelfView({
     Record<string, RecordStoreOffer>
   >({});
   const [sleeveTracklistLimit, setSleeveTracklistLimit] = useState(100);
+  const [localShelfFinish, setLocalShelfFinish] =
+    useState<ShelfFinishId>(readSavedShelfFinish);
+  const shelfFinish: ShelfFinishId = controlledShelfFinish ?? localShelfFinish;
+  const [collectionFilter, setCollectionFilter] = useState<ShelfCollectionFilter>("all");
+  const [sortMode, setSortMode] = useState<ShelfSortMode>("order");
+
+  const activeShelfFinish = useMemo(
+    () =>
+      SHELF_FINISH_OPTIONS.find((opt) => opt.id === shelfFinish) ??
+      SHELF_FINISH_OPTIONS[0],
+    [shelfFinish],
+  );
+
+  const handleChangeShelfFinish = (next: ShelfFinishId) => {
+    vinylSfx.playSoftSwitch();
+    setLocalShelfFinish(next);
+    try {
+      window.localStorage.setItem(SHELF_FINISH_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+    onControlledChangeShelfFinish?.(next);
+  };
 
   const orderedAlbums = useMemo(
     () => [...albums].sort((a, b) => a.shelfOrder - b.shelfOrder),
     [albums],
+  );
+  const rareCount = useMemo(
+    () => orderedAlbums.filter(isRareCollectedAlbum).length,
+    [orderedAlbums],
   );
   const pinnedAlbums = useMemo(
     () => orderedAlbums.filter((album) => album.isPinned).slice(0, MAX_PINNED_SHELF_ALBUMS),
@@ -127,14 +228,31 @@ export default function RecordShelfView({
   );
   const filteredAlbums = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
-    if (!q) return orderedAlbums;
-    return orderedAlbums.filter(
-      (album) =>
+    const list = orderedAlbums.filter((album) => {
+      if (collectionFilter === "rare" && !isRareCollectedAlbum(album)) return false;
+      if (collectionFilter === "full" && !album.isFullAlbum) return false;
+      if (collectionFilter === "pinned" && !album.isPinned) return false;
+      if (!q) return true;
+      return (
         album.title.toLowerCase().includes(q) ||
         album.artist.toLowerCase().includes(q) ||
-        album.genre.toLowerCase().includes(q),
-    );
-  }, [orderedAlbums, filterQuery]);
+        album.genre.toLowerCase().includes(q) ||
+        album.pressing.editionLabel.toLowerCase().includes(q)
+      );
+    });
+    if (sortMode === "order") return list;
+    return [...list].sort((a, b) => {
+      if (sortMode === "artist") {
+        return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
+      }
+      if (sortMode === "title") {
+        return a.title.localeCompare(b.title);
+      }
+      const yearA = Number.parseInt(a.year || "0", 10) || 0;
+      const yearB = Number.parseInt(b.year || "0", 10) || 0;
+      return yearB - yearA || a.title.localeCompare(b.title);
+    });
+  }, [orderedAlbums, filterQuery, collectionFilter, sortMode]);
 
   const shelfRows = useMemo(() => chunkIntoRows(filteredAlbums, 4), [filteredAlbums]);
 
@@ -382,7 +500,7 @@ export default function RecordShelfView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          <div className="walnut-grain rounded-2xl p-1.5">
+          <div className={`${activeShelfFinish.panelClass} rounded-2xl p-1.5 transition-all duration-300`}>
             <div className="brushed-aluminum rounded-xl px-4 py-2 flex items-center gap-4 whitespace-nowrap">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
@@ -390,6 +508,15 @@ export default function RecordShelfView({
                 </p>
                 <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums">
                   {albums.length} / ∞
+                </p>
+              </div>
+              <div className="h-7 w-px bg-current/20" aria-hidden="true" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">
+                  Rare
+                </p>
+                <p className="font-display text-lg sm:text-xl font-semibold font-mono tabular-nums">
+                  {rareCount}
                 </p>
               </div>
               <div className="h-7 w-px bg-current/20" aria-hidden="true" />
@@ -467,7 +594,7 @@ export default function RecordShelfView({
           {pinnedAlbums.length > 0 && (
             <section
               aria-label="Pinned display stand"
-              className="walnut-grain rounded-[28px] p-4 sm:p-6 space-y-4"
+              className={`${activeShelfFinish.panelClass} rounded-[28px] p-4 sm:p-6 space-y-4 transition-all duration-300`}
             >
               <div className="flex items-center justify-between gap-2 text-[#FCFBF8]">
                 <div className="flex items-center gap-2">
@@ -565,34 +692,142 @@ export default function RecordShelfView({
             </section>
           )}
 
-          {/* Reorderable Walnut Wall Ledges */}
+          {/* Reorderable Customizable Wall Ledges */}
           <section aria-label="Collected album shelf rows" className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
-                Wall Ledges
-              </h2>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="font-display text-lg font-semibold text-[var(--ps-ink)]">
+                    Wall Ledges
+                  </h2>
 
-              {albums.length > 3 && (
-                <div className="relative w-full sm:w-64">
-                  <Search
-                    className="w-3.5 h-3.5 text-[var(--ps-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    value={filterQuery}
-                    onChange={(e) => setFilterQuery(e.target.value)}
-                    placeholder="Filter shelf by album, artist, genre…"
-                    aria-label="Filter record shelf"
-                    className="w-full rounded-full liquid-glass-control pl-8 pr-3 py-1.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
-                  />
+                  {/* Shelf Finish Switcher */}
+                  <div
+                    role="group"
+                    aria-label="Shelf wood finish"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl liquid-glass-subtle"
+                  >
+                    {SHELF_FINISH_OPTIONS.map((opt) => {
+                      const active = shelfFinish === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleChangeShelfFinish(opt.id)}
+                          aria-pressed={active}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                            active
+                              ? "bg-[var(--ps-canvas)] text-[var(--ps-ink)] shadow-xs"
+                              : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-2.5 h-2.5 rounded-full border border-black/25 shrink-0 ${opt.swatchClass}`}
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {albums.length > 1 && (
+                  <div className="relative w-full sm:w-64">
+                    <Search
+                      className="w-3.5 h-3.5 text-[var(--ps-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={filterQuery}
+                      onChange={(e) => setFilterQuery(e.target.value)}
+                      placeholder="Filter by album, artist, pressing…"
+                      aria-label="Filter record shelf"
+                      className="w-full rounded-full liquid-glass-control pl-8 pr-3 py-1.5 text-xs text-[var(--ps-ink)] placeholder:text-[var(--ps-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {albums.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div
+                    role="group"
+                    aria-label="Filter shelf collection"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl liquid-glass-subtle"
+                  >
+                    {(
+                      [
+                        { id: "all", label: `All (${orderedAlbums.length})` },
+                        { id: "rare", label: `Rare (${rareCount})` },
+                        { id: "full", label: "Full LPs" },
+                        { id: "pinned", label: `On Stand (${pinnedAlbums.length})` },
+                      ] as const
+                    ).map((tab) => {
+                      const active = collectionFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            vinylSfx.playSoftSwitch();
+                            setCollectionFilter(tab.id);
+                          }}
+                          aria-pressed={active}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                            active
+                              ? "bg-[var(--ps-canvas)] text-[var(--ps-ink)] shadow-xs"
+                              : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Sort shelf"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl liquid-glass-subtle"
+                  >
+                    {(
+                      [
+                        { id: "order", label: "Shelf Order" },
+                        { id: "artist", label: "Artist" },
+                        { id: "year", label: "Newest" },
+                        { id: "title", label: "Title" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = sortMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            vinylSfx.playSoftSwitch();
+                            setSortMode(opt.id);
+                          }}
+                          aria-pressed={active}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                            active
+                              ? "bg-[var(--ps-canvas)] text-[var(--ps-ink)] shadow-xs"
+                              : "text-[var(--ps-muted)] hover:text-[var(--ps-ink)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
 
             {filteredAlbums.length === 0 ? (
               <div className="liquid-glass-surface rounded-2xl p-8 text-center text-xs text-[var(--ps-muted)]">
-                No records on your shelf match &ldquo;{filterQuery}&rdquo;.
+                No records on your shelf match this filter.
               </div>
             ) : (
               <div className="space-y-8">
@@ -608,7 +843,11 @@ export default function RecordShelfView({
                         );
                         const isFirst = globalIndex <= 0;
                         const isLast = globalIndex >= orderedAlbums.length - 1;
-                        const isFiltering = Boolean(filterQuery.trim());
+                        const isFiltering =
+                          Boolean(filterQuery.trim()) ||
+                          collectionFilter !== "all" ||
+                          sortMode !== "order";
+                        const isRare = isRareCollectedAlbum(album);
 
                         return (
                           <article
@@ -637,7 +876,7 @@ export default function RecordShelfView({
                               </div>
                             </div>
 
-                            {/* Individual Physical Walnut Shelf Ledge + Brushed Aluminum Retaining Lip */}
+                            {/* Individual Physical Shelf Ledge + Brushed Aluminum Retaining Lip */}
                             <div className="relative">
                               <div
                                 aria-hidden="true"
@@ -645,7 +884,7 @@ export default function RecordShelfView({
                               />
                               <div
                                 aria-hidden="true"
-                                className="h-4 rounded-b-lg walnut-ledge"
+                                className={`h-4 rounded-b-lg transition-all duration-300 ${activeShelfFinish.ledgeClass}`}
                               />
                             </div>
 
@@ -676,7 +915,12 @@ export default function RecordShelfView({
                                   </p>
                                 </button>
                                 <p className="mt-0.5 text-[11px] text-[var(--ps-muted)] truncate">
-                                  {[album.genre, album.year].filter(Boolean).join(" · ")}
+                                  {[
+                                    isRare ? album.pressing.editionLabel : album.genre,
+                                    album.year,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
                                 </p>
                               </div>
 

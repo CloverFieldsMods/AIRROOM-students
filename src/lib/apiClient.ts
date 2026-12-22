@@ -17,6 +17,7 @@ import type {
   RecordStoreOffer,
   RecordStoreSingleResult,
   ShareSnapshotPayload,
+  ShowFormat,
   StudentTasteProfile,
   StudyBreakContext,
   Track,
@@ -449,6 +450,7 @@ export interface InstantHostBreakParams {
   hosts?: HostDuo;
   hostFormat?: HostFormat;
   banterLength?: BanterLength;
+  showFormat?: ShowFormat;
   customVibe?: string;
   stationFrequency?: string;
   stationTagline?: string;
@@ -758,6 +760,7 @@ export async function generateBreakSmart(
     hosts: HostDuo;
     hostFormat: HostFormat;
     banterLength: BanterLength;
+    showFormat?: ShowFormat;
     customVibe?: string;
     stationFrequency?: string;
     stationTagline?: string;

@@ -19,6 +19,7 @@ import {
 import {
   CUSTOM_ACCENT_SWATCHES,
   DEFAULT_STUDIO_SETTINGS,
+  SHOW_FORMAT_OPTIONS,
   STUDIO_THEME_OPTIONS,
   VINYL_COLOR_OPTIONS,
   sanitizeStudioSettings,
@@ -38,6 +39,7 @@ import type {
   HostFormat,
   PlayerDeckMode,
   ShopItemId,
+  ShowFormat,
   StudioSettings,
 } from "../types";
 
@@ -811,6 +813,59 @@ export default function StudioCustomizerModal({
                           {opt.label}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--ps-muted)] mb-2">
+                      Show Format &amp; Host Chemistry
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {SHOW_FORMAT_OPTIONS.map((opt) => {
+                        const selected = (draft.showFormat ?? "hangout") === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              vinylSfx.playSoftSwitch();
+                              setDraft((prev) => ({
+                                ...prev,
+                                showFormat: opt.id as ShowFormat,
+                              }));
+                            }}
+                            className={
+                              selected
+                                ? "text-left p-3.5 rounded-2xl bento-lavender ring-2 ring-[var(--ps-accent)] transition-all"
+                                : "text-left p-3.5 rounded-2xl liquid-glass-subtle hover:border-[var(--ps-ink)]/20 transition-all"
+                            }
+                          >
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="text-xs font-semibold text-[var(--ps-ink)] truncate">
+                                {opt.label}
+                              </p>
+                              <span
+                                className={
+                                  selected
+                                    ? "text-[10px] font-medium text-[var(--ps-ink)]/75 whitespace-nowrap shrink-0"
+                                    : "text-[10px] text-[var(--ps-muted)] whitespace-nowrap shrink-0"
+                                }
+                              >
+                                {opt.chemistryCue}
+                              </span>
+                            </div>
+                            <p
+                              className={
+                                selected
+                                  ? "text-[11px] text-[var(--ps-ink)]/75 mt-1 leading-snug"
+                                  : "text-[11px] text-[var(--ps-muted)] mt-1 leading-snug"
+                              }
+                            >
+                              {opt.description}
+                            </p>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
